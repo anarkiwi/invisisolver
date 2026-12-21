@@ -1,0 +1,183 @@
+use crate::{Goal, Outcome, State, Vm, World, advance, machine, play, relations::Relations};
+use anyhow::{Result, bail, ensure};
+use rayon::prelude::*;
+use serde_json::{Value, json};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::atomic::{AtomicUsize, Ordering},
+    time::Instant,
+};
+
+struct Target {
+    goal: Goal,
+    relations: Option<Relations>,
+}
+
+impl Target {
+    fn check(&self, outcome: Outcome) -> Outcome {
+        if let Outcome::Next(s) = &outcome
+            && self
+                .relations
+                .as_ref()
+                .is_some_and(|r| r.satisfied(&s.memory))
+        {
+            return Outcome::Hit;
+        }
+        outcome
+    }
+    fn reaches<'a>(
+        &self,
+        vm: &mut Vm,
+        start: &State,
+        actions: impl IntoIterator<Item = &'a str>,
+    ) -> Result<bool> {
+        let mut state = start.clone();
+        for cmd in actions {
+            match self.check(play(vm, &state, cmd, &self.goal, false)?) {
+                Outcome::Hit => return Ok(true),
+                Outcome::End => return Ok(false),
+                Outcome::Next(s) => state = s,
+            }
+        }
+        Ok(false)
+    }
+}
+
+pub fn report(story: &[u8], spec: &str, script: &str, seed: u32) -> Result<Value> {
+    let fresh = || {
+        let mut v = machine(story, seed);
+        crate::frotz::configure(&mut v, seed);
+        v
+    };
+    let mut vm = fresh();
+    let goal = Goal::parse(spec)?;
+    let relations = match &goal {
+        Goal::In(s) => Some(Relations::parse(s, story, &vm, false)?),
+        Goal::Deposit(_) => bail!("use an explicit containment goal"),
+        _ => None,
+    };
+    let target = Target { goal, relations };
+    let commands: Vec<_> = script
+        .lines()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    let n = commands.len();
+    ensure!(n > 0, "empty walkthrough");
+    let mut outcome = advance(&mut vm, &target.goal, false)?;
+    let mut states = Vec::new();
+    let mut groups = HashMap::new();
+    let mut classes: Vec<Vec<usize>> = Vec::new();
+    let mut rooms = HashSet::new();
+    let mut ids = Vec::new();
+    for (i, cmd) in commands.iter().enumerate() {
+        let Outcome::Next(s) = target.check(outcome) else {
+            bail!("trace ended or hit goal before command {}", i + 1)
+        };
+        let w = World::read(&s.memory)?;
+        rooms.insert(w.room);
+        let id = *groups
+            .entry((w.room, w.objects.to_owned()))
+            .or_insert_with(|| {
+                classes.push(Vec::new());
+                classes.len() - 1
+            });
+        classes[id].push(i);
+        ids.push(id);
+        outcome = play(&mut vm, &s, cmd, &target.goal, false)?;
+        states.push(s);
+    }
+    ensure!(
+        target.check(outcome) == Outcome::Hit,
+        "walkthrough missed goal"
+    );
+    let start = Instant::now();
+    let count = AtomicUsize::new(0);
+    let rows = (0..n)
+        .into_par_iter()
+        .map_init(fresh, |v, i| -> Result<_> {
+            let test = |v: &mut Vm, prefix: &[&str], j: usize| {
+                target.reaches(v, &states[i], prefix.iter().chain(&commands[j..]).copied())
+            };
+            let drop = test(v, &[], i + 1)?;
+            let wait = commands[i] == "wait" || test(v, &["wait"], i + 1)?;
+            let swap = if i + 1 < n && commands[i] != commands[i + 1] {
+                Some(test(v, &[commands[i + 1], commands[i]], i + 2)?)
+            } else {
+                None
+            };
+            let mut suffixes = Vec::new();
+            for &j in &classes[ids[i]] {
+                if j == i || (if j == i + 1 { drop } else { test(v, &[], j)? }) {
+                    suffixes.push(j + 1)
+                }
+            }
+            let done = count.fetch_add(1, Ordering::Relaxed) + 1;
+            if done == n || done.is_power_of_two() {
+                eprintln!(
+                    "oracle {done}/{n} {:.1} prompts/s",
+                    done as f64 / start.elapsed().as_secs_f64()
+                )
+            }
+            Ok((drop, wait, swap, suffixes))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let mut signatures = HashMap::new();
+    let mut split = HashSet::new();
+    let mut details = Vec::new();
+    for (i, (drop, wait, swap, suffixes)) in rows.iter().enumerate() {
+        let id = ids[i];
+        let next = signatures.len();
+        let sig = *signatures.entry((id, suffixes)).or_insert(next);
+        if suffixes.len() != classes[id].len() {
+            split.insert(id);
+        }
+        details.push(json!({
+            "step": i+1, "world": id, "signature": sig,
+            "delete": drop, "wait": wait, "swap_next": swap,
+            "successful_suffixes": suffixes
+        }));
+    }
+    Ok(json!({
+        "seed": seed, "commands": n, "rooms": rooms.len(),
+        "worlds": classes.len(), "split_worlds": split.len(), "refined": signatures.len(),
+        "deletable": rows.iter().filter(|r|r.0).count(),
+        "wait_only": rows.iter().filter(|r|!r.0 && r.1).count(),
+        "distinct_pairs": rows.iter().filter(|r|r.2.is_some()).count(),
+        "swappable": rows.iter().filter(|r|r.2==Some(true)).count(),
+        "steps": details
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn encoded_dictionary() -> Result<()> {
+        let s = std::fs::read("target/suspended.z3")?;
+        let v = report(
+            &s,
+            "cannot detect any four-inch cable",
+            "sensa,examine four-inch cable",
+            1,
+        )?;
+        assert_eq!(v["commands"], 1);
+        Ok(())
+    }
+    #[test]
+    fn hidden_clock() -> Result<()> {
+        let s = std::fs::read("target/counter.z3")?;
+        let commands = "tick\ntock\n".repeat(4);
+        let v = report(&s, "Expired", &commands, 1)?;
+        assert_eq!(v["worlds"], 1);
+        assert_eq!(v["refined"], 8);
+        assert_eq!(v["deletable"], 0);
+        assert_eq!(v["swappable"], 7);
+        assert_eq!(v["wait_only"], 8);
+        assert_eq!(v["steps"][1]["successful_suffixes"], json!([1, 2]));
+        for bad in ["", "tick", &"tick\n".repeat(9)] {
+            assert!(report(&s, "Expired", bad, 1).is_err());
+        }
+        Ok(())
+    }
+}

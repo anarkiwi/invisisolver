@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-fn literal(o: &Operand) -> Option<u16> {
+pub(crate) fn literal(o: &Operand) -> Option<u16> {
     match o {
         Small(x) => Some((*x).into()),
         Large(x) => Some(*x),
@@ -35,12 +35,12 @@ fn edges(i: &Instruction) -> Vec<usize> {
     }
 }
 
-struct Routine {
+pub(crate) struct Routine {
     start: usize,
-    code: BTreeMap<usize, Instruction>,
+    pub(crate) code: BTreeMap<usize, Instruction>,
 }
 impl Routine {
-    fn decode(vm: &Vm, story: &[u8], base: usize, pending: &mut Vec<usize>) -> Self {
+    pub(crate) fn decode(vm: &Vm, story: &[u8], base: usize, pending: &mut Vec<usize>) -> Self {
         let start = base + 1 + 2 * story[base] as usize;
         let mut code = BTreeMap::new();
         let mut queue = vec![start];
@@ -79,7 +79,7 @@ impl Routine {
         false
     }
 
-    fn guards(&self, target: usize) -> Vec<(&Instruction, bool)> {
+    pub(crate) fn guards(&self, target: usize) -> Vec<(&Instruction, bool)> {
         let mut tests = Vec::new();
         for (&pc, i) in &self.code {
             if let Some(branch) = &i.branch {

@@ -7,8 +7,10 @@ mod frotz;
 mod generated;
 mod grammar;
 mod graph;
+mod infer;
 mod lift;
 mod novelty;
+mod oracle;
 mod policy;
 mod quotient;
 mod relations;
@@ -724,6 +726,27 @@ fn run(args: &[String]) -> Result<Vec<String>> {
 
 fn main() -> Result<()> {
     let args = env::args().skip(1).collect::<Vec<_>>();
+    if let [file, flag, goal, path, rest @ ..] = args.as_slice()
+        && flag == "--oracle"
+    {
+        ensure!(rest.len() <= 1, "expected optional seed");
+        println!(
+            "{}",
+            oracle::report(
+                &fs::read(file)?,
+                goal,
+                &fs::read_to_string(path)?,
+                rest.first().map_or(Ok(1), |s| s.parse())?
+            )?
+        );
+        return Ok(());
+    }
+    if let [file, flag, goal] = args.as_slice()
+        && flag == "--infer"
+    {
+        println!("{}", infer::report(&fs::read(file)?, goal)?);
+        return Ok(());
+    }
     if let [flag, rest @ ..] = args.as_slice()
         && flag == "--adventures"
     {

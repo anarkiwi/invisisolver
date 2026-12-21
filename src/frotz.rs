@@ -82,9 +82,35 @@ mod tests {
             .lines()
             .map(String::from)
             .collect::<Vec<_>>();
+        let mut model = None;
+        let reference: Value =
+            serde_json::from_slice(&std::fs::read(case.join("reference.json"))?)?;
         for name in ["signal", "attribute", "property"] {
             let file = case.join(name).with_extension("z3");
             let story = std::fs::read(&file)?;
+            let inferred = crate::infer::report(&story, "You have won")?;
+            let m = &inferred["model"];
+            assert_eq!(model.get_or_insert_with(|| m.clone()), m);
+            let timer = m["timer"].as_u64().unwrap();
+            let duration = m["rules"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .flat_map(|r| r["set"].as_array().unwrap())
+                .filter(|p| p[0] == timer)
+                .filter_map(|p| p[1].as_u64())
+                .max()
+                .unwrap();
+            assert_eq!(duration, reference["window"]);
+            assert_eq!(inferred["verified_steps"], path.len());
+            assert!(inferred["verified_alternatives"].as_u64().unwrap() > 0);
+            let solution = inferred["commands"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|s| s.as_str().unwrap().to_owned())
+                .collect();
+            assert!(replay(file.to_str().unwrap(), solution, "quit").contains("You have won"));
             let stats: Value =
                 serde_json::from_slice(&std::fs::read(case.join(name).with_extension("json"))?)?;
             let analysis = crate::analyze::report(&story, &["look".into(), "north".into()])?;
