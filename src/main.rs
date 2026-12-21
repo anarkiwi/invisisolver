@@ -753,6 +753,8 @@ fn main() -> Result<()> {
             || flag == "--fuzz"
             || flag == "--navigate"
             || flag == "--order"
+            || flag == "--learn-actions"
+            || flag == "--regress"
             || flag == "--execute"
             || flag.starts_with("--select=")
             || flag.starts_with("--refine="))
@@ -775,6 +777,8 @@ fn main() -> Result<()> {
                     "--fuzz" => oracle::Mode::Fuzz,
                     "--navigate" => oracle::Mode::Navigate,
                     "--order" => oracle::Mode::Order,
+                    "--learn-actions" => oracle::Mode::LearnActions,
+                    "--regress" => oracle::Mode::Regress,
                     "--execute" => oracle::Mode::Execute,
                     _ if flag.starts_with("--select=") =>
                         oracle::Mode::Select(fs::read_to_string(&flag["--select=".len()..])?),

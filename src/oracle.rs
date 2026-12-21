@@ -2,6 +2,7 @@ mod fuzz;
 mod navigation;
 mod ordering;
 pub(crate) mod refine;
+mod regress;
 mod selection;
 use crate::{Goal, Outcome, State, Vm, World, advance, machine, play, relations::Relations};
 use anyhow::{Result, bail, ensure};
@@ -55,6 +56,8 @@ pub enum Mode<'a> {
     Navigate,
     Order,
     Execute,
+    LearnActions,
+    Regress,
     Select(String),
 }
 
@@ -75,11 +78,19 @@ pub fn report(story: &[u8], spec: &str, script: &str, seed: u32, mode: Mode) -> 
     let mut vm = fresh();
     let goal = Goal::parse(spec)?;
     let relations = match &goal {
-        Goal::In(s) => Some(Relations::parse(s, story, &vm, false)?),
+        Goal::In(s) => Some(Relations::parse(
+            s,
+            story,
+            &vm,
+            matches!(mode, Mode::Regress | Mode::LearnActions),
+        )?),
         Goal::Deposit(_) => bail!("use an explicit containment goal"),
         _ => None,
     };
     let target = Target { goal, relations };
+    if matches!(mode, Mode::Regress) {
+        return regress::solve(story, &target, spec, script, seed, &mut vm);
+    }
     if matches!(mode, Mode::Execute) {
         return selection::execute(story, &target, script, seed, &mut vm);
     }
@@ -117,6 +128,9 @@ pub fn report(story: &[u8], spec: &str, script: &str, seed: u32, mode: Mode) -> 
         target.check(outcome) == Outcome::Hit,
         "walkthrough missed goal"
     );
+    if matches!(mode, Mode::LearnActions) {
+        return regress::learn(story, &target, spec, &states, &commands, seed, fresh);
+    }
     if let Mode::Select(pool) = mode {
         return selection::learn(story, &target, &states, &commands, seed, fresh, &pool);
     }
