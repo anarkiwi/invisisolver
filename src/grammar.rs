@@ -270,6 +270,36 @@ impl Grammar {
         actions
     }
 
+    pub fn guarded(&self, mem: &[u8], rules: &crate::victory::Bindings, actions: &mut Vec<String>) {
+        let (_, scope) = self.scope(mem);
+        for o in &scope {
+            let Some(ids) = rules.get(&o.id) else {
+                continue;
+            };
+            for Form { verb, second, row } in &self.forms {
+                if !ids.iter().any(|(action, _)| *action == row[7]) {
+                    continue;
+                }
+                match row[0] {
+                    1 => actions.push(format!("{verb} {}", o.name)),
+                    2 => {
+                        for other in &scope {
+                            if ids.iter().any(|(action, ids)| {
+                                *action == row[7] && (ids.is_empty() || ids.contains(&other.id))
+                            }) && o.id != other.id
+                                && (row[4] == 0
+                                    || (row[4] < 32 && other.flags & (1 << (31 - row[4])) != 0))
+                            {
+                                actions.push(format!("{verb} {}{second} {}", o.name, other.name));
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
     pub fn actions(&self, mem: &[u8]) -> Vec<String> {
         let (mut actions, scope) = self.scope(mem);
         let mut preferred = std::collections::HashSet::new();

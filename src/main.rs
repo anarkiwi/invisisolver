@@ -11,8 +11,10 @@ mod novelty;
 mod policy;
 mod quotient;
 mod relations;
+mod score;
 mod syntax;
 mod treasure;
+mod victory;
 use anyhow::{Result, bail, ensure};
 use encrusted_heart::{
     instruction::Opcode,
@@ -254,7 +256,7 @@ impl Search {
             std::slice::from_ref(&initial)
         };
         for &mode in modes {
-            if let Some(route) = self.pass(start.clone(), depth, mode, &mut learned)? {
+            if let Some(route) = self.pass(start.clone(), depth, mode, &mut learned, None)? {
                 return Ok(route);
             }
         }
@@ -267,6 +269,7 @@ impl Search {
         depth: usize,
         mode: Mode,
         learned: &mut std::collections::BTreeSet<String>,
+        mut objective: Option<&mut victory::Objective>,
     ) -> Result<Option<Vec<String>>> {
         let reduced = if self.mode == Mode::Iterated && mode == Mode::WidthTwo {
             learned.extend(self.generator.actions.iter().cloned());
@@ -288,7 +291,11 @@ impl Search {
             let world = World::read(&start.memory)?;
             let mut index = Novelty::new(mode == Mode::WidthTwo);
             index.admit(&world, &world);
-            novelty.insert(self.context(&start, initial), index);
+            let mut key = self.context(&start, initial);
+            if let Some(o) = &objective {
+                key.2 = o.rules.context(&start);
+            }
+            novelty.insert(key, index);
             Some(world)
         } else {
             None
@@ -308,12 +315,16 @@ impl Search {
                 .iter()
                 .map(|&i| nodes[i].state.clone())
                 .collect::<Vec<_>>();
+            let rules = objective.as_ref().map(|o| o.rules.clone());
             let mut edges = frontier.iter().enumerate().flat_map(|(id, state)| {
-                let actions = if let Some(known) = &reduced {
+                let mut actions = if let Some(known) = &reduced {
                     known.clone()
                 } else {
                     self.generator.commands(state)
                 };
+                if let Some(rules) = &rules {
+                    rules.extend(&self.generator, state, &mut actions);
+                }
                 actions.into_iter().map(move |command| (id, command))
             });
             loop {
@@ -365,18 +376,33 @@ impl Search {
                     if let Outcome::Next(state) = result
                         && level < depth
                     {
+                        if rules
+                            .as_ref()
+                            .is_some_and(|r| r.loses_points(&nodes[parent].state, &state))
+                        {
+                            continue;
+                        }
                         let priority = if root.is_some() {
-                            let rank = self
-                                .relations
-                                .as_ref()
-                                .map_or_else(|| progress.rank(), |r| r.rank(&state.memory));
+                            let rank = if let Some(o) = objective.as_deref_mut() {
+                                o.record(&state, &nodes, parent, &action, &progress)
+                            } else {
+                                self.relations
+                                    .as_ref()
+                                    .map_or_else(|| progress.rank(), |r| r.rank(&state.memory))
+                            };
                             (!progress.damaged, rank, Reverse(level + 1))
                         } else {
                             (true, (0, 0), Reverse(level + 1))
                         };
                         let fresh = match &root {
                             Some(initial) => novelty
-                                .entry(self.context(&state, progress))
+                                .entry({
+                                    let mut key = self.context(&state, progress);
+                                    if let Some(rules) = &rules {
+                                        key.2 = rules.context(&state);
+                                    }
+                                    key
+                                })
                                 .or_insert_with(|| Novelty::new(mode == Mode::WidthTwo))
                                 .admit(initial, &World::read(&state.memory)?),
                             None => seen.insert(key(&state, world)?),
@@ -397,6 +423,9 @@ impl Search {
                             }
                             if self.mode == Mode::Iterated && mode == Mode::WidthOne {
                                 learned.insert(action.clone());
+                            }
+                            if objective.is_some() && nodes.len() >= self.state_limit {
+                                return Ok(None);
                             }
                             ensure!(nodes.len() < self.state_limit, "state budget exceeded");
                             queue.entry(priority).or_default().push(nodes.len());
@@ -694,6 +723,20 @@ fn run(args: &[String]) -> Result<Vec<String>> {
 
 fn main() -> Result<()> {
     let args = env::args().skip(1).collect::<Vec<_>>();
+    if let [story, flag, ending, rest @ ..] = args.as_slice()
+        && flag == "--victory"
+    {
+        ensure!(rest.len() <= 1, "expected optional state budget");
+        println!(
+            "{}",
+            victory::report(
+                &fs::read(story)?,
+                ending,
+                rest.first().map(|s| s.parse()).transpose()?
+            )?
+        );
+        return Ok(());
+    }
     if let [story, flag, commands @ ..] = args.as_slice()
         && flag == "--analyze"
     {
