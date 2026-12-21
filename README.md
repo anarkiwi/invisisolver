@@ -8,7 +8,7 @@ cargo build --release --locked
 tests/fixtures.sh
 cargo test --locked
 target/release/invisisolver target/puzzle.z3 VICTORY 2 123456
-RAYON_NUM_THREADS=8 target/release/invisisolver target/zork1.z3 'The Troll Room' 11 1 --iw --zil --deps
+RAYON_NUM_THREADS=8 target/release/invisisolver target/zork1.z3 deposit=2 25 1 --iw1 --zil
 ```
 
 ```text
@@ -16,6 +16,7 @@ invisisolver STORY GOAL DEPTH [LIVE_SEED [--world|--iw|--iw1|--iw2] [--zil] [--d
 ```
 
 - Use an output substring, an exact status room such as `room=Kitchen`, or a hexadecimal instruction address such as `@5ae0`.
+- Use `deposit=N` to collect and place N treasures in the Zork I trophy case. See [treasure search](docs/search.md#treasure-search) for assumptions.
 - Omit commands to try ASCII dictionary entries. Quote commands and templates such as `'open *'`.
 - Use `--zil` to generate scoped commands from a compatible Infocom grammar.
 - Use `--iw` for two passes of novelty search or `--world` to merge states by room and object table. Both can miss solutions.

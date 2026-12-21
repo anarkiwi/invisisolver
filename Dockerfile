@@ -16,5 +16,5 @@ COPY tests/ tests/
 RUN tests/fixtures.sh
 COPY src/ src/
 RUN cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings
-RUN cargo llvm-cov --locked --ignore-filename-regex '/\.deps/' --fail-under-lines 85.01
+RUN cargo llvm-cov --release --locked --ignore-filename-regex '/\.deps/' --fail-under-lines 85.01 -- --include-ignored
 RUN cargo run --release --locked -- target/zork1.z3 "The Troll Room" 11 1 --iw --zil --deps

@@ -6,7 +6,7 @@ fn word(mem: &[u8], at: usize) -> usize {
     u16::from_be_bytes([mem[at], mem[at + 1]]) as usize
 }
 
-fn properties(mem: &[u8], entry: usize) -> impl Iterator<Item = (u8, &[u8])> {
+pub(crate) fn properties(mem: &[u8], entry: usize) -> impl Iterator<Item = (u8, &[u8])> {
     let p = word(mem, entry + 7);
     let mut data = &mem[p + 1 + 2 * mem[p] as usize..];
     std::iter::from_fn(move || {
@@ -28,6 +28,7 @@ struct Form {
 
 pub struct Grammar {
     directions: BTreeMap<u8, String>,
+    pub on_mask: u32,
     forms: Vec<Form>,
     nouns: Vec<Vec<String>>,
     objects: usize,
@@ -50,6 +51,7 @@ impl Grammar {
             s.get(d + 1 + s[d] as usize) == Some(&7),
             "expected seven-byte ZIL vocabulary"
         );
+        let (mut turn, mut off) = (None, None);
         let mut verbs = BTreeMap::new();
         let mut prep = BTreeMap::new();
         let mut directions = BTreeMap::new();
@@ -58,12 +60,18 @@ impl Grammar {
             let flags = s[at + 4];
             let code = |part| s[at + 5 + usize::from(flags & 3 != part)];
             if flags & 64 != 0 {
+                if name == "turn" {
+                    turn = Some(code(1));
+                }
                 remember(&mut verbs, code(1), name);
             }
             if flags & 16 != 0 {
                 remember(&mut directions, code(3), name);
             }
             if flags & 8 != 0 {
+                if name == "off" {
+                    off = Some(code(0));
+                }
                 remember(&mut prep, code(0), name);
             }
             if flags & 128 != 0 {
@@ -88,6 +96,7 @@ impl Grammar {
                 list <= s.len()
             })
             .context("missing packed ZIL syntax table")?;
+        let mut on_mask = 0;
         let mut forms = Vec::new();
         for (id, name) in verbs {
             let list = word(s, base + 2 * (255 - id) as usize);
@@ -105,6 +114,13 @@ impl Grammar {
                         ))
                     }
                 };
+                if Some(id) == turn
+                    && Some(row[1]) == off
+                    && row[0] == 1
+                    && (1..32).contains(&row[3])
+                {
+                    on_mask = 1u32 << (31 - row[3]);
+                }
                 forms.push(Form {
                     verb: name.clone() + &prefix(row[1])?,
                     second: prefix(row[2])?,
@@ -129,6 +145,7 @@ impl Grammar {
         }
         Ok(Self {
             directions,
+            on_mask,
             forms,
             nouns,
             objects,
@@ -187,6 +204,7 @@ impl Grammar {
                 (name, flags)
             })
             .collect::<Vec<_>>();
+        let mut preferred = std::collections::HashSet::new();
         for Form { verb, second, row } in &self.forms {
             if row[0] == 0 {
                 actions.push(verb.clone());
@@ -194,7 +212,11 @@ impl Grammar {
             }
             for &(noun, flags) in &scope {
                 if row[0] == 1 {
-                    actions.push(format!("{verb} {noun}"));
+                    let cmd = format!("{verb} {noun}");
+                    if (1..32).contains(&row[3]) && flags & (1 << (31 - row[3])) != 0 {
+                        preferred.insert(cmd.clone());
+                    }
+                    actions.push(cmd);
                     continue;
                 }
                 // Restrict binary combinations using the parser's GWIM attributes.
@@ -214,6 +236,7 @@ impl Grammar {
         actions.retain(|s| !s.starts_with('#'));
         actions.sort_unstable_by(|a, b| (a.len(), a).cmp(&(b.len(), b)));
         actions.dedup();
+        actions.sort_by_cached_key(|cmd| (cmd.len(), !preferred.contains(cmd), cmd.find(' ')));
         actions
     }
 }
@@ -247,11 +270,14 @@ mod tests {
                 .iter()
                 .any(|cmd| cmd.starts_with("put ") && cmd.contains(" in "))
         );
-        assert!(
+        assert_eq!(
             actions
-                .windows(2)
-                .all(|pair| (pair[0].len(), &pair[0]) < (pair[1].len(), &pair[1]))
+                .iter()
+                .collect::<std::collections::HashSet<_>>()
+                .len(),
+            actions.len()
         );
+        assert_ne!(grammar.on_mask, 0);
         assert!(!actions.iter().any(|s| s.starts_with('#')));
         let mut broken = story.clone();
         let base = word(&story, 14);
