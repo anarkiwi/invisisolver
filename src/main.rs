@@ -1,5 +1,6 @@
 mod actors;
 mod analyze;
+mod causal;
 mod deps;
 mod frotz;
 mod grammar;
@@ -176,6 +177,7 @@ enum Mode {
 }
 
 struct Search {
+    causal: Option<causal::Plan>,
     generator: Generator,
     relations: Option<relations::Relations>,
     treasures: Option<Treasures>,
@@ -422,6 +424,7 @@ fn solve(
     let mut graph_mode = None;
     let mut compact = false;
     let mut symbolic = false;
+    let mut guided = false;
     let mut facts = None;
     let mut frotz = false;
     let mut trace = false;
@@ -436,7 +439,8 @@ fn solve(
             }
             flag if flag.starts_with("--facts=") => facts = flag.strip_prefix("--facts="),
             "--compact" => compact = true,
-            "--symbolic" => {
+            "--symbolic" | "--causal" => {
+                guided |= flag == "--causal";
                 symbolic = true;
                 compact = true;
             }
@@ -459,7 +463,7 @@ fn solve(
     }
     ensure!(
         (facts.is_none() && !compact) || graph_mode.is_some(),
-        "--compact, --symbolic and --facts require --graph or --strong"
+        "--compact, --symbolic, --causal and --facts require --graph or --strong"
     );
     ensure!(
         graph_mode.is_none() || mode == Mode::Exact,
@@ -534,6 +538,7 @@ fn solve(
         None
     };
     let mut search = Search {
+        causal: None,
         generator: Generator {
             actors,
             actions,
@@ -546,6 +551,12 @@ fn solve(
         workers: (0..rayon::current_num_threads()).map(|_| make(1)).collect(),
         goal,
     };
+    if guided && let Outcome::Next(start) = &actual {
+        search.causal = causal::Plan::new(story, &live, start, &search)?;
+        if search.causal.is_none() {
+            eprintln!("no causal model for this request, using symbolic search");
+        }
+    }
     let mut strategy = None;
     let mut route = Vec::new();
     let mut plan = Vec::new();
@@ -626,7 +637,7 @@ fn solve(
 fn run(args: &[String]) -> Result<Vec<String>> {
     ensure!(
         args.len() >= 3,
-        "usage: invisisolver STORY GOAL DEPTH [LIVE_SEED [--world|--iw|--iw1|--iw2|--graph|--strong] [--compact|--symbolic] [--facts=FILE] [--zil|--explore|--actors] [--deps] [--frotz] [COMMAND ...]]"
+        "usage: invisisolver STORY GOAL DEPTH [LIVE_SEED [--world|--iw|--iw1|--iw2|--graph|--strong] [--compact|--symbolic|--causal] [--facts=FILE] [--zil|--explore|--actors] [--deps] [--frotz] [COMMAND ...]]"
     );
     solve(
         &fs::read(&args[0])?,

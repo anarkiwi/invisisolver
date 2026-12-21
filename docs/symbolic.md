@@ -20,9 +20,9 @@ The [grammar report](extraction.md) links templates to action IDs. For action ID
 * Operands refer to zero-based global and local slots, stack depths from the top, or constant words. Consume `pop` stack entries after evaluating operands. Indirect variables use the resolved variable number.
 * Expressions use the V3 opcode and argument list. Apply `assign` or `effect` before taking the outgoing edge. A checked counter uses wrapping `add16` followed by a signed comparison of the new value.
 * A conditional takes its target when the truth of `value` matches `nonzero`. A target can return a value. Otherwise follow `next`. Direct jumps have only a next address.
-* Stop at `return` or `boundary`. A boundary identifies the first call, output, random draw, computed jump or other unsupported operation on a path. Further effects are unknown. Loops remain graph edges.
+* Stop at `return` or `boundary`. A boundary identifies output, a random draw, a computed jump or another unsupported operation on a path. Further effects are unknown. Loops remain graph edges.
 
-The extraction found 525 instruction nodes with 166 branches for Zork I and 689 nodes with 271 branches for Suspended. These are partial control-flow graphs. The search obtains its whole-turn rules from execution, independently of this static report.
+Follow a direct call through its `entry`, with `locals` initialized from arguments and defaults. A return stores into the caller’s `destination` and resumes at `next`. Calls with a computed routine number retain their packed expression. See [interprocedural summaries and causal search](causal.md) for how these partial control-flow graphs guide command selection. The search obtains whole-turn rules from execution.
 
 ## Reusing a turn
 

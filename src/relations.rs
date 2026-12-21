@@ -2,7 +2,7 @@ use crate::{Vm, actors, novelty::World};
 use anyhow::{Context, Result, ensure};
 
 pub struct Relations {
-    targets: Vec<(u8, u8)>,
+    pub(crate) targets: Vec<(u8, u8)>,
     carriers: [bool; 256],
 }
 

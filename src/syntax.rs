@@ -118,27 +118,28 @@ pub(crate) fn parse<'a>(s: &[u8], entries: &'a HashMap<String, usize>) -> Result
     })
 }
 
-pub fn report(t: &Tables<'_>, dictionary_entries: usize) -> Value {
-    let mut groups = BTreeMap::<(u8, u8), Vec<Value>>::new();
-    for &(verb, row) in &t.rows {
-        let mut known = true;
-        let mut words = vec![t.verbs[&verb][0]];
+impl Tables<'_> {
+    pub fn template(&self, verb: u8, row: &[u8; 8]) -> Option<String> {
+        let mut words = vec![self.verbs[&verb][0]];
         for i in 0..2 {
             if row[1 + i] != 0 {
-                if let Some(names) = t.preps.get(&row[1 + i]) {
-                    words.push(names[0]);
-                } else {
-                    known = false;
-                }
+                words.push(self.preps.get(&row[1 + i])?[0]);
             }
-            if i < row[0] as usize {
+            if i < usize::from(row[0]) {
                 words.push(["<direct>", "<indirect>"][i]);
             }
         }
+        Some(words.join(" "))
+    }
+}
+
+pub fn report(t: &Tables<'_>, dictionary_entries: usize) -> Value {
+    let mut groups = BTreeMap::<(u8, u8), Vec<Value>>::new();
+    for &(verb, row) in &t.rows {
         groups
             .entry((row[7], row[0]))
             .or_default()
-            .push(json!({"template":known.then(||words.join(" ")),"verb":verb,"syntax":row}));
+            .push(json!({"template":t.template(verb,&row),"verb":verb,"syntax":row}));
     }
     let forms=groups.into_iter().map(|((action,arity),templates)|{
         let id=action as usize;

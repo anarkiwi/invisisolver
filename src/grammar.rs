@@ -44,7 +44,7 @@ pub struct Grammar {
     directions: BTreeMap<u8, String>,
     pub on_mask: u32,
     forms: Vec<Form>,
-    nouns: Vec<Vec<String>>,
+    pub(crate) nouns: Vec<Vec<String>>,
     objects: usize,
 }
 

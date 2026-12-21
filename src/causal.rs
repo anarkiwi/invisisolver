@@ -1,0 +1,376 @@
+//! Regress containment and location goals through ZIL movement and placement rules.
+use crate::{
+    Goal, Search, State, Vm, entry, grammar::properties, lift, novelty::World, parent, syntax,
+};
+use anyhow::Result;
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, HashSet, VecDeque};
+
+pub fn objects(story: &[u8], vm: &Vm, directions: &BTreeMap<u8, Vec<&str>>) -> Result<Value> {
+    let count = World::read(story)?.objects.len() / 9;
+    let objects = (1..=count as u8).map(|id| {
+        let exits = properties(story, entry(story, id))
+            .filter_map(|(p, data)| directions.get(&p).map(|names| (names[0], data)))
+            .collect::<BTreeMap<_,_>>();
+        json!({"id":id,"parent":parent(story,id),"name":vm.get_object_name(id.into()),"exits":exits})
+    }).collect();
+    Ok(Value::Array(objects))
+}
+
+struct Producer {
+    action: u8,
+    arity: u8,
+    direct: u8,
+    destination: u8,
+    template: String,
+}
+
+fn producers(tables: &syntax::Tables<'_>, analysis: &lift::Analysis) -> Vec<Producer> {
+    let mut result = Vec::new();
+    for &(verb, row) in &tables.rows {
+        let action = row[7];
+        for (direct, destination) in analysis.insertions(tables.actions[action as usize]) {
+            if let Some(template) = tables.template(verb, &row) {
+                result.push(Producer {
+                    action,
+                    arity: row[0],
+                    direct,
+                    destination,
+                    template,
+                });
+            }
+        }
+    }
+    result
+}
+
+pub fn handlers(story: &[u8], vm: &Vm, tables: &syntax::Tables<'_>) -> Value {
+    let analysis = lift::analyze(vm, story, &tables.actions);
+    let mut report = syntax::report(tables, vm.entries().len());
+    report["lifted"] = analysis.report();
+    let insertions = producers(tables, &analysis).into_iter().map(|p| {
+        json!({"action":p.action,"source_global":p.direct,"destination_global":p.destination,"template":p.template})
+    }).collect();
+    report["insertions"] = Value::Array(insertions);
+    report
+}
+
+struct Exit {
+    to: u8,
+    command: String,
+    door: Option<u8>,
+}
+
+pub struct Plan {
+    exits: Vec<Vec<Exit>>,
+    distance: Vec<Vec<u16>>,
+    actors: BTreeMap<u8, String>,
+    targets: Vec<(u8, u8)>,
+    take: Vec<String>,
+    put: Vec<String>,
+    deposit: bool,
+}
+
+impl Plan {
+    pub fn new(story: &[u8], vm: &Vm, start: &State, search: &Search) -> Result<Option<Self>> {
+        let g = &search.generator;
+        let (actors, n) = if let Some(a) = &g.actors {
+            (
+                a.actors
+                    .iter()
+                    .map(|(id, name)| (*id, format!("{name},")))
+                    .collect::<BTreeMap<_, _>>(),
+                a.nouns.len(),
+            )
+        } else if let (Some(id), Some(grammar)) = (g.expedition, &g.grammar) {
+            (BTreeMap::from([(id, String::new())]), grammar.nouns.len())
+        } else {
+            return Ok(None);
+        };
+        let mem = &start.memory;
+        let Some((&actor, _)) = actors.first_key_value() else {
+            return Ok(None);
+        };
+        let current = parent(mem, actor);
+        if current == 0 {
+            return Ok(None);
+        }
+        let root = parent(mem, current);
+        let room = |id: u8| id != 0 && (id as usize) < n && parent(mem, id) == root;
+        let (targets, deposit) = match &search.goal {
+            Goal::Room(name) if g.expedition.is_some() => (
+                (1..n)
+                    .map(|i| i as u8)
+                    .filter(|&i| room(i) && vm.get_object_name(i.into()) == *name)
+                    .map(|i| (actor, i))
+                    .collect(),
+                false,
+            ),
+            Goal::In(_) => (search.relations.as_ref().unwrap().targets.clone(), false),
+            Goal::Deposit(_) => {
+                let t = search.treasures.as_ref().unwrap();
+                (t.items.iter().map(|&id| (id, t.case)).collect(), true)
+            }
+            _ => return Ok(None),
+        };
+        if targets.is_empty() {
+            return Ok(None);
+        }
+        let tables = syntax::parse(story, vm.entries())?;
+        let mut exits: Vec<Vec<Exit>> = (0..n).map(|_| Vec::new()).collect();
+        let mut incoming = vec![Vec::new(); n];
+        for (from, edges) in exits.iter_mut().enumerate().skip(1) {
+            if !room(from as u8) {
+                continue;
+            }
+            for (p, data) in properties(mem, entry(mem, from as u8)) {
+                let Some(direction) = tables.directions.get(&p) else {
+                    continue;
+                };
+                let (to, door) = match *data {
+                    [to] | [to, _, _, _] => (to, None),
+                    [to, d, _, _, _] if (d as usize) < n => (to, Some(d)),
+                    _ => continue,
+                };
+                if room(to) {
+                    edges.push(Exit {
+                        to,
+                        command: direction[0].into(),
+                        door,
+                    });
+                    incoming[to as usize].push(from);
+                }
+            }
+        }
+        let mut distance = vec![Vec::new(); n];
+        for (goal, dist) in distance.iter_mut().enumerate().skip(1) {
+            if !room(goal as u8) {
+                continue;
+            }
+            *dist = vec![u16::MAX; n];
+            dist[goal] = 0;
+            let mut queue = VecDeque::from([goal]);
+            while let Some(to) = queue.pop_front() {
+                for &from in &incoming[to] {
+                    if dist[from] == u16::MAX {
+                        dist[from] = dist[to] + 1;
+                        queue.push_back(from);
+                    }
+                }
+            }
+        }
+        let mut take = Vec::new();
+        let mut put = Vec::new();
+        if targets.iter().any(|(child, _)| !actors.contains_key(child)) {
+            let analysis = lift::analyze(vm, story, &tables.actions);
+            let effects = producers(&tables, &analysis);
+            for one in effects.iter().filter(|e| e.arity == 1) {
+                for two in effects.iter().filter(|e| {
+                    e.direct == one.direct && e.destination != one.destination && e.arity == 2
+                }) {
+                    take.push(one.template.clone());
+                    put.push(two.template.clone());
+                }
+            }
+            take.sort();
+            take.dedup();
+            put.sort();
+            put.dedup();
+        }
+        eprintln!(
+            "causal targets={} rooms={} pickup_forms={} placement_forms={}",
+            targets.len(),
+            distance.iter().filter(|d| !d.is_empty()).count(),
+            take.len(),
+            put.len()
+        );
+        Ok(Some(Self {
+            exits,
+            distance,
+            actors,
+            targets,
+            take,
+            put,
+            deposit,
+        }))
+    }
+
+    fn location(&self, mem: &[u8], mut id: u8) -> Option<u8> {
+        for _ in 0..self.distance.len() {
+            if id == 0 {
+                return None;
+            }
+            if !self.distance[id as usize].is_empty() {
+                return Some(id);
+            }
+            id = parent(mem, id);
+        }
+        None
+    }
+
+    /// Return the least relaxed cost excluded by the current horizon.
+    pub fn select(
+        &self,
+        g: &crate::Generator,
+        mem: &[u8],
+        remaining: usize,
+        commands: &mut Vec<String>,
+    ) -> usize {
+        let names = match (&g.actors, &g.grammar) {
+            (Some(a), _) => &a.nouns,
+            (_, Some(grammar)) => &grammar.nouns,
+            _ => unreachable!("causal plan requires an object vocabulary"),
+        };
+        let mut deferred = usize::MAX;
+        let mut wanted = HashSet::new();
+        let held = self.deposit
+            && self
+                .targets
+                .iter()
+                .any(|&(child, _)| self.actors.contains_key(&parent(mem, child)));
+        for &(child, dest) in &self.targets {
+            let p = parent(mem, child);
+            if p == dest || (held && !self.actors.contains_key(&p)) {
+                continue;
+            }
+            let movement = self.actors.contains_key(&child);
+            let actor = if movement {
+                child
+            } else if self.actors.contains_key(&dest) {
+                dest
+            } else if self.actors.len() == 1 {
+                *self.actors.first_key_value().unwrap().0
+            } else {
+                continue;
+            };
+            let prefix = &self.actors[&actor];
+            let origin = parent(mem, actor) as usize;
+            let placement = p == actor;
+            let Some(target) = self.location(mem, if movement || placement { dest } else { child })
+            else {
+                continue;
+            };
+            let mut cost =
+                usize::from(self.distance[target as usize][origin]) + usize::from(!movement);
+            if !movement && !placement && dest != actor {
+                let Some(room) = self.location(mem, dest) else {
+                    continue;
+                };
+                cost += usize::from(self.distance[room as usize][target as usize]) + 1;
+            }
+            if cost > remaining {
+                deferred = deferred.min(cost);
+                continue;
+            }
+            if origin != target as usize {
+                let d = &self.distance[target as usize];
+                for edge in &self.exits[origin] {
+                    if d[edge.to as usize] >= d[origin] {
+                        continue;
+                    }
+                    wanted.insert(format!("{prefix}{}", edge.command));
+                    if let Some(door) = edge.door {
+                        for noun in &names[door as usize] {
+                            wanted.insert(format!("{prefix}open {noun}"));
+                        }
+                    }
+                }
+            } else if !movement {
+                let container = if placement { dest } else { p };
+                for noun in &names[container as usize] {
+                    wanted.insert(format!("{prefix}open {noun}"));
+                }
+                for noun in &names[child as usize] {
+                    if placement {
+                        for target in &names[dest as usize] {
+                            for t in &self.put {
+                                wanted.insert(format!(
+                                    "{prefix}{}",
+                                    t.replace("<direct>", noun).replace("<indirect>", target)
+                                ));
+                            }
+                        }
+                    } else {
+                        for t in &self.take {
+                            wanted.insert(format!("{prefix}{}", t.replace("<direct>", noun)));
+                        }
+                    }
+                }
+            }
+        }
+        commands.retain(|cmd| wanted.contains(cmd));
+        deferred
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{Goal, solve};
+    use anyhow::Result;
+    use std::fs;
+
+    fn route(game: &str, goal: &str, depth: usize, options: &[&str]) -> Result<Vec<String>> {
+        let story = fs::read(format!("target/{game}.z3"))?;
+        let commands = std::iter::once("--causal")
+            .chain(options.iter().copied())
+            .map(String::from)
+            .collect();
+        solve(&story, Goal::parse(goal)?, depth, 1, commands)
+    }
+
+    #[test]
+    fn room_and_door() -> Result<()> {
+        let path = route("zork1", "room=Kitchen", 4, &["--graph", "--explore"])?;
+        assert_eq!(path, ["n", "e", "open window", "w"]);
+        Ok(())
+    }
+
+    #[test]
+    fn fallback_for_compound_command() -> Result<()> {
+        let flag = format!("target/fallback-{}.jsonl", std::process::id());
+        let path = route(
+            "zork1",
+            "room=Behind House",
+            1,
+            &[
+                "--graph",
+                "--explore",
+                &format!("--facts={flag}"),
+                "north. east",
+            ],
+        )?;
+        assert_eq!(path, ["north. east"]);
+        let facts = fs::read_to_string(&flag)?;
+        fs::remove_file(flag)?;
+        let headers = facts
+            .lines()
+            .map(|s| serde_json::from_str::<serde_json::Value>(s).unwrap())
+            .filter_map(|r| r["causal"].as_bool())
+            .collect::<Vec<_>>();
+        assert_eq!(headers, [true, false]);
+        Ok(())
+    }
+
+    #[test]
+    fn two_actors_and_nested_objects() -> Result<()> {
+        let path = route(
+            "suspended",
+            "in=tres:Poet;quart:Sensa",
+            6,
+            &["--strong", "--actors"],
+        )?;
+        assert_eq!(path.len(), 6);
+        assert!(path.iter().any(|s| s == "poet,get tres"));
+        assert!(path.iter().any(|s| s == "sensa,get quart"));
+        Ok(())
+    }
+
+    #[test]
+    fn regress_pickup_and_return() -> Result<()> {
+        let path = route("zork1", "deposit=1", 55, &["--graph", "--explore"])?;
+        assert_eq!(path.len(), 12);
+        assert!(path.iter().any(|s| s == "get egg"));
+        assert_eq!(path.last().unwrap(), "put egg in case");
+        Ok(())
+    }
+}
