@@ -1,5 +1,6 @@
 mod fuzz;
 mod navigation;
+mod ordering;
 pub(crate) mod refine;
 use crate::{Goal, Outcome, State, Vm, World, advance, machine, play, relations::Relations};
 use anyhow::{Result, bail, ensure};
@@ -51,6 +52,7 @@ pub enum Mode<'a> {
     Refine(&'a str),
     Fuzz,
     Navigate,
+    Order,
 }
 
 pub fn report(story: &[u8], spec: &str, script: &str, seed: u32, mode: Mode) -> Result<Value> {
@@ -101,6 +103,9 @@ pub fn report(story: &[u8], spec: &str, script: &str, seed: u32, mode: Mode) -> 
         target.check(outcome) == Outcome::Hit,
         "walkthrough missed goal"
     );
+    if matches!(mode, Mode::Order) {
+        return ordering::report(story, &target, &states, &commands, seed, fresh);
+    }
     if matches!(mode, Mode::Navigate) {
         return navigation::report(story, &target, &states, &commands, seed, fresh);
     }
