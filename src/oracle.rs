@@ -58,6 +58,14 @@ pub enum Mode<'a> {
     Select(String),
 }
 
+pub fn saved_seed(script: &str) -> Result<u32> {
+    let data: Value = serde_json::from_str(script)?;
+    Ok(match data.get("seed") {
+        Some(value) => serde_json::from_value(value.clone())?,
+        None => 1,
+    })
+}
+
 pub fn report(story: &[u8], spec: &str, script: &str, seed: u32, mode: Mode) -> Result<Value> {
     let fresh = || {
         let mut v = machine(story, seed);

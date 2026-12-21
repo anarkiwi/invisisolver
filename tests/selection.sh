@@ -1,10 +1,10 @@
 #!/bin/bash
 set -euo pipefail
-if [[ ! -s target/oracle/best1.json ]]; then tests/navigation.sh; fi
+if [[ ! -s target/oracle/best1.json ]]; then tests/navigation.sh 1; fi
 cd target/oracle
 goal='your ranking was 1'
 start=$SECONDS
-last=${1:-3}
+last=${1:-1}
 test "$last" -gt 0
 jq -er '.compact[]' best1.json >demonstration
 awk '
@@ -39,6 +39,13 @@ verify_selection selected 1 1
 jq -r '.commands[]' selected.json >selected
 ../release/invisisolver ../suspended.z3 --order "$goal" selected 1 >reordered.json
 verify_selection reordered 1 2
+if ((last==1)); then
+    jq --slurpfile result reordered.json '{story,seed,commands:$result[0].commands,alternatives:[$result[0].commands[] | []]}' selected.json >policy.json
+    ../release/invisisolver ../suspended.z3 --execute "$goal" policy.json >live1.json
+    jq -e --slurpfile plan policy.json '.seed==1 and .commands==$plan[0].commands and .probes==(.commands|length)' live1.json >/dev/null
+    verify_selection live1 1 3
+    exit 0
+fi
 jq -e --slurpfile result reordered.json '
     $result[0] as $r | .alternatives as $choices |
     {story,alternatives,commands:$r.commands} |

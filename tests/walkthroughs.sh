@@ -31,7 +31,9 @@ measure_path zork1 'in=painting:trophy case' painting
 measure_path zork2 'room=Riddle Room' ride
 measure_path zork3 'you exit the puzzle' puzzle
 measure_path planetfall 'room=Courtyard' escape
-for seed in 1 2 3; do
+last=${1:-3}
+[[ $last =~ ^[1-3]$ ]]
+for ((seed=1;seed<=last;seed++)); do
     /usr/games/dfrotz -m -p -s "$seed" ../suspended.z3 <repair_path >observations
     code=$(sed -nE 's/.*It says ([A-Z]{6})\..*/\1/p' observations)
     [[ ${#code} == 6 ]]

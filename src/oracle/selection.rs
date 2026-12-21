@@ -305,6 +305,14 @@ mod tests {
     }
 
     #[test]
+    fn pinned_seed_and_legacy_policy() -> Result<()> {
+        assert_eq!(super::super::saved_seed(r#"{"seed":123456}"#)?, 123456);
+        assert_eq!(super::super::saved_seed("{}")?, 1);
+        assert!(super::super::saved_seed(r#"{"seed":-1}"#).is_err());
+        Ok(())
+    }
+
+    #[test]
     fn remove_superfluous_order() -> Result<()> {
         let story = std::fs::read("target/suspended.z3")?;
         let demo = "poet,look\nsensa,go to sub supply room\nwait\nsensa,take ramp";

@@ -1,12 +1,17 @@
 #!/bin/bash
 set -euo pipefail
-if [[ ! -s target/oracle/win1 || ! -s target/oracle/win2 || ! -s target/oracle/win3 ]]; then
-    tests/walkthroughs.sh
-fi
+last=${1:-3}
+[[ $last =~ ^[1-3]$ ]]
+for ((seed=1;seed<=last;seed++)); do
+    if [[ ! -s target/oracle/win$seed ]]; then
+        tests/walkthroughs.sh "$last"
+        break
+    fi
+done
 cd target/oracle
 goal='You successfully completed your task'
 start=$SECONDS
-for seed in 1 2 3; do
+for ((seed=1;seed<=last;seed++)); do
     report="nav$seed.json"
     ../release/invisisolver ../suspended.z3 --navigate "$goal" "win$seed" "$seed" >"$report"
     jq -e --rawfile script "win$seed" '
@@ -31,7 +36,7 @@ for seed in 1 2 3; do
     grep -Fq "your ranking was 1." "best$seed.log"
     jq -rs -f ../../tests/navigation.jq "$report" "best$seed.json" >"navigation$seed.html"
     jq -r '"\(.commands|length) turns, \(.slots|length) navigation slots"' "$report"
-    awk -v done="$seed" -v elapsed="$((SECONDS-start))" 'BEGIN {
-        printf "dfrotz %d/3 %.2f runs/s\n", done, done/(1+elapsed)
+    awk -v done="$seed" -v last="$last" -v elapsed="$((SECONDS-start))" 'BEGIN {
+        printf "dfrotz %d/%d %.2f runs/s\n", done, last, done/(1+elapsed)
     }' >&2
 done

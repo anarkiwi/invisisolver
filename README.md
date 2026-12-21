@@ -1,6 +1,6 @@
 # invisisolver
 
-Parallel search and adaptive replay for trusted V3 Z-machine stories. Requires stable Rust and Git. Tests also use Inform 6, Mono, unzip, the Z3 SMT solver, curl and sha256sum. Full release tests use dfrotz 2.54.
+Parallel search and adaptive replay for trusted V3 Z-machine stories. Planning and replay share a seed (default 1). Saved plans supply their seed unless explicitly overridden. Requires stable Rust and Git. Tests also use Inform 6, Mono, unzip, the Z3 SMT solver, curl and sha256sum. Full release tests use dfrotz 2.54.
 
 ```sh
 ./prepare.sh
@@ -25,7 +25,7 @@ invisisolver --adventures DIR SEED COUNT [--zil]
 invisisolver --generate DIR SEED COUNT SWITCHES [--blocked]
 invisisolver STORY --victory ENDING [STATE_BUDGET]
 invisisolver STORY --analyze [--from=FILE] [--seeds=1,2,...] [--frotz] [COMMAND ...]
-invisisolver STORY GOAL DEPTH [LIVE_SEED [--world[=FILE]|--iw|--iw1|--iw2|--graph|--strong] [--compact|--symbolic|--causal] [--states=N] [--from=FILE] [--facts=FILE] [--zil|--explore|--actors] [--deps] [--frotz] [COMMAND ...]]
+invisisolver STORY GOAL DEPTH [SEED [--world[=FILE]|--iw|--iw1|--iw2|--graph|--strong] [--compact|--symbolic|--causal] [--states=N] [--from=FILE] [--facts=FILE] [--zil|--explore|--actors] [--deps] [--frotz] [COMMAND ...]]
 ```
 
 - [Reconstruct Suspended navigation](docs/navigation.md) with `--navigate` and verify a compressed schedule.

@@ -1,13 +1,13 @@
 # Backward action selection in Suspended
 
-After [fixture setup](navigation.md), run the selection experiment. The first argument gives the last seed, defaulting to 3. Use jq and dfrotz 2.54.
+After [fixture setup](navigation.md), run the selection experiment. By default, training, ordering and replay use seed 1. The fixed policy retains the selected reset commands. The test requires replay to issue exactly one VM input per command. To opt into the transfer experiment, supply a last seed greater than 1. Use jq and dfrotz 2.54.
 
 ```sh
 cargo build --release --locked
-RAYON_NUM_THREADS=2 tests/selection.sh 101
+RAYON_NUM_THREADS=2 tests/selection.sh
 cd target/oracle
 jq '.steps[] | select(.turn==29 or .turn==39)' selected.json
-jq -r '.commands[]' live2.json | /usr/games/dfrotz -m -p -s 2 ../suspended.z3
+jq -r '.commands[]' live1.json | /usr/games/dfrotz -m -p -s 1 ../suspended.z3
 ```
 
 ## Inputs and exclusions
@@ -24,9 +24,11 @@ The trace tracks reads before writes. When walking backwards, remove written add
 
 `selected.json` records per-turn candidates, selected commands, preferred address/value pairs and parent or attribute differences against the demonstrated transition on the same prompt. This comparison excludes the stack, globals, RNG, properties, object list ordering and terminal transitions.
 
+The `--execute` command defaults to the seed stored in the plan, falling back to 1 for older plans without one. An explicit CLI seed overrides the stored value. Match dfrotz with `-s` and the same seed.
+
 ## Transfer to new seeds
 
-The experiment feeds the selected commands to [the order planner](ordering.md), remaps the alternative bindings to their new positions, and erases the two selected reset inputs. The resulting `policy.json` contains the story identifier, fixed inputs and possible bindings. No demonstration snapshots or successful reset pair are needed at execution time.
+Run `tests/selection.sh 101` from the project root for the multi-seed experiment. The experiment feeds the selected commands to [the order planner](ordering.md), remaps the alternative bindings to their new positions, and erases the two selected reset inputs. The resulting `policy.json` contains the story identifier, fixed inputs and possible bindings. No demonstration snapshots or successful reset pair are needed at execution time.
 
 ```sh
 ../release/invisisolver ../suspended.z3 --execute 'your ranking was 1' policy.json 42 >play42.json
