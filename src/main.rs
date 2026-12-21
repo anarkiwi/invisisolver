@@ -560,15 +560,15 @@ fn solve(
         graph_mode.is_none() || mode == Mode::Exact,
         "graph search cannot use novelty or world pruning"
     );
-    let make = |default_seed| {
-        let mut vm = machine(story, default_seed);
+    let make = || {
+        let mut vm = machine(story, seed);
         if frotz {
             frotz::configure(&mut vm, seed);
         }
         vm
     };
-    let mut live = make(seed);
-    let mut expected = make(1);
+    let mut live = make();
+    let mut expected = make();
     let mut actual = bootstrap(&mut live, &goal, prefix, true)?;
     let mut predicted = if prefix.is_some() {
         actual.clone()
@@ -646,7 +646,7 @@ fn solve(
         relations,
         treasures,
         mode,
-        workers: (0..rayon::current_num_threads()).map(|_| make(1)).collect(),
+        workers: (0..rayon::current_num_threads()).map(|_| make()).collect(),
         goal,
     };
     if guided && let Outcome::Next(start) = &actual {
@@ -696,7 +696,7 @@ fn solve(
             }
             strategy.as_ref().unwrap().command(&state, remaining)?
         } else {
-            if !matches!(&predicted, Outcome::Next(p) if p.same_world(&state)) {
+            if !matches!(&predicted, Outcome::Next(p) if p == &state) {
                 eprintln!("diverged, replanning");
                 plan.clear();
                 predicted = Outcome::Next(state.clone());
@@ -735,7 +735,7 @@ fn solve(
 fn run(args: &[String]) -> Result<Vec<String>> {
     ensure!(
         args.len() >= 3,
-        "usage: invisisolver STORY GOAL DEPTH [LIVE_SEED [--world[=FILE]|--iw|--iw1|--iw2|--graph|--strong] [--compact|--symbolic|--causal] [--states=N] [--from=FILE] [--facts=FILE] [--zil|--explore|--actors] [--deps] [--frotz] [COMMAND ...]]"
+        "usage: invisisolver STORY GOAL DEPTH [SEED [--world[=FILE]|--iw|--iw1|--iw2|--graph|--strong] [--compact|--symbolic|--causal] [--states=N] [--from=FILE] [--facts=FILE] [--zil|--explore|--actors] [--deps] [--frotz] [COMMAND ...]]"
     );
     solve(
         &fs::read(&args[0])?,
@@ -758,13 +758,19 @@ fn main() -> Result<()> {
             || flag.starts_with("--refine="))
     {
         ensure!(rest.len() <= 1, "expected optional seed");
+        let script = fs::read_to_string(path)?;
+        let seed = match rest.first() {
+            Some(s) => s.parse()?,
+            None if flag == "--execute" => oracle::saved_seed(&script)?,
+            None => 1,
+        };
         println!(
             "{}",
             oracle::report(
                 &fs::read(file)?,
                 goal,
-                &fs::read_to_string(path)?,
-                rest.first().map_or(Ok(1), |s| s.parse())?,
+                &script,
+                seed,
                 match flag.as_str() {
                     "--fuzz" => oracle::Mode::Fuzz,
                     "--navigate" => oracle::Mode::Navigate,
@@ -829,7 +835,7 @@ mod tests {
     }
 
     #[test]
-    fn replan_on_local_variable_change() {
+    fn route_for_seed_across_worker_counts() {
         for (seed, side) in [(1, "left"), (123456, "right")] {
             for threads in [1, 4] {
                 let pool = rayon::ThreadPoolBuilder::new()
@@ -850,6 +856,19 @@ mod tests {
                 assert_eq!(route, ["start", side]);
             }
         }
+    }
+
+    #[test]
+    fn requested_seed_controls_planning() -> Result<()> {
+        let route = solve(
+            &puzzle(),
+            Goal::parse("VICTORY")?,
+            2,
+            123456,
+            vec!["start".into(), "right".into()],
+        )?;
+        assert_eq!(route, ["start", "right"]);
+        Ok(())
     }
 
     #[test]

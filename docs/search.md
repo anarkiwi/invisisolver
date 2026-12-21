@@ -73,7 +73,7 @@ This mode assumes the packed ZIL layout and property conventions of release 119.
 
 Each Rayon worker owns an interpreter and restores prompt snapshots into its existing story buffer. Search distributes parent-command pairs across workers at each priority and depth. Results merge in input order. Exact mode uses breadth-first ordering for reproducible shortest routes within the selected action set and model. Snapshots include dynamic memory, program counter, frames, output controls and random state. The visited set checks equality after hashing. Parent indices reconstruct a route without copying command histories.
 
-By default planning uses seed 1. Replay runs an independent interpreter with the requested seed (default 1). The solver compares memory, frames, program counter and output controls at each prompt, allowing different random streams. Divergence discards the remaining plan and searches from the live snapshot, including its generator. RANDOM 0 resets to the configured seed for reproducibility. A losing terminal outcome cannot be repaired. The planner can miss a route if seed 1 has no solution.
+Planning, worker interpreters and live replay start with the same requested seed (default 1). Snapshot restoration includes the generator state. The solver compares complete prompts including RNG state before reusing a plan. Divergence discards the remaining plan and restarts search at the live snapshot. RANDOM 0 resets to the configured seed. A different sequence of inputs may consume a different number of draws. A losing terminal outcome cannot be repaired.
 
 ## Seeded Frotz replay
 
