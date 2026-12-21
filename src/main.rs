@@ -4,6 +4,7 @@ mod deps;
 mod frotz;
 mod grammar;
 mod graph;
+mod lift;
 mod novelty;
 mod policy;
 mod quotient;
@@ -102,6 +103,7 @@ impl Goal {
     }
 }
 
+#[derive(Debug, Clone, PartialEq)]
 enum Outcome {
     Hit,
     Next(State),
@@ -419,6 +421,7 @@ fn solve(
     let mut generator = None;
     let mut graph_mode = None;
     let mut compact = false;
+    let mut symbolic = false;
     let mut facts = None;
     let mut frotz = false;
     let mut trace = false;
@@ -433,6 +436,10 @@ fn solve(
             }
             flag if flag.starts_with("--facts=") => facts = flag.strip_prefix("--facts="),
             "--compact" => compact = true,
+            "--symbolic" => {
+                symbolic = true;
+                compact = true;
+            }
             "--frotz" => frotz = true,
             "--deps" => trace = true,
             "--world" => mode = Mode::World,
@@ -452,7 +459,7 @@ fn solve(
     }
     ensure!(
         (facts.is_none() && !compact) || graph_mode.is_some(),
-        "--compact and --facts require --graph or --strong"
+        "--compact, --symbolic and --facts require --graph or --strong"
     );
     ensure!(
         graph_mode.is_none() || mode == Mode::Exact,
@@ -575,6 +582,7 @@ fn solve(
                     strong,
                     facts,
                     compact,
+                    symbolic,
                 )?);
             }
             strategy.as_ref().unwrap().command(&state, remaining)?
@@ -618,7 +626,7 @@ fn solve(
 fn run(args: &[String]) -> Result<Vec<String>> {
     ensure!(
         args.len() >= 3,
-        "usage: invisisolver STORY GOAL DEPTH [LIVE_SEED [--world|--iw|--iw1|--iw2|--graph|--strong] [--compact] [--facts=FILE] [--zil|--explore|--actors] [--deps] [--frotz] [COMMAND ...]]"
+        "usage: invisisolver STORY GOAL DEPTH [LIVE_SEED [--world|--iw|--iw1|--iw2|--graph|--strong] [--compact|--symbolic] [--facts=FILE] [--zil|--explore|--actors] [--deps] [--frotz] [COMMAND ...]]"
     );
     solve(
         &fs::read(&args[0])?,

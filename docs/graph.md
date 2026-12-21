@@ -9,7 +9,7 @@ target/release/invisisolver target/zork1.z3 room=Kitchen 4 1 --graph --explore
 target/release/invisisolver target/suspended.z3 in=tres:Poet 3 1 --graph --actors
 ```
 
-The [awhbitahl fact model](https://github.com/anarkiwi/awhbitahl/blob/a539757/docs/facts.md) motivates keeping execution witnesses for synthetic results. The Rust solver runs its own instrumented Z-machine. Each graph starts at the live first prompt. Workers restore snapshots and execute every generated command at each expanded prompt. They follow actual conditional jumps. Forcing an arbitrary jump could invent a route through a locked door.
+The [awhbitahl fact model](https://github.com/anarkiwi/awhbitahl/blob/a539757/docs/facts.md) motivates keeping execution witnesses for synthetic results. The Rust solver runs its own instrumented Z-machine. Each graph starts at the live first prompt. Workers restore snapshots and evaluate every generated command at each expanded prompt. With [symbolic reuse](symbolic.md), one VM execution can serve multiple prompts. They follow actual conditional jumps. Forcing an arbitrary jump could invent a route through a locked door.
 
 * `--graph` follows the supplied generator state.
 * `--strong` visits each possible positive-range RANDOM result. Each rerun fixes a prefix of draws and discovers the remaining calls by execution. The generator still advances. This covers calls whose existence or range depends on earlier results. Independent choices can overestimate uncertainty for seeded generators.

@@ -1,0 +1,22 @@
+Global location;
+Global score;
+Global turns;
+Global ticks;
+Object Lab "Clock";
+Array line -> 80;
+Array tokens -> 34;
+
+[ Main;
+    location = Lab;
+    score = 0; turns = 0;
+    line->0 = 79;
+    tokens->0 = 8;
+    while (true) {
+        @sread line tokens;
+        @inc_chk ticks 7 ?expired;
+        print "Tick.^";
+    }
+    .expired;
+    print "Expired.^";
+    quit;
+];
