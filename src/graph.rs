@@ -362,7 +362,7 @@ pub fn build(
                                         id
                                     } else {
                                         ensure!(
-                                            states.len() < 50_000,
+                                            states.len() < search.state_limit,
                                             "graph state budget exceeded"
                                         );
                                         let id = states.len() + ROOT;
@@ -512,6 +512,17 @@ pub fn build(
         }
         if next_depth != usize::MAX && next_depth <= limit && next_depth > depth {
             depth = next_depth;
+            continue 'refine;
+        }
+        if !edges.is_empty()
+            && depth > 1
+            && search
+                .causal
+                .as_mut()
+                .is_some_and(crate::causal::Plan::allow_wait)
+        {
+            eprintln!("causal proposals exhausted, enabling timed waits");
+            depth = limit;
             continue 'refine;
         }
         if search.causal.take().is_some() {

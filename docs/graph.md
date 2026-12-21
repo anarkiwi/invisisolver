@@ -33,4 +33,4 @@ The timed fixture requires two switches, two waits and an open command. Its poss
 
 ## Scope
 
-The graph covers generated commands from the first prompt up to the search bound. Startup randomness is already resolved. Goal recognition and command coverage remain caller responsibilities. The solver aborts on more than 4,096 executions per command at a prompt, 50,000 prompt states per pass or one million turn executions across passes. Large frontiers and JSON traces can exhaust resources earlier. A cutoff leaves solvability open.
+The graph covers generated commands from the first prompt up to the search bound. Startup randomness is already resolved. Goal recognition and command coverage remain caller responsibilities. The solver aborts on more than 4,096 executions per command at a prompt, the configured prompt state limit per pass (default 50,000) or one million turn executions across passes. Large frontiers and JSON traces can exhaust resources earlier. A cutoff leaves solvability open.

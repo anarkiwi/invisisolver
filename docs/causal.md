@@ -19,7 +19,7 @@ Starting at each action routine, the analyzer visits branch targets and follows 
 The JSON report includes these fields.
 
 * `lifted.summaries` uses routine header byte addresses as keys. Each entry lists direct callees, zero-based global write indices, object movement instruction addresses and unknown effect sites. Indirect calls, writes through computed addresses and unsupported operations can hide other effects.
-* `insertions` joins grammar rows to reachable `insert_obj` instructions whose two operands reference globals. The pickup form uses globals 72 and 130 in Zork I, and 127 and 114 in Suspended. These are extracted from the two fixture releases. No global number is supplied to the planner.
+* `insertions` joins grammar rows to reachable `insert_obj` instructions whose source references a global and whose destination is a global or literal object. The pickup form uses globals 72 and 130 in Zork I, and 127 and 114 in Suspended. These are extracted from the two fixture releases. No global number is supplied to the planner.
 * `objects` gives initial object IDs, names, parents and raw property bytes for direction codes. The planner uses the live first prompt for its map.
 
 A one-object form moving the same source global as a two-object form, with a different destination global, suggests a pickup and placement pair. These are possible effects. An individual handler may branch away from the insertion, or another routine may intercept the command.
@@ -45,6 +45,6 @@ The table counts VM turn executions across passes, excluding live replay. Genera
 
 The single-robot proposal encounters no random draws. The deposit run exercises synthetic outcomes. These counts measure command selection on specific goals. They give no bound on full-game search.
 
-A successful proposal can miss shorter solutions. When guided search exhausts its proposals without a policy, the solver restarts with all generated commands and the original horizon. Unsupported goal and generator combinations use ordinary symbolic search. Resource limits still abort the search and apply across attempts. The fallback test uses a compound command that traverses two rooms in one input.
+A successful proposal can miss shorter solutions. For single-player searches with a wait verb, an exhausted nonempty guided pass can first retry with timed waits. If guided search fails, the solver restarts with all generated commands and the original horizon. Unsupported goal and generator combinations use ordinary symbolic search. Resource limits still abort the search and apply across attempts. The fallback test uses a compound command that traverses two rooms in one input.
 
 Computed exits, lighting, hidden switches, other actors' prerequisites and novel ways of transporting objects can require commands outside the proposal. A seeded two-deposit attempt with a 25-turn budget reached the graph state limit. The existing novelty modes remain available for broader exploration.

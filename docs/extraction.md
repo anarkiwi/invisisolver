@@ -19,8 +19,10 @@ The decoder reads seven-byte V3 ZIL vocabulary records and checks the linked VER
 |---|---:|---:|---:|---:|---:|
 | Zork I | 684 | 135 | 267 | 175 | 148 |
 | Suspended | 676 | 104 | 236 | 151 | 119 |
+| Planetfall | 668 | 104 | 252 | 161 | 138 |
+| Zork III | 600 | 135 | 267 | 175 | 148 |
 
-These counts precede object and actor binding. Suspended has one row for action 71 with unresolved preposition 238. Its template is null. The other row for that action has a known preposition. The ZIL generator skips unresolved templates. Its object scope and masks assume Zork's layout. Use `--actors` for Suspended.
+These counts precede object and actor binding. Suspended has one row for action 71 with unresolved preposition 238. Its template is null. The other row for that action has a known preposition. The ZIL generator skips unresolved templates. The generator infers noun lists from vocabulary pointers and room-local objects from door references. Use `--actors` for Suspended.
 
 With no command arguments the analyzer probes zero-object templates and directions. Explicit commands replace these defaults. Workers run each command separately at the same first prompt with seed 1. A call to an ACTIONS routine is evidence of reaching that handler. A command can invoke multiple handlers or be intercepted before reaching one.
 

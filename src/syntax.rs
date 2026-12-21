@@ -153,7 +153,12 @@ mod tests {
     use super::*;
     #[test]
     fn packed_and_aligned_syntax() {
-        for (name, count, rows, n) in [("zork1", 135, 267, 148), ("suspended", 104, 236, 119)] {
+        for (name, count, rows, n) in [
+            ("zork1", 135, 267, 148),
+            ("suspended", 104, 236, 119),
+            ("planetfall", 104, 252, 138),
+            ("zork3", 135, 267, 148),
+        ] {
             let s = std::fs::read(format!("target/{name}.z3")).unwrap();
             let vm = crate::machine(&s, 1);
             let t = parse(&s, vm.entries()).unwrap();
