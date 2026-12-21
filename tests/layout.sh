@@ -16,7 +16,7 @@ for seed in "$@"; do
     dir=$root/layout-$seed
     mkdir -p "$dir"
     story=$dir/suspended.z3
-    rm -f "$story"
+    if [[ -f $story ]]; then rm -- "$story"; fi
     "$solver" target/suspended.z3 --relocate "$seed" "$story" >"$dir/map.json"
     tests/discover.sh "$story" "$dir"
     jq -en --slurpfile a "$root/model.json" --slurpfile b "$dir/model.json" '
@@ -29,6 +29,7 @@ for seed in "$@"; do
     "$solver" "$story" --regress "$goal" "$dir/trained.json" 1 >"$dir/win.json"
     jq -er '.commands[]' "$dir/win.json" | /usr/games/dfrotz -m -p -s 1 "$story" >"$dir/win.log"
     grep -Fq "$goal." "$dir/win.log"
+    cmp <(jq .commands target/oracle/result.json) <(jq .commands "$dir/win.json")
     compare_play target/oracle/result.log "$dir/win.log"
     ((++done_count))
     awk -v i="$done_count" -v total="$#" -v elapsed="$((SECONDS-start))" 'BEGIN {

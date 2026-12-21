@@ -4,10 +4,8 @@ mod causal;
 mod delta;
 mod deps;
 mod frotz;
-mod generated;
 mod grammar;
 mod graph;
-mod infer;
 mod lift;
 mod novelty;
 mod oracle;
@@ -806,22 +804,6 @@ fn main() -> Result<()> {
             )?
         );
         return Ok(());
-    }
-    if let [file, flag, goal] = args.as_slice()
-        && flag == "--infer"
-    {
-        println!("{}", infer::report(&fs::read(file)?, goal)?);
-        return Ok(());
-    }
-    if let [flag, rest @ ..] = args.as_slice()
-        && flag == "--adventures"
-    {
-        return generated::adventure::run(rest);
-    }
-    if let [flag, rest @ ..] = args.as_slice()
-        && flag == "--generate"
-    {
-        return generated::run(rest);
     }
     if let [story, flag, ending, rest @ ..] = args.as_slice()
         && flag == "--victory"

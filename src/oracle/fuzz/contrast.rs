@@ -1,5 +1,5 @@
 use super::{Experiment, Swap, minimize};
-use crate::{Outcome, State, Vm, World, entry, graph::observe, play};
+use crate::{Outcome, State, Vm, graph::observe, play};
 use anyhow::{Result, ensure};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -60,10 +60,7 @@ impl Step<'_> {
         if cmd != alt_cmd {
             choices.push(0);
         }
-        let objects = entry(&base.memory, 1);
-        let end = objects + World::read(&base.memory)?.objects.len();
         let mut other = Vec::new();
-        let globals = vm.globals_base();
         let mut visited = vec![false; base.memory.len()];
         for (write, at, len) in events {
             let mut unit = Vec::new();
@@ -74,9 +71,7 @@ impl Step<'_> {
                 {
                     continue;
                 }
-                if (objects..end).contains(&x) && (x - objects) % 9 < 4
-                    || (globals..globals + 480).contains(&x)
-                {
+                if self.exp.tracked(x) {
                     unit.push(x);
                 } else {
                     other.push(x);

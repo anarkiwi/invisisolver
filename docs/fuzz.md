@@ -10,7 +10,7 @@ jq '.outcomes, .graph.fields, .retries' report.json
 jq '(.swaps | map(.[0:2]) | index([69,70])) as $i | .chains[$i]' report.json
 ```
 
-The reproduction script runs the completion and top-rank goals separately. It checks completion against dfrotz, writes replay outcomes and generates an interactive `target/oracle/schedules.html`. Open the HTML locally. The pinned external guide and its adapted solution stay in ignored storage.
+The reproduction script runs the completion and top-rank goals separately. It checks completion and all winning retries against dfrotz, compares the exact set of rank-one swaps with dfrotz rankings, writes sorted replay outcomes and generates an interactive `target/oracle/schedules.html`. Open the HTML locally. The pinned external guide and its adapted solution stay in ignored storage.
 
 ## Experiment
 
@@ -27,7 +27,18 @@ Transfer candidate units from the winning prompt into the variant. Replay one tu
 - `graph.fields` orders the selected bytes. Global indices start at zero. Object labels attr0 through attr3 denote attribute bytes. `graph.nodes` gives their observed values. IDs 0 and 1 denote goal hit and other termination. An unfinished path ends on a real prompt.
 - `graph.paths[0]` is the original. Path k+1 corresponds to swap k. `graph.edges` contains source node, command index, destination node and traversal counts on winning, other terminal and unfinished runs. Equal command strings share their first index. These counts include the common prefixes. They are observations under this mutation distribution, not success probabilities. Different full VM states can share a node. Treat paths assembled across runs as proposals requiring fresh replay.
 
-The experiment uses quadratic many schedules and up to cubic many ordinary turns. Intervention cost depends on the changing fields and chain depth. Projected paths take space proportional to the replayed turns. Use a milestone prefix for very long solutions.
+For a script of length n there are at most n(n−1)/2 swaps and O(n³) ordinary turns. Intervention cost depends on the changing fields and chain depth. Use a milestone prefix for very long solutions.
+
+## Graph construction
+
+During a legal swap run the fuzzer records changes to global and object attribute bytes between successive prompts. After the intervention pass selects the fields to explain, each path starts with the original node IDs through the first swapped prompt. Applying the recorded changes to the selected columns reconstructs the rest of the path. Memory use scales with replayed turns and recorded byte changes. A regression test compares each projected node against an independent VM replay of the timed fixture.
+
+To benchmark an existing build, run the following after `tests/walkthroughs.sh 1`. Use the same worker count, seed and input when comparing reports.
+
+```sh
+time RAYON_NUM_THREADS=2 target/release/invisisolver target/suspended.z3 \
+    --fuzz 'You successfully completed your task' target/oracle/win1 1 >target/fuzz.json
+```
 
 ## Suspended, release 8, seed 1
 

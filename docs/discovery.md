@@ -18,6 +18,10 @@ Each robot gets a parallel breadth-first exploration from reset. At each prompt,
 
 The model records a predecessor per retained transition. Each chain witnesses one way to reach a state. It does not establish causal necessity. For each requested parent assignment the planner selects a shortest observed chain, then schedules the union in a fresh VM. Independently selected chains may conflict. The three test goals check joint movement, joint inventory and retrieval across an obstacle. Discovery has no terminal victory detector.
 
+## Expected failures
+
+Run `cargo test --release --locked xfail` to check three gaps against one shared binary-only model. The completion text currently has no trained terminal rule. The fuse and cutter goals resolve in the story but have no producer for the requested ownership change. The tests check the specific error for each goal. Any other error propagates. A successful plan reports XPASS and fails the test so it can be promoted to independent dfrotz replay.
+
 ## Layout fuzzing
 
 ```sh

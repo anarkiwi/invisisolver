@@ -1,5 +1,5 @@
 FROM rust:slim-bookworm AS tools
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git inform6-compiler frotz z3 unzip mono-runtime libmono-system-core4.0-cil libmono-system-xml4.0-cil libmono-microsoft-csharp4.0-cil \
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git inform6-compiler frotz z3 \
     && rm -rf /var/lib/apt/lists/*
 RUN rustup component add llvm-tools-preview rustfmt clippy \
     && cargo install --locked cargo-llvm-cov
