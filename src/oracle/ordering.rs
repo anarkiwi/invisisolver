@@ -7,16 +7,17 @@ use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
-struct Effect {
-    object: u8,
-    field: usize,
-    mask: u8,
-    before: u8,
-    after: u8,
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct Effect {
+    pub(super) object: u8,
+    pub(super) field: usize,
+    pub(super) mask: u8,
+    pub(super) before: u8,
+    pub(super) after: u8,
 }
 
 impl Effect {
-    fn value(&self, s: &State) -> u8 {
+    pub(super) fn value(&self, s: &State) -> u8 {
         s.memory[entry(&s.memory, self.object) + self.field] & self.mask
     }
 }
@@ -43,7 +44,7 @@ impl Action<'_> {
     }
 }
 
-fn effects(before: &State, after: &State, control: &State) -> Result<Vec<Effect>> {
+pub(super) fn effects(before: &State, after: &State, control: &State) -> Result<Vec<Effect>> {
     let mut result = vec![];
     let count = World::read(&before.memory)?.objects.len() / 9;
     for object in 1..=count as u8 {
@@ -125,14 +126,21 @@ fn compile(
 }
 
 fn reduce(actions: &mut [Action<'_>]) {
+    reduce_edges(actions.iter_mut().map(|a| &mut a.requires));
+}
+
+// Prerequisites must precede their consumers in the supplied order.
+pub(super) fn reduce_edges<'a>(rows: impl Iterator<Item = &'a mut Vec<usize>>) {
     let mut ancestors: Vec<HashSet<usize>> = vec![];
-    for action in actions {
+    for row in rows {
+        row.sort_unstable();
+        row.dedup();
         let mut indirect = HashSet::new();
-        for &id in &action.requires {
+        for &id in row.iter() {
             indirect.extend(&ancestors[id]);
         }
-        action.requires.retain(|id| !indirect.contains(id));
-        indirect.extend(&action.requires);
+        row.retain(|id| !indirect.contains(id));
+        indirect.extend(row.iter());
         ancestors.push(indirect);
     }
 }

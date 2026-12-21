@@ -1,0 +1,51 @@
+# Planning from learned action rules
+
+The learner needs a successful trace. The planner takes a story, a goal, an unordered rule model and a seed. Its CLI accepts no walkthrough or initial snapshot. The model contains learned commands, including reset codes, object changes and prerequisite relations. It retains substantial information from the solution.
+
+## Reproduce
+
+After [fixture setup](navigation.md), install jq and dfrotz 2.54. Graphviz is optional for rendering the dependency graph.
+
+```sh
+cargo build --release --locked
+RAYON_NUM_THREADS=2 tests/regress.sh
+cd target/oracle
+jq -rs -f ../../tests/regress.jq model.json result.json | dot -Tsvg >graph.svg
+```
+
+The script uses the seed-one [selection experiment](selection.md) to obtain training data. It reverses the serialized rules, invokes the solver in a separate process from an empty working directory and verifies the result in dfrotz. It also checks two inventory goals and a joint location goal against dfrotz. To run the two phases separately, use these commands from the repository root.
+
+```sh
+solver=target/release/invisisolver
+goal='your ranking was 1'
+"$solver" target/suspended.z3 --learn-actions "$goal" target/oracle/train 1 >target/model.json
+"$solver" target/suspended.z3 --regress "$goal" target/model.json 1 >target/solution.json
+jq -r '.commands[]' target/solution.json | /usr/games/dfrotz -m -p -s 1 target/suspended.z3
+"$solver" target/suspended.z3 --regress 'in=camera:Poet' target/model.json 1
+```
+
+## What gets learned
+
+- Compare the demonstrated transition with a look control on the same prompt. Record masked attribute and parent changes, robot positions and the location of an item carrier before a handoff. Separate pickup contexts can produce distinct rules for the same input.
+- Infer travel destinations and duration estimates from consecutive robot parent changes. A fork distinguishes ongoing travel from a subsequent order moving the same robot. Durations count observed prompts and only guide the search.
+- Substitute a look for each order in parallel and replay later commands. If a later guard, effect or terminal observation fails, add a candidate dependency. Protect consumers before another command overwrites the same field. Require tasks at a location before departure. Remove transitively redundant edges.
+- Probe additional legal actions at the initial prompt and retain observed object changes. Assign stable IDs after sorting by command and transition. The export omits turn numbers, scheduled waits, prompt memory, RNG snapshots and the demonstrated ordering.
+
+## What the planner computes
+
+The release, seed and trained goal identify the model. A different containment goal can select rules that produce requested parent assignments or arrivals. For the trained goal, start from its terminal rule. Traverse prerequisites backwards in reverse topological order and propagate longest remaining durations. This takes linear time in the number of rules and edges. The resulting priorities order candidate actions.
+
+Start a new interpreter at the pinned seed. Test locations and object guards before issuing actions. Fork the current prompt and verify the predicted effects against the actual VM. Track travel until arrival, rejecting stalled or looping trips and missed tasks at intermediate stops. The planner can add waits and looks during travel. Limited discrepancy search first tries the highest-priority feasible choice at every prompt, then permits more deviations. Success requires a real VM goal hit.
+
+## Suspended release 8
+
+| Goal | Relevant rules out of 69 | Inputs |
+|---|---:|---:|
+| Rank one | 52 | 57 |
+| Camera held by Poet | 17 | 23 |
+| Fuse held by Iris | 19 | 23 |
+| Poet at Weather Monitors and Iris at Main Supply Room | 3 | 2 |
+
+The rank-one plan used 2,558 trial inputs during search. Its execution differed from the training schedule at 39 input positions. Five waits were generated. dfrotz verified rank one with 8,000 current casualties. The joint location goal used an opening move absent from training.
+
+The victory graph retained all 52 demonstrated non-wait operators and excluded 17 additional initial probes. Its 72 edges are hypotheses from one context. Delays, parser effects and RNG consumption can produce spurious dependencies. Rules are single-use per instance, and the travel model assumes a simple uninterrupted path. Search can be exponential. This prototype cannot solve an unfamiliar binary without learned operators, establish minimality, or prove an unsolved goal impossible.
