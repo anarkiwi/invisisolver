@@ -13,12 +13,14 @@ target/release/invisisolver target/suspended.z3 'in=tres:Poet;quart:Sensa' 6 1 -
 ```
 
 ```text
+invisisolver --adventures DIR SEED COUNT
 invisisolver --generate DIR SEED COUNT SWITCHES [--blocked]
 invisisolver STORY --victory ENDING [STATE_BUDGET]
 invisisolver STORY --analyze [--from=FILE] [--seeds=1,2,...] [--frotz] [COMMAND ...]
 invisisolver STORY GOAL DEPTH [LIVE_SEED [--world|--iw|--iw1|--iw2|--graph|--strong] [--compact|--symbolic|--causal] [--states=N] [--from=FILE] [--facts=FILE] [--zil|--explore|--actors] [--deps] [--frotz] [COMMAND ...]]
 ```
 
+- Generate [playable lighthouse adventures](docs/adventures.md) with `--adventures target/islands 0 100` after `tests/puny.sh`.
 - Generate [paired V3 puzzles and reference models](docs/generated.md) with `--generate target/games 1 10 4`.
 - Trace [Zork I victory conditions](docs/victory.md) and search from a fresh game with `--victory "Inside the Barrow" 50000`. Check `search.won` for completion.
 - Use an output substring, an exact status room such as `room=Kitchen`, or a hexadecimal instruction address such as `@5ae0`.

@@ -1,4 +1,5 @@
 //! Seeded finite-domain puzzles and cross-representation conformance checks.
+pub(crate) mod adventure;
 mod inform;
 mod oracle;
 use crate::{Goal, Outcome, advance, machine, play};
@@ -224,6 +225,16 @@ pub fn run(args: &[String]) -> Result<()> {
         (1..=10).contains(&n) && count > 0,
         "expected 1..10 switches and positive count"
     );
+    batch(dir, seed, count, |path, s| generate(path, s, n, blocked))
+}
+
+fn batch(
+    dir: &str,
+    seed: u64,
+    count: u64,
+    make: impl Fn(&Path, u64) -> Result<()> + Sync,
+) -> Result<()> {
+    ensure!(count > 0, "expected positive count");
     let end = seed.checked_add(count - 1).context("seed overflow")?;
     let dir = Path::new(dir);
     fs::create_dir_all(dir)?;
@@ -232,8 +243,7 @@ pub fn run(args: &[String]) -> Result<()> {
     (seed..=end)
         .into_par_iter()
         .try_for_each(|s| -> Result<()> {
-            generate(&dir.join(s.to_string()), s, n, blocked)
-                .with_context(|| format!("seed {s}"))?;
+            make(&dir.join(s.to_string()), s).with_context(|| format!("seed {s}"))?;
             let i = done.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
             eprintln!(
                 "games={i}/{count} {:.1} games/s",

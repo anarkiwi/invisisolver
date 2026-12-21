@@ -1,6 +1,7 @@
 #!/bin/sh
 set -eu
 mkdir -p target
+tests/puny.sh
 inform6 -v3 tests/puzzle.inf target/puzzle.z3
 inform6 -v3 tests/timed.inf target/timed.z3
 inform6 -v3 tests/counter.inf target/counter.z3
