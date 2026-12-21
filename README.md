@@ -1,6 +1,6 @@
 # invisisolver
 
-Parallel search and adaptive replay for trusted V3 Z-machine stories. Requires stable Rust and Git. Tests also use Inform 6, the Z3 SMT solver, curl and sha256sum. Full release tests use dfrotz 2.54.
+Parallel search and adaptive replay for trusted V3 Z-machine stories. Requires stable Rust and Git. Tests also use Inform 6, Mono, unzip, the Z3 SMT solver, curl and sha256sum. Full release tests use dfrotz 2.54.
 
 ```sh
 ./prepare.sh
@@ -13,14 +13,14 @@ target/release/invisisolver target/suspended.z3 'in=tres:Poet;quart:Sensa' 6 1 -
 ```
 
 ```text
-invisisolver --adventures DIR SEED COUNT
+invisisolver --adventures DIR SEED COUNT [--zil]
 invisisolver --generate DIR SEED COUNT SWITCHES [--blocked]
 invisisolver STORY --victory ENDING [STATE_BUDGET]
 invisisolver STORY --analyze [--from=FILE] [--seeds=1,2,...] [--frotz] [COMMAND ...]
 invisisolver STORY GOAL DEPTH [LIVE_SEED [--world|--iw|--iw1|--iw2|--graph|--strong] [--compact|--symbolic|--causal] [--states=N] [--from=FILE] [--facts=FILE] [--zil|--explore|--actors] [--deps] [--frotz] [COMMAND ...]]
 ```
 
-- Generate [playable lighthouse adventures](docs/adventures.md) with `--adventures target/islands 0 100` after `tests/puny.sh`.
+- Generate [playable lighthouse adventures](docs/adventures.md) with `--adventures target/islands 0 10 --zil` after `tests/zilf.sh`. See [native ZIL benchmarks](docs/zil.md).
 - Generate [paired V3 puzzles and reference models](docs/generated.md) with `--generate target/games 1 10 4`.
 - Trace [Zork I victory conditions](docs/victory.md) and search from a fresh game with `--victory "Inside the Barrow" 50000`. Check `search.won` for completion.
 - Use an output substring, an exact status room such as `room=Kitchen`, or a hexadecimal instruction address such as `@5ae0`.

@@ -48,15 +48,25 @@ pub(crate) fn parse<'a>(s: &[u8], entries: &'a HashMap<String, usize>) -> Result
     {
         names.sort_by_key(|n| (n.len(), *n));
     }
-    let base = word(s, 14);
+    let static_start = word(s, 14);
     let g = word(s, 12);
-    ensure!(g + 480 <= s.len() && base < s.len(), "invalid globals");
-    let (actions, pre) = (g..g + 476)
+    ensure!(
+        g + 480 <= s.len() && static_start < s.len(),
+        "invalid globals"
+    );
+    let (base, actions, pre, trailing) = (g..g + 476)
         .step_by(2)
         .find_map(|i| {
             let a = word(s, i);
             let p = word(s, i + 2);
-            (word(s, i + 4) == base && base < a && a < p && p <= s.len()).then_some((a, p))
+            let base = word(s, i + 4);
+            let trailing = base > static_start
+                && base + 2 * verbs.len() == a
+                && a < p
+                && p + (p - a) <= s.len()
+                && word(s, base) == p + (p - a);
+            ((base == static_start || trailing) && base < a && a < p && p <= s.len())
+                .then_some((base, a, p, trailing))
         })
         .context("missing ZIL dispatch globals")?;
     ensure!(
@@ -64,21 +74,26 @@ pub(crate) fn parse<'a>(s: &[u8], entries: &'a HashMap<String, usize>) -> Result
         "invalid VERBS"
     );
     let mut rows = Vec::new();
-    let mut next = base + 2 * verbs.len();
+    let mut next = if trailing {
+        pre + (pre - actions)
+    } else {
+        base + 2 * verbs.len()
+    };
+    let limit = if trailing { word(s, 4) } else { actions };
     for (i, &verb) in verbs.keys().rev().enumerate() {
         let list = word(s, base + 2 * i);
         ensure!(
-            verb as usize == 255 - i && list == next && list < actions,
+            verb as usize == 255 - i && list == next && list < limit && list < s.len(),
             "invalid syntax pointer"
         );
+        let end = list + 1 + 8 * s[list] as usize;
         next = if i + 1 == verbs.len() {
-            actions
+            if trailing { end } else { actions }
         } else {
             word(s, base + 2 * i + 2)
         };
-        let end = list + 1 + 8 * s[list] as usize;
         ensure!(
-            end <= next && next <= actions && next - end <= 1,
+            end <= next && next <= limit && next <= s.len() && next - end <= 1,
             "invalid syntax record length"
         );
         for &row in s[list + 1..end].as_chunks::<8>().0 {

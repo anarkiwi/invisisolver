@@ -13,7 +13,7 @@ $solver target/timed.z3 VICTORY 6 123456 --strong --compact --facts=target/machi
 
 ## Grammar and dispatch
 
-The decoder reads seven-byte V3 ZIL vocabulary records and checks the linked VERBS, ACTIONS and PREACTIONS tables. It accepts packed lists and a single padding byte per list. A spelling is chosen by length and then dictionary order. The report retains aliases, raw syntax bytes and each template under its action ID and arity. Routine addresses are byte offsets. The preaction address can be zero.
+The decoder reads seven-byte V3 ZIL vocabulary records and checks the linked VERBS, ACTIONS and PREACTIONS tables. It accepts packed lists and a single padding byte per list. It also recognizes [ZILF lists after PREACTIONS](zil.md). A spelling is chosen by length and then dictionary order. The report retains aliases, raw syntax bytes and each template under its action ID and arity. Routine addresses are byte offsets. The preaction address can be zero.
 
 | Fixture | Dictionary entries | Verb codes | Syntax rows | Action and arity pairs | Action slots |
 |---|---:|---:|---:|---:|---:|
