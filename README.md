@@ -13,7 +13,7 @@ target/release/invisisolver target/suspended.z3 'in=tres:Poet;quart:Sensa' 6 1 -
 ```
 
 ```text
-invisisolver STORY GOAL DEPTH [LIVE_SEED [--world|--iw|--iw1|--iw2] [--zil|--explore|--actors] [--deps] [--frotz] [COMMAND ...]]
+invisisolver STORY GOAL DEPTH [LIVE_SEED [--world|--iw|--iw1|--iw2|--graph|--strong] [--facts=FILE] [--zil|--explore|--actors] [--deps] [--frotz] [COMMAND ...]]
 ```
 
 - Use an output substring, an exact status room such as `room=Kitchen`, or a hexadecimal instruction address such as `@5ae0`.
@@ -23,6 +23,7 @@ invisisolver STORY GOAL DEPTH [LIVE_SEED [--world|--iw|--iw1|--iw2] [--zil|--exp
 - Use `--zil` for a compatible Infocom grammar, `--explore` for focused Zork I exploration or `--actors` for Suspended robot orders.
 - Use `--frotz` to plan and replay with the supplied dfrotz seed.
 - Use `--iw` for two passes of novelty search or `--world` to merge states by room and object table. Both can miss solutions.
+- Use `--graph` for seeded graph search or `--strong` for a strategy covering every modeled random outcome. See [execution facts and policies](docs/graph.md).
 - Use `--deps` to report data dependencies between replay turns.
 - Set `RAYON_NUM_THREADS` to choose the CPU worker count.
 

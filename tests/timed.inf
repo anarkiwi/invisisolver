@@ -1,0 +1,47 @@
+Global location;
+Global score;
+Global turns;
+Global red_on;
+Global blue_on;
+Global ticks;
+Global signal;
+Object Vault "Signal Vault";
+Array line -> 80;
+Array tokens -> 34;
+
+[ Main command;
+    location = Vault;
+    score = 0;
+    turns = 0;
+    line->0 = 79;
+    tokens->0 = 8;
+    print "The vault has two switches and a timed lock.^";
+    while (true) {
+        print "> ";
+        @sread line tokens;
+        if (tokens->1 ~= 1) continue;
+        command = (tokens->2) * 256 + tokens->3;
+        if (signal) {
+            if (command == signal) print "VICTORY^";
+            else print "Defeat.^";
+            quit;
+        }
+        switch (command) {
+            'red': red_on = 1;
+            'blue': blue_on = 1;
+            'wait': if (red_on && blue_on && ticks < 3) ticks++;
+            'open':
+                if (ticks ~= 2) {
+                    print "Lock jammed.^";
+                    quit;
+                }
+                if (random(2) == 1 || random(3) == 1) {
+                    signal = 'left';
+                    print "Left light.^";
+                } else {
+                    signal = 'right';
+                    print "Right light.^";
+                }
+        }
+    }
+];

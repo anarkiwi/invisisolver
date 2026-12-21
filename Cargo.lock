@@ -108,6 +108,7 @@ dependencies = [
  "anyhow",
  "encrusted-heart",
  "rayon",
+ "serde_json",
 ]
 
 [[package]]
