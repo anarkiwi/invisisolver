@@ -72,11 +72,17 @@ index 45e4856..21f7b63 100644
  pub struct TextStyle(pub u16);
 
  impl TextStyle {
-diff --git a/encrusted-heart/src/zmachine.rs b/encrusted-heart/src/zmachine.rs
-index bd3e271..27ffb0e 100644
 --- a/encrusted-heart/src/zmachine.rs
 +++ b/encrusted-heart/src/zmachine.rs
-@@ -147,6 +147,8 @@ pub struct Zmachine<ZUI> {
+@@ -136,6 +136,7 @@
+     abbrev_table: usize,
+     separators: Vec<char>,
+     dictionary: HashMap<String, usize>,
++    packed_v3: HashMap<u32, usize>,
+     frames: Vec<Frame>,
+     initial_pc: usize,
+     pc: usize,
+@@ -147,6 +148,8 @@
      paused_instr: Option<Instruction>,
      undos: VecDeque<Vec<u8>>,
      rng: rand::XorShiftRng,
@@ -85,7 +91,15 @@ index bd3e271..27ffb0e 100644
      disable_output: bool,
      memory_output: Vec<(usize, usize)>,
      current_style: TextStyle,
-@@ -218,6 +220,8 @@ impl<ZUI> Zmachine<ZUI> {
+@@ -211,6 +214,7 @@
+             abbrev_table: memory.read_word(0x18) as usize,
+             separators: Vec::new(),
+             dictionary: HashMap::new(),
++            packed_v3: HashMap::new(),
+             prop_defaults,
+             obj_table_addr: prop_defaults + (if version <= 3 { 31 } else { 63 }) * 2,
+             obj_size: if version <= 3 { 9 } else { 14 },
+@@ -218,6 +222,8 @@
              paused_instr: None,
              undos: VecDeque::new(),
              rng: rand::SeedableRng::from_seed(options.rand_seed),
@@ -94,7 +108,45 @@ index bd3e271..27ffb0e 100644
              memory,
              options,
              disable_output: false,
-@@ -653,7 +657,7 @@ impl<ZUI> Zmachine<ZUI> {
+@@ -581,10 +587,37 @@
+             let entry = self.read_zstring(addr);
+
+             self.dictionary.insert(entry, addr);
++            if self.version == 3 {
++                let key = (u32::from(self.memory.read_word(addr)) << 16)
++                    | u32::from(self.memory.read_word(addr + 2));
++                self.packed_v3.insert(key, addr);
++            }
+         }
+     }
+
+     fn check_dict(&self, word: &str) -> usize {
++        if self.version == 3 && word.is_ascii() {
++            let mut z = [5u8; 9];
++            let mut n = 0;
++            for b in word.bytes() {
++                if n >= 6 { break; }
++                if b.is_ascii_lowercase() {
++                    z[n] = 6 + b - b'a';
++                    n += 1;
++                } else if b.is_ascii_uppercase() {
++                    z[n..n+2].copy_from_slice(&[4, 6 + b - b'A']);
++                    n += 2;
++                } else if let Some(i) = self.alphabet[2].iter().skip(7).position(|s| s.as_bytes() == [b]) {
++                    z[n..n+2].copy_from_slice(&[5, 7 + i as u8]);
++                    n += 2;
++                } else {
++                    z[n..n+4].copy_from_slice(&[5, 6, b >> 5, b & 31]);
++                    n += 4;
++                }
++            }
++            let pack = |i: usize| u32::from(z[i]) << 10 | u32::from(z[i+1]) << 5 | u32::from(z[i+2]);
++            return self.packed_v3.get(&(pack(0) << 16 | 0x8000 | pack(3))).copied().unwrap_or(0);
++        }
+         let length = if self.version <= 3 { 6 } else { 9 };
+         let mut short = word.to_string();
+         short.truncate(length);
+@@ -653,7 +686,7 @@
      // Object name is found at the start the object's property table:
      //   text-length   text of short name of object
      //   ---byte----   --some even number of bytes--
@@ -103,7 +155,7 @@ index bd3e271..27ffb0e 100644
          let addr = self.get_object_prop_table_addr(object);
          let text_length = self.memory.read_byte(addr);
 
-@@ -1179,7 +1183,7 @@ impl<ZUI: UI> Zmachine<ZUI> {
+@@ -1179,7 +1212,7 @@
          }
      }
 
@@ -112,7 +164,7 @@ index bd3e271..27ffb0e 100644
          let mut read = self.memory.get_reader(addr);
          let first = read.byte();
 
-@@ -1344,6 +1348,17 @@ impl<ZUI: UI> Zmachine<ZUI> {
+@@ -1344,6 +1377,17 @@
 
          // ~mutably~ gets the arguments (might pop stack)
          let args = self.get_arguments(instr.operands.as_slice());
@@ -130,7 +182,7 @@ index bd3e271..27ffb0e 100644
 
          // Match instructions that return values for storing or branching (or both)
          // `result` is an option. either a matched instruction or none (no match)
-@@ -1486,11 +1501,16 @@ impl<ZUI: UI> Zmachine<ZUI> {
+@@ -1486,11 +1530,16 @@
      // Web UI only
      #[allow(dead_code)]
      pub fn step(&mut self) -> Step {
@@ -147,7 +199,7 @@ index bd3e271..27ffb0e 100644
 
              if self.options.log_instructions {
                  eprintln!("{}", &instr);
-@@ -1504,32 +1524,35 @@ impl<ZUI: UI> Zmachine<ZUI> {
+@@ -1504,32 +1553,35 @@
 
                      self.paused_instr = Some(instr);
 
@@ -190,7 +242,7 @@ index bd3e271..27ffb0e 100644
                  }
              }
          }
-@@ -2080,15 +2103,33 @@ impl<ZUI: UI> Zmachine<ZUI> {
+@@ -2080,15 +2132,33 @@
 
      // VAR_231
      fn do_random(&mut self, range: u16) -> u16 {
@@ -226,7 +278,7 @@ index bd3e271..27ffb0e 100644
          }
      }
 
-@@ -2405,3 +2446,113 @@ impl<ZUI: UI> Zmachine<ZUI> {
+@@ -2405,3 +2475,113 @@
          }
      }
  }
