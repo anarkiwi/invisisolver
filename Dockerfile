@@ -1,5 +1,5 @@
 FROM rust:slim-bookworm AS tools
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git inform6-compiler frotz \
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git inform6-compiler frotz z3 \
     && rm -rf /var/lib/apt/lists/*
 RUN rustup component add llvm-tools-preview rustfmt clippy \
     && cargo install --locked cargo-llvm-cov
