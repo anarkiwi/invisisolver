@@ -1,0 +1,9 @@
+get lamp
+light lamp
+s
+s
+s
+sw
+s
+sw
+sw

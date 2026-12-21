@@ -27,6 +27,19 @@ pub(crate) struct Run {
     pub choices: Choices,
 }
 
+impl Run {
+    pub fn object_changes(&self, before: &[u8]) -> Result<serde_json::Value> {
+        if let Outcome::Next(state) = &self.result {
+            return crate::delta::changes(before, &state.memory);
+        }
+        let mut after = before.to_vec();
+        for &(addr, value) in &self.writes {
+            after[addr] = value;
+        }
+        crate::delta::changes(before, &after)
+    }
+}
+
 pub(crate) fn observe(
     vm: &mut Vm,
     from: &State,
@@ -387,7 +400,7 @@ pub fn build(
                                         "pass":pass,"source":source,"target":target,"command":cmd,
                                         "reused":hit,"representative":ROOT+first+job.first,
                                         "counters":run.counters.iter().map(|c|c.fact(state)).collect::<Vec<_>>(),
-                                        "inputs":inputs,"writes":run.writes,"branches":run.choices.branches,
+                                        "objects":run.object_changes(&state.memory)?,"inputs":inputs,"writes":run.writes,"branches":run.choices.branches,
                                         "random":run.choices.draws,"forced":run.choices.prefix,
                                         "calls":run.choices.calls,"updates":run.choices.updates
                                     })

@@ -1,6 +1,7 @@
 mod actors;
 mod analyze;
 mod causal;
+mod delta;
 mod deps;
 mod frotz;
 mod grammar;
@@ -86,7 +87,7 @@ enum Goal {
 impl Goal {
     fn parse(s: &str) -> Result<Self> {
         ensure!(!s.is_empty(), "empty goal");
-        if let Some(spec) = s.strip_prefix("in=") {
+        if let Some(spec) = s.strip_prefix("in=").or_else(|| s.strip_prefix("state=")) {
             return Ok(Self::In(spec.into()));
         }
         if let Some(count) = s.strip_prefix("deposit=") {
@@ -412,6 +413,41 @@ impl Search {
     }
 }
 
+fn bootstrap(live: &mut Vm, goal: &Goal, prefix: Option<&str>, trace: bool) -> Result<Outcome> {
+    if let Some(path) = prefix {
+        let text = fs::read_to_string(path)?;
+        let cmds = text
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+            .collect::<Vec<_>>();
+        ensure!(!cmds.is_empty(), "empty command prefix");
+        let start = Instant::now();
+        let neutral = Goal::Pc(usize::MAX);
+        let mut current = advance(live, &neutral, false)?;
+        for (index, cmd) in cmds.iter().enumerate() {
+            let Outcome::Next(state) = current else {
+                bail!("prefix ended before command {}", index + 1)
+            };
+            let last = index + 1 == cmds.len();
+            current = play(
+                live,
+                &state,
+                cmd,
+                if last { goal } else { &neutral },
+                last && trace,
+            )?;
+        }
+        eprintln!(
+            "prefix={0}/{0} {1:.0} moves/s",
+            cmds.len(),
+            cmds.len() as f64 / start.elapsed().as_secs_f64()
+        );
+        Ok(current)
+    } else {
+        advance(live, goal, trace)
+    }
+}
+
 fn solve(
     story: &[u8],
     goal: Goal,
@@ -486,38 +522,7 @@ fn solve(
     };
     let mut live = make(seed);
     let mut expected = make(1);
-    let mut actual = if let Some(path) = prefix {
-        let text = fs::read_to_string(path)?;
-        let cmds = text
-            .lines()
-            .filter(|l| !l.trim().is_empty())
-            .collect::<Vec<_>>();
-        ensure!(!cmds.is_empty(), "empty command prefix");
-        let start = Instant::now();
-        let neutral = Goal::Pc(usize::MAX);
-        let mut current = advance(&mut live, &neutral, false)?;
-        for (index, cmd) in cmds.iter().enumerate() {
-            let Outcome::Next(state) = current else {
-                bail!("prefix ended before command {}", index + 1)
-            };
-            let last = index + 1 == cmds.len();
-            current = play(
-                &mut live,
-                &state,
-                cmd,
-                if last { &goal } else { &neutral },
-                last,
-            )?;
-        }
-        eprintln!(
-            "prefix={0}/{0} {1:.0} moves/s",
-            cmds.len(),
-            cmds.len() as f64 / start.elapsed().as_secs_f64()
-        );
-        current
-    } else {
-        advance(&mut live, &goal, true)?
-    };
+    let mut actual = bootstrap(&mut live, &goal, prefix, true)?;
     let mut predicted = if prefix.is_some() {
         actual.clone()
     } else if graph_mode.is_some() {

@@ -20,3 +20,7 @@ if [ ! -f target/zork3.z3 ]; then
     curl -fsSL https://raw.githubusercontent.com/historicalsource/zork3/3ec9ed412b5f3cafe65d83c727d07db1fe4a86a8/zork3.zip -o target/zork3.z3
 fi
 echo 'b637a242865d059890184164ce8dec28554cc80901dcbf26c740b2d1ed0d4eb8  target/zork3.z3' | sha256sum -c -
+if [ ! -f target/zork2.z3 ]; then
+    curl -fsSL https://raw.githubusercontent.com/historicalsource/zork2/3da9661098809788a99cef00f00c865c6c204f96/zork2.zip -o target/zork2.z3
+fi
+echo '3ae7d5558943e9721f3e4b273c8a7faec1a03a604e1ae4ee1cde472c21cb24ac  target/zork2.z3' | sha256sum -c -

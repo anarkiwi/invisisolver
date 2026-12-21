@@ -95,6 +95,7 @@ struct Exit {
 }
 
 pub struct Plan {
+    active: Vec<crate::relations::Active>,
     exits: Vec<Vec<Exit>>,
     distance: Vec<Vec<u16>>,
     actors: BTreeMap<u8, String>,
@@ -148,7 +149,12 @@ impl Plan {
             }
             _ => return Ok(None),
         };
-        if targets.is_empty() {
+        let active = search
+            .relations
+            .as_ref()
+            .map(|r| r.active.clone())
+            .unwrap_or_default();
+        if targets.is_empty() && active.is_empty() {
             return Ok(None);
         }
         let tables = syntax::parse(story, vm.entries())?;
@@ -224,6 +230,7 @@ impl Plan {
                 .then(|| tables.verbs[&verb][0].to_owned())
         });
         Ok(Some(Self {
+            active,
             wait,
             waiting: false,
             exits,
@@ -277,9 +284,22 @@ impl Plan {
                 .targets
                 .iter()
                 .any(|&(child, _)| self.actors.contains_key(&parent(mem, child)));
+        let mut preparing = HashSet::new();
+        for item in &self.active {
+            if item.holds(mem) {
+                continue;
+            }
+            let carrier = parent(mem, item.id);
+            if let Some(prefix) = self.actors.get(&carrier) {
+                for name in &names[item.id as usize] {
+                    wanted.insert(format!("{prefix}light {name}"));
+                }
+                preparing.insert(carrier);
+            }
+        }
         for &(child, dest) in &self.targets {
             let p = parent(mem, child);
-            if p == dest || (held && !self.actors.contains_key(&p)) {
+            if preparing.contains(&child) || p == dest || (held && !self.actors.contains_key(&p)) {
                 continue;
             }
             let movement = self.actors.contains_key(&child);
