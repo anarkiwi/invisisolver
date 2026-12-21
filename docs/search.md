@@ -2,15 +2,32 @@
 
 ## Zork I
 
-Fetch release 119 from the [historical source archive](https://github.com/historicalsource/zork1) after building.
+Run `tests/fixtures.sh` to compile the randomized test and fetch release 119 from the [historical source archive](https://github.com/historicalsource/zork1) after building.
 
 ```sh
-curl -fL https://raw.githubusercontent.com/historicalsource/zork1/97b7b3d68c075dd9af7da499c3e9690ada3471fd/zork1.zip -o target/zork1.z3
+tests/fixtures.sh
+RAYON_NUM_THREADS=8 target/release/invisisolver target/zork1.z3 'The Troll Room' 11 1 --iw --zil --deps
 RAYON_NUM_THREADS=8 target/release/invisisolver target/zork1.z3 Kitchen 4 1 --world
 target/release/invisisolver target/zork1.z3 Kitchen 4 1 north south east west 'open window' 'enter window'
 ```
 
-The archive's .zip file contains raw Z-code. The first example searches the dictionary and the second restricts the command set while retaining exact states. Both seek a location description. Neither establishes a full-game win.
+The archive's .zip file contains raw Z-code. The first search generates commands from the story and seeks the room description. The second searches single dictionary words. The third restricts the command set while retaining exact states. A room description is a partial objective. Use `room=Cellar` to reach the cellar even in darkness, when the player may see only a warning.
+
+## Grammar and action scope
+
+`--zil` decodes seven-byte vocabulary entries and locates the verb pointer table by validating its contiguous count-prefixed lists of eight-byte syntax records. It resolves prepositions, directions and noun operands using the story dictionary. The Zork I layout uses property 18 for synonyms and 5 for room-local objects. The generator searches descendants of the current room and local objects, preferring a unique noun when multiple objects share a name. It uses parser attribute hints for binary actions. Shorter strings come first. Explicit commands supplement generated commands.
+
+This mode assumes the packed ZIL layout and property conventions of release 119. Hidden objects can be included. Pseudo-objects, global scenery, adjective disambiguation and actions requiring other synonyms or failing the attribute filter can be missed. The interpreter evaluates each command normally.
+
+## Novelty search
+
+`--iw1` retains a successor when it introduces a fact such as a new room or score, a changed object parent or a flipped attribute relative to the planning root. `--iw2` also retains new pairs of these facts. A move can satisfy the goal even when its state would be pruned. Neither strategy guarantees completeness or shortest paths.
+
+`--iw` tries width one first. If that fails, it restarts at width two with the commands that admitted new states, all recovered directions and the supplied command set. This can combine discoveries such as lighting a lamp and opening a trap door. It can also omit useful commands whose effects were hidden from the first pass. Use `--iw2` to retain the full action generator at width two.
+
+## Replay dependencies
+
+`--deps` instruments live memory accesses from input through the next prompt or termination. A line like `turn=4 reads_from=[2, 3]` identifies earlier turns that last changed a tracked byte read before it was overwritten. The tracker covers object attributes, links, property data and globals except the V3 move clock. Incidental parser and status reads can appear. Stack locals, random choices and control dependencies are outside this analysis. The report does not establish that every listed action is necessary.
 
 ## Execution
 
@@ -25,4 +42,4 @@ Planning uses seed 1. Replay runs an independent interpreter with the requested 
 - Only line-input V3 stories are supported. Save, restore, character input and quit terminate a branch. Use trusted files because malformed stories or unsupported opcodes may panic in the interpreter.
 - Each execution interval allows one million instructions. Search retains up to 50,000 states per plan. Memory usage scales with dynamic memory size times retained states. Exact search distinguishes input buffers and timers, so branching grows quickly.
 - `--world` assumes global zero holds the room and the first object's property pointer follows the last V3 object entry. It ignores properties, other globals, stack, timers and RNG. It can discard necessary actions. The randomized test puzzle demonstrates this failure.
-- Templates substitute the same dictionary word for every asterisk. Multiword grammar discovery and automatic victory recognition remain open problems.
+- Templates substitute the same dictionary word for every asterisk. Victory recognition requires a user-supplied goal.

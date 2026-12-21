@@ -1,23 +1,25 @@
 # invisisolver
 
-Parallel breadth-first search and replay for trusted V3 Z-machine stories.
-Requires stable Rust, Git, and Inform 6 for the test fixture.
+Parallel search and adaptive replay for trusted V3 Z-machine stories. Requires stable Rust and Git. Tests also use Inform 6, curl and sha256sum.
 
 ```sh
 ./prepare.sh
 cargo build --release --locked
-inform6 -v3 tests/puzzle.inf target/puzzle.z3
+tests/fixtures.sh
 cargo test --locked
 target/release/invisisolver target/puzzle.z3 VICTORY 2 123456
+RAYON_NUM_THREADS=8 target/release/invisisolver target/zork1.z3 'The Troll Room' 11 1 --iw --zil --deps
 ```
 
 ```text
-invisisolver STORY GOAL DEPTH [LIVE_SEED [--world] [COMMAND ...]]
+invisisolver STORY GOAL DEPTH [LIVE_SEED [--world|--iw|--iw1|--iw2] [--zil] [--deps] [COMMAND ...]]
 ```
 
-- Supply a case-sensitive output substring or an instruction address such as `@5ae0` in hexadecimal.
-- Omit commands to try individual ASCII dictionary entries. Quote multiword commands and templates such as `'open *'`.
+- Use an output substring, an exact status room such as `room=Kitchen`, or a hexadecimal instruction address such as `@5ae0`.
+- Omit commands to try ASCII dictionary entries. Quote commands and templates such as `'open *'`.
+- Use `--zil` to generate scoped commands from a compatible Infocom grammar.
+- Use `--iw` for two passes of novelty search or `--world` to merge states by room and object table. Both can miss solutions.
+- Use `--deps` to report data dependencies between replay turns.
 - Set `RAYON_NUM_THREADS` to choose the CPU worker count.
-- Use `--world` for faster, incomplete exploration by room and object table.
 
-See [search and replay](docs/search.md) for Zork I, instrumentation and limits.
+See [search and replay](docs/search.md) for examples, instrumentation and limits.

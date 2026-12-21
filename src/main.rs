@@ -1,3 +1,6 @@
+mod deps;
+mod grammar;
+mod novelty;
 use anyhow::{Result, bail, ensure};
 use encrusted_heart::{
     instruction::Opcode,
@@ -5,6 +8,7 @@ use encrusted_heart::{
     traits::{TextStyle, UI},
     zmachine::{Prompt, Step, Zmachine},
 };
+use novelty::{Novelty, World};
 use rayon::prelude::*;
 use std::{collections::HashSet, env, fs, sync::Arc, time::Instant};
 
@@ -32,12 +36,16 @@ fn machine(story: &[u8], seed: u32) -> Vm {
 
 enum Goal {
     Text(String),
+    Room(String),
     Pc(usize),
 }
 
 impl Goal {
     fn parse(s: &str) -> Result<Self> {
         ensure!(!s.is_empty(), "empty goal");
+        if let Some(name) = s.strip_prefix("room=") {
+            return Ok(Self::Room(name.into()));
+        }
         Ok(match s.strip_prefix('@') {
             Some(pc) => Self::Pc(usize::from_str_radix(pc, 16)?),
             None => Self::Text(s.to_owned()),
@@ -70,6 +78,9 @@ fn advance(vm: &mut Vm, goal: &Goal, trace: bool) -> Result<Outcome> {
     if hit || matches!(goal, Goal::Text(s) if text.contains(s)) {
         Ok(Outcome::Hit)
     } else if step == Some(Step::ReadLine) {
+        if matches!(goal, Goal::Room(name) if vm.get_current_room().1==*name) {
+            return Ok(Outcome::Hit);
+        }
         if trace {
             eprintln!("status={:?}", vm.get_status());
         }
@@ -87,7 +98,7 @@ fn play(vm: &mut Vm, state: &Prompt, action: &str, goal: &Goal, trace: bool) -> 
 
 struct Node {
     state: State,
-    parent: Option<(usize, usize)>,
+    parent: Option<(usize, String)>,
 }
 
 #[derive(Hash, PartialEq, Eq)]
@@ -100,99 +111,160 @@ fn key(state: &State, world: bool) -> Result<Key> {
     if !world {
         return Ok(Key::Exact(state.clone()));
     }
-    let mem = &state.memory;
-    let word = |at: usize| -> Result<u16> {
-        let bytes = mem
-            .get(at..at + 2)
-            .ok_or_else(|| anyhow::anyhow!("invalid V3 table"))?;
-        Ok(u16::from_be_bytes([bytes[0], bytes[1]]))
-    };
-    let room = word(word(12)? as usize)?;
-    let objects = word(10)? as usize + 31 * 2;
-    let end = word(objects + 7)? as usize;
-    ensure!(
-        end > objects && end <= mem.len() && (end - objects).is_multiple_of(9),
-        "unsupported object layout"
-    );
-    Ok(Key::World(room, mem[objects..end].to_vec()))
+    let view = World::read(&state.memory)?;
+    Ok(Key::World(view.room, view.objects.to_vec()))
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Mode {
+    Exact,
+    World,
+    WidthOne,
+    WidthTwo,
+    Iterated,
 }
 
 struct Search {
-    world: bool,
+    mode: Mode,
     workers: Vec<Vm>,
     actions: Vec<String>,
+    grammar: Option<grammar::Grammar>,
     goal: Goal,
 }
 
 impl Search {
-    fn plan(&mut self, start: State, depth: usize) -> Result<Vec<usize>> {
+    fn plan(&mut self, start: State, depth: usize) -> Result<Vec<String>> {
+        let mut learned = std::collections::BTreeSet::new();
+        let initial = self.mode;
+        let modes = if initial == Mode::Iterated {
+            &[Mode::WidthOne, Mode::WidthTwo][..]
+        } else {
+            std::slice::from_ref(&initial)
+        };
+        for &mode in modes {
+            if let Some(route) = self.pass(start.clone(), depth, mode, &mut learned)? {
+                return Ok(route);
+            }
+        }
+        bail!("no route within {depth} moves")
+    }
+
+    fn pass(
+        &mut self,
+        start: State,
+        depth: usize,
+        mode: Mode,
+        learned: &mut std::collections::BTreeSet<String>,
+    ) -> Result<Option<Vec<String>>> {
+        let reduced = if self.mode == Mode::Iterated && mode == Mode::WidthTwo {
+            learned.extend(self.actions.iter().cloned());
+            if let Some(g) = &self.grammar {
+                learned.extend(g.directions().cloned());
+            }
+            eprintln!("width=2 commands={}", learned.len());
+            let mut reduced = learned.iter().cloned().collect::<Vec<_>>();
+            reduced.sort_by_key(String::len);
+            Some(reduced)
+        } else {
+            None
+        };
         let begin = Instant::now();
-        let mut seen = HashSet::from([key(&start, self.world)?]);
+        let mut novelty = Novelty::new(mode == Mode::WidthTwo);
+        let root = if matches!(mode, Mode::WidthOne | Mode::WidthTwo) {
+            let world = World::read(&start.memory)?;
+            novelty.admit(&world, &world);
+            Some(world)
+        } else {
+            None
+        };
+        let world = mode == Mode::World;
+        let mut seen = HashSet::from([key(&start, world)?]);
         let mut nodes = vec![Node {
-            state: start,
+            state: start.clone(),
             parent: None,
         }];
         let mut first = 0;
         let mut tried = 0;
-        let width = self.actions.len();
         let workers = self.workers.len();
         for level in 1..=depth {
             let end = nodes.len();
             if first == end {
                 break;
             }
-            let edges = (end - first) * width;
-            for base in (0..edges).step_by(workers * 64) {
-                let n = (edges - base).min(workers * 64);
+            let frontier = nodes[first..]
+                .iter()
+                .map(|n| n.state.clone())
+                .collect::<Vec<_>>();
+            let mut edges = frontier.iter().enumerate().flat_map(|(id, state)| {
+                let actions = if let Some(known) = &reduced {
+                    known.clone()
+                } else {
+                    let mut actions = self
+                        .grammar
+                        .as_ref()
+                        .map_or_else(Vec::new, |g| g.actions(&state.memory));
+                    actions.extend_from_slice(&self.actions);
+                    actions
+                };
+                actions.into_iter().map(move |command| (id, command))
+            });
+            loop {
+                let batch: Vec<_> = edges.by_ref().take(workers * 64).collect();
+                if batch.is_empty() {
+                    break;
+                }
+                let n = batch.len();
                 let chunks = self
                     .workers
                     .par_iter_mut()
                     .enumerate()
                     .map(|(id, vm)| {
-                        let from = base + n * id / workers;
-                        let to = base + n * (id + 1) / workers;
-                        (from..to)
-                            .map(|edge| {
-                                let node = &nodes[first + edge / width];
-                                play(
-                                    vm,
-                                    &node.state,
-                                    &self.actions[edge % width],
-                                    &self.goal,
-                                    false,
-                                )
+                        batch[n * id / workers..n * (id + 1) / workers]
+                            .iter()
+                            .map(|(index, action)| {
+                                play(vm, &frontier[*index], action, &self.goal, false)
                             })
                             .collect::<Vec<_>>()
                     })
                     .collect::<Vec<_>>();
                 tried += n;
                 eprintln!(
-                    "depth={level}/{depth} edges={}/{edges} states={} total={tried} {:.0} moves/s",
-                    base + n,
+                    "depth={level}/{depth} frontier={}/{} states={} total={tried} {:.0} moves/s",
+                    batch[n - 1].0 + 1,
+                    frontier.len(),
                     nodes.len(),
                     tried as f64 / begin.elapsed().as_secs_f64()
                 );
-                for (edge, result) in (base..).zip(chunks.into_iter().flatten()) {
-                    let mut parent = first + edge / width;
-                    let action = edge % width;
+                for ((index, action), result) in batch.into_iter().zip(chunks.into_iter().flatten())
+                {
+                    let mut parent = first + index;
                     match result? {
                         Outcome::Hit => {
                             let mut path = vec![action];
-                            while let Some((prev, a)) = nodes[parent].parent {
-                                path.push(a);
-                                parent = prev;
+                            while let Some((prev, a)) = &nodes[parent].parent {
+                                path.push(a.clone());
+                                parent = *prev;
                             }
                             path.reverse();
-                            return Ok(path);
+                            return Ok(Some(path));
                         }
-                        Outcome::Next(state)
-                            if level < depth && seen.insert(key(&state, self.world)?) =>
-                        {
-                            ensure!(nodes.len() < 50_000, "state budget exceeded");
-                            nodes.push(Node {
-                                state,
-                                parent: Some((parent, action)),
-                            });
+                        Outcome::Next(state) if level < depth => {
+                            let fresh = match &root {
+                                Some(initial) => {
+                                    novelty.admit(initial, &World::read(&state.memory)?)
+                                }
+                                None => seen.insert(key(&state, world)?),
+                            };
+                            if fresh {
+                                if self.mode == Mode::Iterated && mode == Mode::WidthOne {
+                                    learned.insert(action.clone());
+                                }
+                                ensure!(nodes.len() < 50_000, "state budget exceeded");
+                                nodes.push(Node {
+                                    state,
+                                    parent: Some((parent, action)),
+                                });
+                            }
                         }
                         _ => {}
                     }
@@ -200,7 +272,7 @@ impl Search {
             }
             first = end;
         }
-        bail!("no route within {depth} moves")
+        Ok(None)
     }
 }
 
@@ -216,8 +288,27 @@ fn solve(
     let mut expected = machine(story, 1);
     let mut actual = advance(&mut live, &goal, true)?;
     let mut predicted = advance(&mut expected, &goal, false)?;
-    let world = commands.first().is_some_and(|s| s == "--world");
-    let templates = &commands[usize::from(world)..];
+    let mut mode = Mode::Exact;
+    let mut grammar = None;
+    let mut dependencies = None;
+    let mut templates = commands.as_slice();
+    while let Some((flag, tail)) = templates.split_first() {
+        match flag.as_str() {
+            "--world" => mode = Mode::World,
+            "--iw" => mode = Mode::Iterated,
+            "--iw1" => mode = Mode::WidthOne,
+            "--iw2" => mode = Mode::WidthTwo,
+            "--zil" => grammar = Some(grammar::Grammar::parse(story, live.entries())?),
+            "--deps" => {
+                if let Outcome::Next(p) = &actual {
+                    dependencies = Some(deps::Dependencies::new(&p.memory))
+                }
+            }
+            _ if flag.starts_with("--") => bail!("unknown option {flag}"),
+            _ => break,
+        }
+        templates = tail;
+    }
     let dictionary = live
         .get_dictionary()
         .into_iter()
@@ -232,12 +323,13 @@ fn solve(
             actions.push(template.clone());
         }
     }
-    if templates.is_empty() {
+    if templates.is_empty() && grammar.is_none() {
         actions = dictionary;
     }
-    ensure!(!actions.is_empty(), "no commands");
+    ensure!(grammar.is_some() || !actions.is_empty(), "no commands");
     let mut search = Search {
-        world,
+        mode,
+        grammar,
         workers: (0..rayon::current_num_threads())
             .map(|_| machine(story, 1))
             .collect(),
@@ -266,18 +358,32 @@ fn solve(
             plan = search.plan(p.clone(), remaining)?;
             plan.reverse();
         }
-        let command = &search.actions[plan.pop().unwrap()];
+        let command = plan.pop().unwrap();
         println!("> {command}");
-        route.push(command.clone());
-        predicted = play(&mut expected, &p, command, &search.goal, false)?;
-        actual = play(&mut live, &state, command, &search.goal, true)?;
+
+        predicted = play(&mut expected, &p, &command, &search.goal, false)?;
+        live.resume_prompt(&state);
+        if dependencies.is_some() {
+            live.start_trace();
+        }
+        live.handle_input(command.clone());
+        actual = advance(&mut live, &search.goal, true)?;
+        route.push(command);
+        if let Some(deps) = &mut dependencies {
+            let (mem, events) = live.finish_trace();
+            eprintln!(
+                "turn={} reads_from={:?}",
+                route.len(),
+                deps.observe(mem, &events)
+            );
+        }
     }
 }
 
 fn run(args: &[String]) -> Result<Vec<String>> {
     ensure!(
         args.len() >= 3,
-        "usage: invisisolver STORY GOAL DEPTH [LIVE_SEED [--world] [COMMAND ...]]"
+        "usage: invisisolver STORY GOAL DEPTH [LIVE_SEED [--world|--iw|--iw1|--iw2] [--zil] [--deps] [COMMAND ...]]"
     );
     solve(
         &fs::read(&args[0])?,
@@ -352,6 +458,39 @@ mod tests {
         assert_eq!(next, repeated);
         assert!(key(&root, false).unwrap() != key(&next, false).unwrap());
         assert!(key(&root, true).unwrap() == key(&next, true).unwrap());
+    }
+
+    #[test]
+    fn recover_and_combine_actions() {
+        let story = fs::read("target/zork1.z3").unwrap();
+        let goal = Goal::parse("room=North of House").unwrap();
+        let route = solve(
+            &story,
+            goal,
+            1,
+            1,
+            vec!["--iw1".into(), "--zil".into(), "--deps".into()],
+        )
+        .unwrap();
+        assert_eq!(route, ["n"]);
+        let actions = [
+            "--iw",
+            "n",
+            "e",
+            "open window",
+            "enter",
+            "w",
+            "move rug",
+            "open trap",
+            "d",
+            "take lamp",
+            "turn on lamp",
+        ];
+        let goal = Goal::parse("dark and damp cellar").unwrap();
+        let path = solve(&story, goal, 10, 1, actions.map(String::from).into()).unwrap();
+        for required in ["move rug", "open trap", "turn on lamp"] {
+            assert!(path.iter().any(|command| command == required));
+        }
     }
 
     #[test]

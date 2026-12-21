@@ -1,3 +1,52 @@
+diff --git a/encrusted-heart/src/buffer.rs b/encrusted-heart/src/buffer.rs
+index 3c13545..0b39fbe 100644
+--- a/encrusted-heart/src/buffer.rs
++++ b/encrusted-heart/src/buffer.rs
+@@ -57,11 +57,12 @@ impl<'a> Writer<'a> {
+ #[derive(Debug)]
+ pub struct Buffer {
+     buf: Vec<u8>,
++    pub events: Option<std::cell::RefCell<Vec<(bool, usize, usize)>>>,
+ }
+
+ impl Buffer {
+     pub fn new(buf: Vec<u8>) -> Buffer {
+-        Buffer { buf }
++        Buffer { buf, events: None }
+     }
+
+     pub fn len(&self) -> usize {
+@@ -69,18 +70,22 @@ impl Buffer {
+     }
+
+     pub fn read_byte(&self, location: usize) -> u8 {
++        if let Some(log) = &self.events { log.borrow_mut().push((false, location, 1)); }
+         self.buf[location]
+     }
+
+     pub fn read_word(&self, location: usize) -> u16 {
++        if let Some(log) = &self.events { log.borrow_mut().push((false, location, 2)); }
+         (u16::from(self.buf[location]) << 8) + u16::from(self.buf[location + 1])
+     }
+
+     pub fn write_byte(&mut self, location: usize, value: u8) {
++        if let Some(log) = &self.events { log.borrow_mut().push((true, location, 1)); }
+         self.buf[location] = value;
+     }
+
+     pub fn write_word(&mut self, location: usize, value: u16) {
++        if let Some(log) = &self.events { log.borrow_mut().push((true, location, 2)); }
+         let top = ((value & 0xFF00) >> 8) as u8;
+         let bottom = (value & 0x00FF) as u8;
+
+@@ -89,6 +94,7 @@ impl Buffer {
+     }
+
+     pub fn read(&self, location: usize, length: usize) -> &[u8] {
++        if let Some(log) = &self.events { log.borrow_mut().push((false, location, length)); }
+         &self.buf[location..location + length]
+     }
+
 diff --git a/encrusted-heart/src/frame.rs b/encrusted-heart/src/frame.rs
 index b523093..07c3a26 100644
 --- a/encrusted-heart/src/frame.rs
@@ -24,7 +73,7 @@ index 45e4856..21f7b63 100644
 
  impl TextStyle {
 diff --git a/encrusted-heart/src/zmachine.rs b/encrusted-heart/src/zmachine.rs
-index bd3e271..83599d6 100644
+index bd3e271..07eeb17 100644
 --- a/encrusted-heart/src/zmachine.rs
 +++ b/encrusted-heart/src/zmachine.rs
 @@ -1486,11 +1486,16 @@ impl<ZUI: UI> Zmachine<ZUI> {
@@ -98,7 +147,7 @@ index bd3e271..83599d6 100644
          }
      }
 
-@@ -2405,3 +2411,83 @@ impl<ZUI: UI> Zmachine<ZUI> {
+@@ -2405,3 +2411,96 @@ impl<ZUI: UI> Zmachine<ZUI> {
          }
      }
  }
@@ -180,5 +229,18 @@ index bd3e271..83599d6 100644
 +            && self.memory_output == other.memory_output
 +            && self.style == other.style
 +            && self.font == other.font
++    }
++}
++
++impl<ZUI> Zmachine<ZUI> {
++    pub fn entries(&self) -> &HashMap<String, usize> { &self.dictionary }
++
++    pub fn start_trace(&mut self) {
++        self.memory.events = Some(Default::default());
++    }
++
++    pub fn finish_trace(&mut self) -> (&[u8], Vec<(bool, usize, usize)>) {
++        let events = self.memory.events.take().unwrap().into_inner();
++        (self.memory.slice(0, self.static_start), events)
 +    }
 +}
