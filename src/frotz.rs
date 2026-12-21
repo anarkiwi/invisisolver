@@ -68,6 +68,48 @@ mod tests {
 
     #[test]
     #[ignore = "release CI with dfrotz"]
+    fn lighthouse() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir_in("target")?;
+        let count = 8;
+        crate::generated::adventure::run(&[
+            dir.path().to_str().unwrap().into(),
+            "0".into(),
+            count.to_string(),
+        ])?;
+        for seed in 0..count {
+            let case = dir.path().join(seed.to_string());
+            let bin = case.join("signal.z3");
+            let story = bin.to_str().unwrap();
+            let mut route = std::fs::read_to_string(case.join("win.txt"))?
+                .lines()
+                .map(String::from)
+                .collect::<Vec<_>>();
+            let signal = route.pop().unwrap();
+            let won = replay(story, route.clone(), &signal);
+            assert!(
+                won.contains("You have won") && won.contains("4 out of a possible 4"),
+                "seed {seed}"
+            );
+            let wrong = if signal == "push red button" {
+                "push green button"
+            } else {
+                "push red button"
+            };
+            assert!(replay(story, route.clone(), wrong).contains("The ferry is lost"));
+            let model: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(case.join("reference.json"))?)?;
+            route.extend(std::iter::repeat_n(
+                "wait".into(),
+                model["window"].as_u64().unwrap() as usize,
+            ));
+            let late = replay(story, route, &signal);
+            assert!(late.contains("The ferry has passed") && !late.contains("You have won"));
+        }
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "release CI with dfrotz"]
     fn victory_prefix() -> anyhow::Result<()> {
         let file = "target/zork1.z3";
         let result =
