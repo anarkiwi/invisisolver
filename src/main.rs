@@ -748,6 +748,24 @@ fn run(args: &[String]) -> Result<Vec<String>> {
 
 fn main() -> Result<()> {
     let args = env::args().skip(1).collect::<Vec<_>>();
+    if let [file, flag, seed, output] = args.as_slice()
+        && flag == "--relocate"
+    {
+        let (image, map) = oracle::relocate(&fs::read(file)?, seed.parse()?)?;
+        std::io::Write::write_all(&mut fs::File::create_new(output)?, &image)?;
+        println!("{map}");
+        return Ok(());
+    }
+    if let [file, flag, rest @ ..] = args.as_slice()
+        && flag == "--discover"
+    {
+        ensure!(rest.len() <= 1, "optional seed");
+        println!(
+            "{}",
+            oracle::discover(&fs::read(file)?, rest.first().map_or(Ok(1), |s| s.parse())?)?
+        );
+        return Ok(());
+    }
     if let [file, flag, goal, path, rest @ ..] = args.as_slice()
         && (flag == "--oracle"
             || flag == "--fuzz"

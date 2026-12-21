@@ -1,4 +1,5 @@
 //! Learn guarded operators and regress a terminal observation to a partial order.
+mod discover;
 use super::{
     Outcome, State, Target, Vm, advance,
     ordering::{Effect, effects, reduce_edges},
@@ -6,6 +7,7 @@ use super::{
 };
 use crate::{actors::Actors, parent};
 use anyhow::{Context, Result, ensure};
+pub(crate) use discover::{discover, relocate};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -301,6 +303,17 @@ fn roots(model: &Model, target: &Target, spec: &str, state: &State) -> Result<Ve
     let rel = target.relations.as_ref().context("untrained goal")?;
     ensure!(rel.active.is_empty(), "expected parent goals");
     let mut roots = vec![];
+    let mut depths = Vec::new();
+    if model.goal.is_empty() {
+        for r in &model.rules {
+            let depth = match r.requires.as_slice() {
+                [] => 1usize,
+                [p] if *p < depths.len() => depths[*p] + 1,
+                _ => anyhow::bail!("invalid exploration predecessor"),
+            };
+            depths.push(depth);
+        }
+    }
     for &(actor, room) in &rel.targets {
         if parent(&state.memory, actor) == room {
             continue;
@@ -316,6 +329,11 @@ fn roots(model: &Model, target: &Target, spec: &str, state: &State) -> Result<Ve
             }
         }
         ensure!(roots.len() > n, "no producer of parent({actor})={room}");
+        if !depths.is_empty() {
+            let best = (n..roots.len()).min_by_key(|&i| depths[roots[i]]).unwrap();
+            roots.swap(n, best);
+            roots.truncate(n + 1);
+        }
     }
     Ok(roots)
 }

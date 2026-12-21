@@ -3,6 +3,7 @@ mod navigation;
 mod ordering;
 pub(crate) mod refine;
 mod regress;
+pub(crate) use regress::{discover, relocate};
 mod selection;
 use crate::{Goal, Outcome, State, Vm, World, advance, machine, play, relations::Relations};
 use anyhow::{Result, bail, ensure};
