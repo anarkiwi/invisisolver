@@ -753,6 +753,8 @@ fn main() -> Result<()> {
             || flag == "--fuzz"
             || flag == "--navigate"
             || flag == "--order"
+            || flag == "--execute"
+            || flag.starts_with("--select=")
             || flag.starts_with("--refine="))
     {
         ensure!(rest.len() <= 1, "expected optional seed");
@@ -767,6 +769,9 @@ fn main() -> Result<()> {
                     "--fuzz" => oracle::Mode::Fuzz,
                     "--navigate" => oracle::Mode::Navigate,
                     "--order" => oracle::Mode::Order,
+                    "--execute" => oracle::Mode::Execute,
+                    _ if flag.starts_with("--select=") =>
+                        oracle::Mode::Select(fs::read_to_string(&flag["--select=".len()..])?),
                     "--oracle" => oracle::Mode::Oracle,
                     _ => oracle::Mode::Refine(&flag["--refine=".len()..]),
                 }
