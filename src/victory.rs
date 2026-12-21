@@ -474,6 +474,7 @@ fn attempt(story: &[u8], ending: &str, limit: usize, rules: Rules) -> Result<Val
         anyhow::bail!("no prompt")
     };
     let mut search = Search {
+        offsets: Default::default(),
         state_limit: limit,
         causal: None,
         generator: Generator {

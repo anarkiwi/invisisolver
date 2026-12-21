@@ -1,3 +1,4 @@
+pub(crate) mod refine;
 use crate::{Goal, Outcome, State, Vm, World, advance, machine, play, relations::Relations};
 use anyhow::{Result, bail, ensure};
 use rayon::prelude::*;
@@ -43,7 +44,13 @@ impl Target {
     }
 }
 
-pub fn report(story: &[u8], spec: &str, script: &str, seed: u32) -> Result<Value> {
+pub fn report(
+    story: &[u8],
+    spec: &str,
+    script: &str,
+    seed: u32,
+    probe: Option<&str>,
+) -> Result<Value> {
     let fresh = || {
         let mut v = machine(story, seed);
         crate::frotz::configure(&mut v, seed);
@@ -138,7 +145,7 @@ pub fn report(story: &[u8], spec: &str, script: &str, seed: u32) -> Result<Value
             "successful_suffixes": suffixes
         }));
     }
-    Ok(json!({
+    let mut report = json!({
         "seed": seed, "commands": n, "rooms": rooms.len(),
         "worlds": classes.len(), "split_worlds": split.len(), "refined": signatures.len(),
         "deletable": rows.iter().filter(|r|r.0).count(),
@@ -146,7 +153,18 @@ pub fn report(story: &[u8], spec: &str, script: &str, seed: u32) -> Result<Value
         "distinct_pairs": rows.iter().filter(|r|r.2.is_some()).count(),
         "swappable": rows.iter().filter(|r|r.2==Some(true)).count(),
         "steps": details
-    }))
+    });
+    if let Some(action) = probe {
+        let data = refine::Data {
+            states,
+            commands: &commands,
+            classes,
+            labels: rows.into_iter().map(|r| r.3).collect(),
+        };
+        report["refinement"] = data.fit(&target, fresh, action)?;
+        report["story"] = json!(refine::identity(story));
+    }
+    Ok(report)
 }
 
 #[cfg(test)]
@@ -160,23 +178,62 @@ mod tests {
             "cannot detect any four-inch cable",
             "sensa,examine four-inch cable",
             1,
+            None,
         )?;
         assert_eq!(v["commands"], 1);
+        Ok(())
+    }
+    #[test]
+    fn switches_and_timer() -> Result<()> {
+        let story = std::fs::read("target/timed.z3")?;
+        let script = "red\nblue\nwait\nwait\nopen\nleft";
+        let report = report(&story, "VICTORY", script, 1, Some("look"))?;
+        let test = &report["refinement"]["holdout"];
+        assert_eq!(test["wrong"], 0);
+        assert_eq!(test["matched"], 5);
+        assert_eq!(test["terminal"], 1);
+        let file = tempfile::NamedTempFile::new_in("target")?;
+        std::fs::write(file.path(), serde_json::to_vec(&report)?)?;
+        let mut commands = vec![format!("--world={}", file.path().display())];
+        commands.extend(["--frotz", "blue", "red", "wait", "open", "left"].map(String::from));
+        let path = crate::solve(&story, Goal::parse("VICTORY")?, 6, 1, commands)?;
+        assert_eq!(path, ["blue", "red", "wait", "wait", "open", "left"]);
         Ok(())
     }
     #[test]
     fn hidden_clock() -> Result<()> {
         let s = std::fs::read("target/counter.z3")?;
         let commands = "tick\ntock\n".repeat(4);
-        let v = report(&s, "Expired", &commands, 1)?;
+        let v = report(&s, "Expired", &commands, 1, Some("look"))?;
         assert_eq!(v["worlds"], 1);
+        let bytes = serde_json::to_vec(&v)?;
+        let projection = refine::load(&s, &bytes)?;
+        assert_eq!(
+            projection.values().next().unwrap(),
+            &[machine(&s, 1).globals_base() + 7]
+        );
+        let mut wrong = s.clone();
+        wrong[2] ^= 1;
+        assert!(refine::load(&wrong, &bytes).is_err());
+        let file = tempfile::NamedTempFile::new_in("target")?;
+        std::fs::write(file.path(), bytes)?;
+        let run = |mode: String| {
+            crate::solve(&s, Goal::parse("Expired")?, 8, 1, vec![mode, "wait".into()])
+        };
+        assert!(run("--world".into()).is_err());
+        assert_eq!(
+            run(format!("--world={}", file.path().display()))?,
+            vec!["wait"; 8]
+        );
+        assert_eq!(v["refinement"]["holdout"]["wrong"], 0);
+        assert_eq!(v["refinement"]["holdout"]["predictions"], 56);
         assert_eq!(v["refined"], 8);
         assert_eq!(v["deletable"], 0);
         assert_eq!(v["swappable"], 7);
         assert_eq!(v["wait_only"], 8);
         assert_eq!(v["steps"][1]["successful_suffixes"], json!([1, 2]));
         for bad in ["", "tick", &"tick\n".repeat(9)] {
-            assert!(report(&s, "Expired", bad, 1).is_err());
+            assert!(report(&s, "Expired", bad, 1, None).is_err());
         }
         Ok(())
     }

@@ -14,12 +14,13 @@ target/release/invisisolver target/suspended.z3 'in=tres:Poet;quart:Sensa' 6 1 -
 
 ```text
 invisisolver STORY --oracle GOAL COMMAND_FILE [SEED]
+invisisolver STORY --refine=PROBE GOAL COMMAND_FILE [SEED]
 invisisolver STORY --infer ENDING
 invisisolver --adventures DIR SEED COUNT [--zil]
 invisisolver --generate DIR SEED COUNT SWITCHES [--blocked]
 invisisolver STORY --victory ENDING [STATE_BUDGET]
 invisisolver STORY --analyze [--from=FILE] [--seeds=1,2,...] [--frotz] [COMMAND ...]
-invisisolver STORY GOAL DEPTH [LIVE_SEED [--world|--iw|--iw1|--iw2|--graph|--strong] [--compact|--symbolic|--causal] [--states=N] [--from=FILE] [--facts=FILE] [--zil|--explore|--actors] [--deps] [--frotz] [COMMAND ...]]
+invisisolver STORY GOAL DEPTH [LIVE_SEED [--world[=FILE]|--iw|--iw1|--iw2|--graph|--strong] [--compact|--symbolic|--causal] [--states=N] [--from=FILE] [--facts=FILE] [--zil|--explore|--actors] [--deps] [--frotz] [COMMAND ...]]
 ```
 
 - [Probe walkthrough graphs and infer ZIL transition models](docs/inference.md) with `--oracle` and `--infer`.
@@ -33,6 +34,7 @@ invisisolver STORY GOAL DEPTH [LIVE_SEED [--world|--iw|--iw1|--iw2|--graph|--str
 - Without a generator or commands the solver tries individual ASCII dictionary entries. Quote commands and templates such as `'open *'`.
 - Use `--zil` for a compatible Infocom grammar, `--explore` for focused Zork I exploration or `--actors` for Suspended robot orders.
 - Use `--frotz` to plan and replay with the supplied dfrotz seed.
+- Learn [room-specific memory keys](docs/refinement.md) with `--refine=look` and load them into search with `--world=FILE`.
 - Use `--iw` for two passes of novelty search or `--world` to merge states by room and object table. Both can miss solutions.
 - Use `--analyze` for a JSON grammar and dispatch report. Add `--compact` to graph searches to merge states and commands by their effects. See [state machine extraction](docs/extraction.md).
 - Use `--causal` with `--graph` or `--strong` to [plan backward from room, containment and deposit goals](docs/causal.md). It includes `--symbolic`.
