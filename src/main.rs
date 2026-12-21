@@ -749,7 +749,10 @@ fn run(args: &[String]) -> Result<Vec<String>> {
 fn main() -> Result<()> {
     let args = env::args().skip(1).collect::<Vec<_>>();
     if let [file, flag, goal, path, rest @ ..] = args.as_slice()
-        && (flag == "--oracle" || flag == "--fuzz" || flag.starts_with("--refine="))
+        && (flag == "--oracle"
+            || flag == "--fuzz"
+            || flag == "--navigate"
+            || flag.starts_with("--refine="))
     {
         ensure!(rest.len() <= 1, "expected optional seed");
         println!(
@@ -761,6 +764,7 @@ fn main() -> Result<()> {
                 rest.first().map_or(Ok(1), |s| s.parse())?,
                 match flag.as_str() {
                     "--fuzz" => oracle::Mode::Fuzz,
+                    "--navigate" => oracle::Mode::Navigate,
                     "--oracle" => oracle::Mode::Oracle,
                     _ => oracle::Mode::Refine(&flag["--refine=".len()..]),
                 }
