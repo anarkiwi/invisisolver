@@ -752,6 +752,7 @@ fn main() -> Result<()> {
         && (flag == "--oracle"
             || flag == "--fuzz"
             || flag == "--navigate"
+            || flag == "--order"
             || flag.starts_with("--refine="))
     {
         ensure!(rest.len() <= 1, "expected optional seed");
@@ -765,6 +766,7 @@ fn main() -> Result<()> {
                 match flag.as_str() {
                     "--fuzz" => oracle::Mode::Fuzz,
                     "--navigate" => oracle::Mode::Navigate,
+                    "--order" => oracle::Mode::Order,
                     "--oracle" => oracle::Mode::Oracle,
                     _ => oracle::Mode::Refine(&flag["--refine=".len()..]),
                 }
