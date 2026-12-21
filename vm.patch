@@ -73,7 +73,7 @@ index 45e4856..21f7b63 100644
 
  impl TextStyle {
 diff --git a/encrusted-heart/src/zmachine.rs b/encrusted-heart/src/zmachine.rs
-index bd3e271..0cc6ca3 100644
+index bd3e271..a24e130 100644
 --- a/encrusted-heart/src/zmachine.rs
 +++ b/encrusted-heart/src/zmachine.rs
 @@ -147,6 +147,8 @@ pub struct Zmachine<ZUI> {
@@ -103,7 +103,25 @@ index bd3e271..0cc6ca3 100644
          let addr = self.get_object_prop_table_addr(object);
          let text_length = self.memory.read_byte(addr);
 
-@@ -1486,11 +1490,16 @@ impl<ZUI: UI> Zmachine<ZUI> {
+@@ -1344,6 +1348,17 @@ impl<ZUI: UI> Zmachine<ZUI> {
+
+         // ~mutably~ gets the arguments (might pop stack)
+         let args = self.get_arguments(instr.operands.as_slice());
++        if let Some(c) = self.choices.as_mut().filter(|c| c.profile) {
++            match (instr.opcode, &args[..]) {
++                (VAR_224, &[routine, ..]) if routine != 0 =>
++                    c.calls.push((instr.addr, usize::from(routine) * 2)),
++                (OP1_133 | OP1_134 | OP2_4 | OP2_5, &[var, ..]) if var >= 16 => {
++                    let delta = if matches!(instr.opcode, OP1_133 | OP2_5) { 1 } else { -1 };
++                    c.updates.push((instr.addr, var - 16, delta, args.get(1).map(|&x| x as i16)));
++                }
++                _ => {}
++            }
++        }
+
+         // Match instructions that return values for storing or branching (or both)
+         // `result` is an option. either a matched instruction or none (no match)
+@@ -1486,11 +1501,16 @@ impl<ZUI: UI> Zmachine<ZUI> {
      // Web UI only
      #[allow(dead_code)]
      pub fn step(&mut self) -> Step {
@@ -120,7 +138,7 @@ index bd3e271..0cc6ca3 100644
 
              if self.options.log_instructions {
                  eprintln!("{}", &instr);
-@@ -1504,32 +1513,35 @@ impl<ZUI: UI> Zmachine<ZUI> {
+@@ -1504,32 +1524,35 @@ impl<ZUI: UI> Zmachine<ZUI> {
 
                      self.paused_instr = Some(instr);
 
@@ -163,7 +181,7 @@ index bd3e271..0cc6ca3 100644
                  }
              }
          }
-@@ -2080,15 +2092,33 @@ impl<ZUI: UI> Zmachine<ZUI> {
+@@ -2080,15 +2103,33 @@ impl<ZUI: UI> Zmachine<ZUI> {
 
      // VAR_231
      fn do_random(&mut self, range: u16) -> u16 {
@@ -199,7 +217,7 @@ index bd3e271..0cc6ca3 100644
          }
      }
 
-@@ -2405,3 +2435,108 @@ impl<ZUI: UI> Zmachine<ZUI> {
+@@ -2405,3 +2446,111 @@ impl<ZUI: UI> Zmachine<ZUI> {
          }
      }
  }
@@ -230,6 +248,9 @@ index bd3e271..0cc6ca3 100644
 +
 +#[derive(Default)]
 +pub struct Choices {
++    pub profile: bool,
++    pub calls: Vec<(usize, usize)>,
++    pub updates: Vec<(usize, u16, i16, Option<i16>)>,
 +    pub branches: Vec<(usize, usize)>,
 +    pub prefix: Vec<u16>,
 +    pub draws: Vec<(usize, u16, u16)>,

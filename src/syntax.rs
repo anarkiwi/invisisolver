@@ -1,0 +1,179 @@
+//! V3 ZIL VERBS, ACTIONS and PREACTIONS tables.
+use anyhow::{Context, Result, ensure};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, HashMap};
+
+type Names<'a> = BTreeMap<u8, Vec<&'a str>>;
+
+fn word(s: &[u8], i: usize) -> usize {
+    u16::from_be_bytes([s[i], s[i + 1]]) as usize
+}
+
+pub(crate) struct Tables<'a> {
+    pub(crate) verbs: Names<'a>,
+    pub(crate) preps: Names<'a>,
+    pub(crate) directions: Names<'a>,
+    pub(crate) rows: Vec<(u8, [u8; 8])>,
+    pub(crate) actions: Vec<usize>,
+    pub(crate) before: Vec<usize>,
+}
+
+pub(crate) fn parse<'a>(s: &[u8], entries: &'a HashMap<String, usize>) -> Result<Tables<'a>> {
+    ensure!(s.len() >= 64 && s[0] == 3, "expected V3");
+    let d = word(s, 8);
+    ensure!(
+        d < s.len() && s.get(d + 1 + s[d] as usize) == Some(&7),
+        "expected seven-byte ZIL vocabulary"
+    );
+    let mut verbs = Names::new();
+    let mut preps = Names::new();
+    let mut directions = Names::new();
+    for (name, &at) in entries {
+        let flags = s[at + 4];
+        for (mask, part, map) in [
+            (64, 1, &mut verbs),
+            (8, 0, &mut preps),
+            (16, 3, &mut directions),
+        ] {
+            if flags & mask != 0 {
+                let id = s[at + 5 + usize::from(flags & 3 != part)];
+                map.entry(id).or_default().push(name);
+            }
+        }
+    }
+    for names in verbs
+        .values_mut()
+        .chain(preps.values_mut())
+        .chain(directions.values_mut())
+    {
+        names.sort_by_key(|n| (n.len(), *n));
+    }
+    let base = word(s, 14);
+    let g = word(s, 12);
+    ensure!(g + 480 <= s.len() && base < s.len(), "invalid globals");
+    let (actions, pre) = (g..g + 476)
+        .step_by(2)
+        .find_map(|i| {
+            let a = word(s, i);
+            let p = word(s, i + 2);
+            (word(s, i + 4) == base && base < a && a < p && p <= s.len()).then_some((a, p))
+        })
+        .context("missing ZIL dispatch globals")?;
+    ensure!(
+        !verbs.is_empty() && base + 2 * verbs.len() <= actions,
+        "invalid VERBS"
+    );
+    let mut rows = Vec::new();
+    let mut next = base + 2 * verbs.len();
+    for (i, &verb) in verbs.keys().rev().enumerate() {
+        let list = word(s, base + 2 * i);
+        ensure!(
+            verb as usize == 255 - i && list == next && list < actions,
+            "invalid syntax pointer"
+        );
+        next = if i + 1 == verbs.len() {
+            actions
+        } else {
+            word(s, base + 2 * i + 2)
+        };
+        let end = list + 1 + 8 * s[list] as usize;
+        ensure!(
+            end <= next && next <= actions && next - end <= 1,
+            "invalid syntax record length"
+        );
+        for &row in s[list + 1..end].as_chunks::<8>().0 {
+            ensure!(row[0] <= 2, "invalid arity");
+            rows.push((verb, row));
+        }
+    }
+    let n = 1 + rows
+        .iter()
+        .map(|(_, row)| row[7] as usize)
+        .max()
+        .context("empty syntax")?;
+    ensure!(
+        actions + 2 * n == pre && pre + 2 * n <= s.len(),
+        "invalid ACTIONS length"
+    );
+    let routines = |start| -> Result<Vec<usize>> {
+        (start..start + 2 * n)
+            .step_by(2)
+            .map(|i| {
+                let pc = 2 * word(s, i);
+                ensure!(
+                    (start == pre && pc == 0) || (pc >= word(s, 4) && pc < s.len() && s[pc] <= 15),
+                    "invalid routine address"
+                );
+                Ok(pc)
+            })
+            .collect()
+    };
+    Ok(Tables {
+        verbs,
+        preps,
+        directions,
+        rows,
+        actions: routines(actions)?,
+        before: routines(pre)?,
+    })
+}
+
+pub fn report(t: &Tables<'_>, dictionary_entries: usize) -> Value {
+    let mut groups = BTreeMap::<(u8, u8), Vec<Value>>::new();
+    for &(verb, row) in &t.rows {
+        let mut known = true;
+        let mut words = vec![t.verbs[&verb][0]];
+        for i in 0..2 {
+            if row[1 + i] != 0 {
+                if let Some(names) = t.preps.get(&row[1 + i]) {
+                    words.push(names[0]);
+                } else {
+                    known = false;
+                }
+            }
+            if i < row[0] as usize {
+                words.push(["<direct>", "<indirect>"][i]);
+            }
+        }
+        groups
+            .entry((row[7], row[0]))
+            .or_default()
+            .push(json!({"template":known.then(||words.join(" ")),"verb":verb,"syntax":row}));
+    }
+    let forms=groups.into_iter().map(|((action,arity),templates)|{
+        let id=action as usize;
+        json!({"action":action,"arity":arity,"routine":t.actions[id],"preaction":t.before[id],"templates":templates})
+    }).collect::<Vec<_>>();
+    json!({"dictionary_entries":dictionary_entries,"verbs":t.verbs,"prepositions":t.preps,"directions":t.directions,"syntax_rows":t.rows.len(),"action_count":t.actions.len(),"form_count":forms.len(),"forms":forms})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn packed_and_aligned_syntax() {
+        for (name, count, rows, n) in [("zork1", 135, 267, 148), ("suspended", 104, 236, 119)] {
+            let s = std::fs::read(format!("target/{name}.z3")).unwrap();
+            let vm = crate::machine(&s, 1);
+            let t = parse(&s, vm.entries()).unwrap();
+            let r = report(&t, vm.entries().len());
+            assert_eq!(r["verbs"].as_object().unwrap().len(), count);
+            assert_eq!(r["syntax_rows"], rows);
+            assert_eq!(r["action_count"], n);
+            assert!(r["form_count"].as_u64().unwrap() < rows);
+            let pcs = t.actions;
+            assert_eq!(pcs.len() as u64, n);
+            assert!(r["forms"].as_array().unwrap().iter().any(|f| {
+                f["templates"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|t| t["template"] == "get <direct>")
+            }));
+            let mut invalid = s.clone();
+            let base = word(&s, 14);
+            invalid[base] = 0;
+            assert!(parse(&invalid, vm.entries()).is_err());
+        }
+    }
+}

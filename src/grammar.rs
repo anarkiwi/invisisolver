@@ -1,5 +1,5 @@
 //! Infocom V3 ZIL dictionary and packed SYNTAX records.
-use anyhow::{Context, Result, ensure};
+use anyhow::{Result, ensure};
 use std::collections::{BTreeMap, HashMap};
 
 fn word(mem: &[u8], at: usize) -> usize {
@@ -48,99 +48,48 @@ pub struct Grammar {
     objects: usize,
 }
 
-fn remember(map: &mut BTreeMap<u8, String>, code: u8, name: &str) {
-    if map
-        .get(&code)
-        .is_none_or(|old| (name.len(), name) < (old.len(), old.as_str()))
-    {
-        map.insert(code, name.into());
-    }
-}
-
 impl Grammar {
     pub fn parse(s: &[u8], entries: &HashMap<String, usize>) -> Result<Self> {
-        ensure!(s.len() >= 64 && s[0] == 3, "expected V3");
-        let d = word(s, 8);
-        ensure!(
-            s.get(d + 1 + s[d] as usize) == Some(&7),
-            "expected seven-byte ZIL vocabulary"
-        );
-        let (mut turn, mut off) = (None, None);
-        let mut verbs = BTreeMap::new();
-        let mut prep = BTreeMap::new();
-        let mut directions = BTreeMap::new();
-        let mut words = HashMap::new();
-        for (name, &at) in entries {
-            let flags = s[at + 4];
-            let code = |part| s[at + 5 + usize::from(flags & 3 != part)];
-            if flags & 64 != 0 {
-                if name == "turn" {
-                    turn = Some(code(1));
-                }
-                remember(&mut verbs, code(1), name);
-            }
-            if flags & 16 != 0 {
-                remember(&mut directions, code(3), name);
-            }
-            if flags & 8 != 0 {
-                if name == "off" {
-                    off = Some(code(0));
-                }
-                remember(&mut prep, code(0), name);
-            }
-            if flags & 128 != 0 {
-                words.insert(at, name);
-            }
-        }
-        let count = verbs.len();
-        ensure!(
-            count > 0 && verbs.keys().rev().copied().eq((0..=255).rev().take(count)),
-            "noncontiguous ZIL verbs"
-        );
-        // VERBS[255-id] points into consecutive count-prefixed lists.
-        let base = (word(s, 14)..s.len().min(65536).saturating_sub(2 * count))
-            .find(|&base| {
-                let mut list = base + 2 * count;
-                for pos in (base..list).step_by(2) {
-                    if word(s, pos) != list || list >= s.len() || s[list] == 0 {
-                        return false;
-                    }
-                    list += 1 + 8 * s[list] as usize;
-                }
-                list <= s.len()
-            })
-            .context("missing packed ZIL syntax table")?;
+        let t = crate::syntax::parse(s, entries)?;
+        let directions = t
+            .directions
+            .into_iter()
+            .map(|(code, names)| (code, names[0].to_owned()))
+            .collect();
+        let words = entries
+            .iter()
+            .filter(|(_, at)| s[**at + 4] & 128 != 0)
+            .map(|(name, &at)| (at, name))
+            .collect::<HashMap<_, _>>();
         let mut on_mask = 0;
         let mut forms = Vec::new();
-        for (id, name) in verbs {
-            let list = word(s, base + 2 * (255 - id) as usize);
-            for j in 0..s[list] as usize {
-                let start = list + 1 + 8 * j;
-                let row: [u8; 8] = s[start..start + 8].try_into()?;
-                ensure!(row[0] <= 2, "unsupported ZIL syntax");
-                let prefix = |id| -> Result<String> {
-                    if id == 0 {
-                        Ok(String::new())
-                    } else {
-                        Ok(format!(
-                            " {}",
-                            prep.get(&id).context("missing preposition")?
-                        ))
-                    }
-                };
-                if Some(id) == turn
-                    && Some(row[1]) == off
-                    && row[0] == 1
-                    && (1..32).contains(&row[3])
-                {
-                    on_mask = 1u32 << (31 - row[3]);
-                }
-                forms.push(Form {
-                    verb: name.clone() + &prefix(row[1])?,
-                    second: prefix(row[2])?,
-                    row,
-                });
+        let prefix = |id| {
+            if id == 0 {
+                Some(String::new())
+            } else {
+                t.preps.get(&id).map(|names| format!(" {}", names[0]))
             }
+        };
+        let mut rows = t.rows;
+        rows.sort_by_key(|&(id, _)| id);
+        for (id, row) in rows {
+            let (Some(first), Some(second)) = (prefix(row[1]), prefix(row[2])) else {
+                continue;
+            };
+            if t.verbs[&id].contains(&"turn")
+                && t.preps
+                    .get(&row[1])
+                    .is_some_and(|names| names.contains(&"off"))
+                && row[0] == 1
+                && (1..32).contains(&row[3])
+            {
+                on_mask = 1u32 << (31 - row[3]);
+            }
+            forms.push(Form {
+                verb: t.verbs[&id][0].to_owned() + &first,
+                second,
+                row,
+            });
         }
         let objects = word(s, 10) + 62;
         let end = word(s, objects + 7);
