@@ -13,6 +13,7 @@ target/release/invisisolver target/suspended.z3 'in=tres:Poet;quart:Sensa' 6 1 -
 ```
 
 ```text
+invisisolver STORY --navigate GOAL COMMAND_FILE [SEED]
 invisisolver STORY --fuzz GOAL COMMAND_FILE [SEED]
 invisisolver STORY --oracle GOAL COMMAND_FILE [SEED]
 invisisolver STORY --refine=PROBE GOAL COMMAND_FILE [SEED]
@@ -24,6 +25,7 @@ invisisolver STORY --analyze [--from=FILE] [--seeds=1,2,...] [--frotz] [COMMAND 
 invisisolver STORY GOAL DEPTH [LIVE_SEED [--world[=FILE]|--iw|--iw1|--iw2|--graph|--strong] [--compact|--symbolic|--causal] [--states=N] [--from=FILE] [--facts=FILE] [--zil|--explore|--actors] [--deps] [--frotz] [COMMAND ...]]
 ```
 
+- [Reconstruct Suspended navigation](docs/navigation.md) with `--navigate` and verify a compressed schedule.
 - [Fuzz a winning schedule](docs/fuzz.md) with `--fuzz` to recover state transitions and test outcome explanations.
 - [Probe walkthrough graphs and infer ZIL transition models](docs/inference.md) with `--oracle` and `--infer`.
 - Generate [playable lighthouse adventures](docs/adventures.md) with `--adventures target/islands 0 10 --zil` after `tests/zilf.sh`. See [native ZIL benchmarks](docs/zil.md).

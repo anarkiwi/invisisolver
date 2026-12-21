@@ -40,7 +40,7 @@ pub fn matches(mem: &[u8], vm: &Vm, id: u8, name: &str) -> bool {
 pub struct Actors {
     pub(crate) actors: Vec<(u8, String)>,
     pub(crate) nouns: Vec<Vec<String>>,
-    directions: HashMap<u8, String>,
+    pub(crate) directions: HashMap<u8, String>,
     verbs: Vec<&'static str>,
 }
 
