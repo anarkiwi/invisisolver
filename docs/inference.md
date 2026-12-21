@@ -1,4 +1,4 @@
-# Walkthrough probes and transition inference
+# Walkthrough probes
 
 ## Walkthrough oracle
 
@@ -33,21 +33,3 @@ The script fetches checksum-pinned [IF Archive solutions](https://www.ifarchive.
 - Zork III joins the repository's access prefix to the published Royal Puzzle sequence. Prompts 66 through 126 share one initial class and produce 61 signatures. A solver needs hidden state such as wall positions, location and previous input for AGAIN. This experiment does not isolate the contribution of each.
 - Planetfall expands the initial delay into eight waits. Removing any one of those breaks the route. Each of the thirteen later pod waits can individually be removed. Clock sensitivity changes by phase.
 - Suspended inserts two inspections and a location check before the final cable replacement. The script reads the transmitted code in dfrotz and converts each three-letter half into a circle order. Seeds 1 through 3 all win. The fixed replay still succeeds if command 56 is deleted because it already contains the answer. A policy starting without that information must account for the observation. The oracle does not require a particular casualty count.
-
-## Inference from compiled stories
-
-```sh
-target/release/invisisolver --adventures target/native 0 32 --zil
-target/release/invisisolver target/native/0/property.z3 --infer 'You have won' >target/model.json
-tests/inference.sh target/native target/native
-```
-
-The first argument to the test script holds numbered story directories and the second holds corresponding reference directories. They may be physically separated. The solver receives only the binary and the ending substring. The script checks reference data after all predictions and independent dfrotz replays.
-
-The extractor identifies the player from startup placement, reads direction properties and grammar hints, locates a unique packed routine property, and follows control-flow guards on literal writes and the ending. It models standard open, pickup, implicit pickup and placement operations. A queued callback clearing a flag provides the timer duration. A slot can bind to a global, parent, attribute or scalar property. Output keeps these physical bindings separate from the normalized rules.
-
-Rules require every guard pair to match. A positive timer ticks down before the assignments. Breadth-first search minimizes commands within this model up to one million retained states. Replay checks the projection at each prompt and forks all other enabled rules for one step. Terminal victory is checked by output.
-
-Across seeds 0–31, all three storage layouts per seed produced identical normalized models and plans. All 96 plans won in dfrotz, matched the reference witness lengths and timer windows, and passed 9,855 alternative transition checks in the instrumented VM. The corpus was used for development. The comparisons cover these observables and do not establish equality with every reference transition.
-
-This extractor targets the [generated ZILF family](zil.md). It assumes adjacent parser globals, standard English verbs, simple object placement, literal effects grouped by action and one active countdown. Unsupported branches can be missed. Disabled actions and deeper alternatives remain unchecked. The five commercial games above use the separate walkthrough probe.

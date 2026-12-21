@@ -1,9 +1,12 @@
 #!/bin/bash
 set -euo pipefail
-if [[ ! -s target/oracle/win1 ]]; then tests/walkthroughs.sh; fi
+if [[ ! -s target/oracle/win1 ]]; then tests/walkthroughs.sh 1; fi
 cd target/oracle
-../release/invisisolver ../suspended.z3 --fuzz 'You successfully completed your task' win1 >schedules.json
-jq '.outcomes' schedules.json
+fuzz_goal() {
+    ../release/invisisolver ../suspended.z3 --fuzz "$1" win1 1 >"$2.json"
+    jq -e '.outcomes' "$2.json"
+}
+fuzz_goal 'You successfully completed your task' schedules
 verify_schedule() {
     local a=$1 b=$2 expected=$3 retry=${4:-0} result
     result=$(
@@ -27,23 +30,29 @@ verify_schedule() {
     fi
 }
 export -f verify_schedule
-jq -r '.swaps[]|.[0:3]|@tsv' schedules.json |
-    xargs -P "${RAYON_NUM_THREADS:-2}" -n3 bash -euo pipefail -c 'verify_schedule "$@"' _ |
-    awk -v total="$(jq '.swaps|length' schedules.json)" 'BEGIN {start=systime()}
-    {print; if (NR==total || NR%100==0) printf "dfrotz %d/%d %.1f runs/s\n", NR,total,NR/(1+systime()-start) >"/dev/stderr"}
-    END{if(NR!=total)exit 1}' >replays.txt
+verify_batch() {
+    local rows=$1 output=$2 total
+    total=$(jq -er ".$rows|length" schedules.json)
+    jq -r ".$rows[] | $3 | @tsv" schedules.json |
+        xargs -r -P "${RAYON_NUM_THREADS:-2}" -n4 bash -euo pipefail -c 'verify_schedule "$@"' _ |
+        awk -v total="$total" 'BEGIN {start=systime()}
+            {print; if (NR==total || NR%100==0) printf "dfrotz %d/%d %.1f runs/s\n", NR,total,NR/(1+systime()-start) >"/dev/stderr"}
+            END{if(NR!=total)exit 1}' |
+        LC_ALL=C sort -k1,1n -k2,2n >"$output"
+}
+verify_batch swaps replays.txt '[.[0],.[1],.[2],0]'
+verify_batch retries retries.txt '[.[0],.[1],"win",.[2]]'
 cut -d' ' -f3- replays.txt | sort | uniq -c
-
-jq -r '.retries[]|[.[0],.[1],"win",.[2]]|@tsv' schedules.json |
-    xargs -r -P "${RAYON_NUM_THREADS:-2}" -n4 bash -euo pipefail -c 'verify_schedule "$@"' _ >retries.txt
-test "$(wc -l <retries.txt)" -eq "$(jq '.retries|length' schedules.json)"
-../release/invisisolver ../suspended.z3 --fuzz 'your ranking was 1' win1 >rank.json
-jq '.outcomes' rank.json
+fuzz_goal 'your ranking was 1' rank
+jq -Rn '[inputs|split(" ")|select(.[2]=="win")|{key:(.[0]+" "+.[1]),value:(.[3]|tonumber)}]|from_entries' replays.txt >ranks.json
+jq -e --slurpfile ranks ranks.json '
+    [.swaps[]|select(.[2]=="win")|.[0:2]|join(" ")] | sort ==
+    ($ranks[0]|with_entries(select(.value==1))|keys)' rank.json >/dev/null
 {
     cat ../../tests/fuzz.html
     echo '<script>show('
     jq -c 'del(.graph.fields[].name)' schedules.json
     echo ','
-    jq -Rn '[inputs|split(" ")|select(.[2]=="win")|{key:(.[0]+" "+.[1]),value:(.[3]|tonumber)}]|from_entries' replays.txt
+    cat ranks.json
     echo ')</script>'
 } >schedules.html

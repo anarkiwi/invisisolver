@@ -13,6 +13,8 @@ use std::{
 };
 
 struct Experiment<'a> {
+    objects: std::ops::Range<usize>,
+    globals: std::ops::Range<usize>,
     target: &'a Target,
     states: &'a [State],
     commands: &'a [&'a str],
@@ -31,46 +33,58 @@ impl Swap {
         }
     }
 }
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Verdict {
+    Win = 0,
+    Terminal = 1,
+    Unfinished = 2,
+}
+
 struct Trial {
     swap: Swap,
-    result: &'static str,
+    result: Verdict,
     turns: usize,
     retries: Vec<usize>,
+    changes: Vec<Vec<(u16, u8)>>,
 }
 
 impl Experiment<'_> {
-    fn run(&self, vm: &mut Vm, swap: Swap, mut visit: impl FnMut(usize, &State)) -> Result<Trial> {
-        let mut state = self.states[swap.0].clone();
+    fn tracked(&self, at: usize) -> bool {
+        self.globals.contains(&at)
+            || self.objects.contains(&at) && (at - self.objects.start) % 9 < 4
+    }
+
+    fn run(&self, vm: &mut Vm, swap: Swap) -> Result<(Trial, Vec<State>)> {
+        let mut path = self.states[..=swap.0].to_vec();
+        let mut trial = Trial {
+            swap,
+            result: Verdict::Unfinished,
+            turns: self.states.len(),
+            retries: vec![],
+            changes: vec![],
+        };
         for i in swap.0..self.states.len() {
-            visit(i, &state);
-            let result = match self.target.check(play(
+            let before = &path[i];
+            trial.result = match self.target.check(play(
                 vm,
-                &state,
+                before,
                 self.commands[swap.index(i)],
                 &self.target.goal,
                 false,
             )?) {
                 Outcome::Next(s) => {
-                    state = s;
+                    trial.changes.push(self.delta(before, &s));
+                    path.push(s);
                     continue;
                 }
-                Outcome::Hit => "win",
-                Outcome::End => "terminal",
+                Outcome::Hit => Verdict::Win,
+                Outcome::End => Verdict::Terminal,
             };
-            return Ok(Trial {
-                swap,
-                result,
-                turns: i + 1,
-                retries: vec![],
-            });
+            trial.turns = i + 1;
+            break;
         }
-        visit(self.states.len(), &state);
-        Ok(Trial {
-            swap,
-            result: "unfinished",
-            turns: self.states.len(),
-            retries: vec![],
-        })
+        Ok((trial, path))
     }
 }
 
@@ -95,7 +109,13 @@ pub(super) fn report(
     seed: u32,
     fresh: impl Fn() -> Vm + Sync + Send,
 ) -> Result<Value> {
+    let vm = fresh();
+    let mem = &states[0].memory;
+    let objects = crate::entry(mem, 1);
+    let globals = vm.globals_base();
     let exp = Experiment {
+        objects: objects..objects + crate::World::read(mem)?.objects.len(),
+        globals: globals..(globals + 480).min(mem.len()),
         target,
         states,
         commands,
@@ -112,16 +132,15 @@ pub(super) fn report(
     let (trials, cases): (Vec<_>, Vec<_>) = swaps
         .into_par_iter()
         .map_init(&fresh, |vm, swap| -> Result<_> {
-            let mut path = states[..swap.0].to_vec();
-            let mut trial = exp.run(vm, swap, |_, state| path.push(state.clone()))?;
-            if trial.result == "unfinished" {
+            let (mut trial, path) = exp.run(vm, swap)?;
+            if trial.result == Verdict::Unfinished {
                 for j in [swap.0, swap.1] {
                     if target.reaches(vm, &path[n], [commands[j]])? {
                         trial.retries.push(j + 1);
                     }
                 }
             }
-            let cause = if trial.result == "win" {
+            let cause = if trial.result == Verdict::Win {
                 None
             } else {
                 Some(exp.explain(vm, swap, &path[..trial.turns])?)
@@ -149,7 +168,7 @@ pub(super) fn report(
         .iter()
         .flat_map(|t| t.retries.iter().map(|&j| [t.swap.0 + 1, t.swap.1 + 1, j]))
         .collect::<Vec<_>>();
-    let graph = exp.graph(&trials, &fields, &fresh)?;
+    let graph = exp.graph(&trials, &fields, &vm)?;
     let chains = cases
         .into_iter()
         .map(|c| c.map(|c| c.chain))
@@ -167,13 +186,8 @@ mod tests {
     #[test]
     fn latch_order_and_timed_branch() -> Result<()> {
         let story = std::fs::read("target/timed.z3")?;
-        let result = oracle::report(
-            &story,
-            "VICTORY",
-            "red\nblue\nwait\nwait\nopen\nleft",
-            1,
-            Mode::Fuzz,
-        )?;
+        let script = "red\nblue\nwait\nwait\nopen\nleft";
+        let result = oracle::report(&story, "VICTORY", script, 1, Mode::Fuzz)?;
         assert_eq!(
             result["outcomes"],
             json!({"terminal":12,"unfinished":1,"win":1})
@@ -183,6 +197,36 @@ mod tests {
         let graph = &result["graph"];
         let paths = graph["paths"].as_array().unwrap();
         assert_eq!(paths.len(), 15);
+        let fields = graph["fields"].as_array().unwrap();
+        assert!(!fields.is_empty());
+        for (swap, path) in result["swaps"].as_array().unwrap().iter().zip(&paths[1..]) {
+            let mut commands = script.lines().collect::<Vec<_>>();
+            commands.swap(
+                swap[0].as_u64().unwrap() as usize - 1,
+                swap[1].as_u64().unwrap() as usize - 1,
+            );
+            let mut vm = crate::machine(&story, 1);
+            crate::frotz::configure(&mut vm, 1);
+            let goal = crate::Goal::parse("VICTORY")?;
+            let mut out = crate::advance(&mut vm, &goal, false)?;
+            for (turn, node) in path.as_array().unwrap().iter().enumerate() {
+                let id = node.as_u64().unwrap() as usize;
+                match &out {
+                    Outcome::Hit => assert_eq!(id, 0),
+                    Outcome::End => assert_eq!(id, 1),
+                    Outcome::Next(state) => {
+                        let values = fields
+                            .iter()
+                            .map(|field| state.memory[field["address"].as_u64().unwrap() as usize])
+                            .collect::<Vec<_>>();
+                        assert_eq!(graph["nodes"][id], json!(values));
+                        if let Some(cmd) = commands.get(turn) {
+                            out = play(&mut vm, state, cmd, &goal, false)?;
+                        }
+                    }
+                }
+            }
+        }
         assert_ne!(paths[0][1], paths[1][1]);
         assert_eq!(paths[0][2], paths[1][2]);
         assert_eq!(paths[1][6], 0);

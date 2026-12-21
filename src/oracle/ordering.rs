@@ -45,9 +45,18 @@ impl Action<'_> {
 }
 
 pub(super) fn effects(before: &State, after: &State, control: &State) -> Result<Vec<Effect>> {
-    let mut result = vec![];
     let count = World::read(&before.memory)?.objects.len() / 9;
-    for object in 1..=count as u8 {
+    Ok(object_effects(before, after, control, 1..=count as u8))
+}
+
+pub(super) fn object_effects(
+    before: &State,
+    after: &State,
+    control: &State,
+    objects: impl IntoIterator<Item = u8>,
+) -> Vec<Effect> {
+    let mut result = vec![];
+    for object in objects {
         for field in 0..=4 {
             let p = entry(&before.memory, object) + field;
             let [x, y, z] = [before, after, control].map(|s| s.memory[p]);
@@ -70,7 +79,7 @@ pub(super) fn effects(before: &State, after: &State, control: &State) -> Result<
             }
         }
     }
-    Ok(result)
+    result
 }
 
 // A subset determines the next free slot. Only the static relaxation can

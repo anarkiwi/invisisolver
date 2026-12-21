@@ -1,5 +1,6 @@
 //! Factor exploration by addressed actor and reachable object state.
-use super::{Model, Rule, effects, refine};
+use super::{Model, Rule, refine};
+use crate::oracle::ordering::object_effects;
 use crate::{
     Goal, Outcome, State, Vm,
     actors::Actors,
@@ -212,6 +213,9 @@ fn explore(
     {
         let room = parent(&state.memory, actor);
         let scope = vocab.scope(&state, actor);
+        let mut tracked = scope.clone();
+        tracked.push(actor);
+        tracked.sort_unstable();
         let Outcome::Next(control) = play(&mut vm, &state, "look", &goal, false)? else {
             continue;
         };
@@ -233,8 +237,7 @@ fn explore(
             if dest == 0 {
                 continue;
             }
-            let mut changes = effects(&state, &next, &control)?;
-            changes.retain(|e| e.object == actor || scope.contains(&e.object));
+            let changes = object_effects(&state, &next, &control, tracked.iter().copied());
             if changes.is_empty() {
                 continue;
             }
@@ -380,11 +383,51 @@ mod tests {
     use super::*;
     use crate::oracle::{Mode, report};
 
+    fn baseline() -> &'static Value {
+        static MODEL: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
+        MODEL.get_or_init(|| discover(&std::fs::read("target/suspended.z3").unwrap(), 1).unwrap())
+    }
+
+    fn xfail(goal: &str, reason: &str) -> Result<()> {
+        let story = std::fs::read("target/suspended.z3")?;
+        match report(&story, goal, &baseline().to_string(), 1, Mode::Regress) {
+            Ok(plan) => anyhow::bail!("XPASS {goal}, promote to replay test: {}", plan["commands"]),
+            Err(err) if err.to_string() == reason => Ok(()),
+            Err(err) => Err(err),
+        }
+    }
+
+    fn missing_acquisition(spec: &str) -> Result<()> {
+        let story = std::fs::read("target/suspended.z3")?;
+        let vm = crate::machine(&story, 1);
+        let rel = crate::relations::Relations::parse(spec, &story, &vm, true)?;
+        let (object, actor) = rel.targets[0];
+        xfail(
+            &format!("in={spec}"),
+            &format!("no producer of parent({object})={actor}"),
+        )
+    }
+
+    #[test]
+    fn xfail_autonomous_victory() -> Result<()> {
+        xfail("You successfully completed your task", "untrained goal")
+    }
+
+    #[test]
+    fn xfail_fuse_acquisition() -> Result<()> {
+        missing_acquisition("FUSE:Iris")
+    }
+
+    #[test]
+    fn xfail_cutter_acquisition() -> Result<()> {
+        missing_acquisition("cutter:Sensa")
+    }
+
     #[test]
     #[ignore = "full binary exploration"]
     fn layout_invariance() -> Result<()> {
         let story = std::fs::read("target/suspended.z3")?;
-        let original = discover(&story, 1)?;
+        let original = baseline();
         let (image, map) = relocate(&story, 42)?;
         assert_eq!(relocate(&story, 42)?.0, image);
         assert_ne!(relocate(&story, 43)?.0, image);
