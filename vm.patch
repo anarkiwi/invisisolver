@@ -1,0 +1,184 @@
+diff --git a/encrusted-heart/src/frame.rs b/encrusted-heart/src/frame.rs
+index b523093..07c3a26 100644
+--- a/encrusted-heart/src/frame.rs
++++ b/encrusted-heart/src/frame.rs
+@@ -1,6 +1,6 @@
+ use std::fmt;
+
+-#[derive(Debug, Eq, PartialEq)]
++#[derive(Debug, Eq, PartialEq, Clone, Hash)]
+ pub struct Frame {
+     stack: Vec<u16>,
+     locals: Vec<u16>,
+diff --git a/encrusted-heart/src/traits.rs b/encrusted-heart/src/traits.rs
+index 45e4856..21f7b63 100644
+--- a/encrusted-heart/src/traits.rs
++++ b/encrusted-heart/src/traits.rs
+@@ -4,7 +4,7 @@ pub enum Window {
+     Upper,
+ }
+
+-#[derive(Eq, PartialEq, Debug, Copy, Clone)]
++#[derive(Eq, PartialEq, Debug, Copy, Clone, Hash)]
+ pub struct TextStyle(pub u16);
+
+ impl TextStyle {
+diff --git a/encrusted-heart/src/zmachine.rs b/encrusted-heart/src/zmachine.rs
+index bd3e271..83599d6 100644
+--- a/encrusted-heart/src/zmachine.rs
++++ b/encrusted-heart/src/zmachine.rs
+@@ -1486,11 +1486,16 @@ impl<ZUI: UI> Zmachine<ZUI> {
+     // Web UI only
+     #[allow(dead_code)]
+     pub fn step(&mut self) -> Step {
++        self.run_until(|_| false).unwrap()
++    }
++
++    pub fn run_until(&mut self, mut stop: impl FnMut(&Instruction) -> bool) -> Option<Step> {
+         // loop through instructions until user input is needed
+         // (saves/restores need a save name, read instructions need user input)
+         // Pauses on these instructions and control is passed back to js
+         loop {
+             let instr = self.decode_instruction(self.pc);
++            if stop(&instr) { return None; }
+
+             if self.options.log_instructions {
+                 eprintln!("{}", &instr);
+@@ -1504,29 +1509,27 @@ impl<ZUI: UI> Zmachine<ZUI> {
+
+                     self.paused_instr = Some(instr);
+
+-                    return Step::Save(state);
++                    return Some(Step::Save(state));
+                 }
+                 // RESTORE (breaks loop)
+                 Opcode::OP0_182 | Opcode::EXT_1001 => {
+                     self.paused_instr = Some(instr);
+-                    return Step::Restore;
++                    return Some(Step::Restore);
+                 }
+                 // QUIT (breaks loop)
+                 Opcode::OP0_186 => {
+-                    return Step::Done;
++                    return Some(Step::Done);
+                 }
+                 // READ (breaks loop)
+                 Opcode::VAR_228 => {
+-                    let _state = self.make_save_state(self.pc);
+                     self.update_status_bar();
+                     self.paused_instr = Some(instr);
+-                    return Step::ReadLine;
++                    return Some(Step::ReadLine);
+                 }
+                 // READ_CHAR
+                 Opcode::VAR_246 => {
+-                    let _state = self.make_save_state(self.pc);
+                     self.paused_instr = Some(instr);
+-                    return Step::ReadChar;
++                    return Some(Step::ReadChar);
+                 }
+                 _ => {
+                     self.handle_instruction(&instr);
+@@ -2082,13 +2085,16 @@ impl<ZUI: UI> Zmachine<ZUI> {
+     fn do_random(&mut self, range: u16) -> u16 {
+         let range = range as i16;
+
+-        if range <= 0 {
++        if range == 0 {
++            self.rng.reseed(self.options.rand_seed);
++            0
++        } else if range < 0 {
+             self.rng.reseed([range as u32, 0, 0, 0]);
+             0
+         } else if range == 1 {
+             1
+         } else {
+-            (self.rng.gen::<f32>() * f32::from(range)).ceil() as u16
++            self.rng.gen_range(1, range as u16 + 1)
+         }
+     }
+
+@@ -2405,3 +2411,83 @@ impl<ZUI: UI> Zmachine<ZUI> {
+         }
+     }
+ }
++
++#[derive(Clone, Debug)]
++struct RandomState(rand::XorShiftRng);
++
++impl RandomState {
++    fn key(&self) -> [u32; 4] {
++        // Four consecutive outputs determine the full XorShift128 state.
++        self.0.clone().gen()
++    }
++}
++
++impl PartialEq for RandomState {
++    fn eq(&self, other: &Self) -> bool {
++        self.key() == other.key()
++    }
++}
++
++impl Eq for RandomState {}
++
++impl std::hash::Hash for RandomState {
++    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
++        self.key().hash(state)
++    }
++}
++
++#[derive(Debug, Eq, PartialEq, Hash)]
++pub struct Prompt {
++    pub memory: Vec<u8>,
++    pub pc: usize,
++    frames: Vec<Frame>,
++    rng: RandomState,
++    seed: [u32; 4],
++    disable_output: bool,
++    memory_output: Vec<(usize, usize)>,
++    style: TextStyle,
++    font: u16,
++}
++
++impl<ZUI: UI> Zmachine<ZUI> {
++    pub fn prompt(&self) -> Prompt {
++        assert_eq!(self.version, 3);
++        assert_eq!(self.paused_instr.as_ref().unwrap().opcode, Opcode::VAR_228);
++        Prompt {
++            memory: self.memory.slice(0, self.static_start).to_vec(),
++            pc: self.pc,
++            frames: self.frames.clone(),
++            rng: RandomState(self.rng.clone()),
++            seed: self.options.rand_seed,
++            disable_output: self.disable_output,
++            memory_output: self.memory_output.clone(),
++            style: self.current_style,
++            font: self.current_font,
++        }
++    }
++
++    pub fn resume_prompt(&mut self, p: &Prompt) {
++        self.memory.write(0, &p.memory);
++        self.pc = p.pc;
++        self.frames.clone_from(&p.frames);
++        self.rng = p.rng.0.clone();
++        self.options.rand_seed = p.seed;
++        self.disable_output = p.disable_output;
++        self.memory_output.clone_from(&p.memory_output);
++        self.current_style = p.style;
++        self.current_font = p.font;
++        self.paused_instr = Some(self.decode_instruction(self.pc));
++    }
++}
++
++impl Prompt {
++    pub fn same_world(&self, other: &Self) -> bool {
++        self.pc == other.pc
++            && self.memory == other.memory
++            && self.frames == other.frames
++            && self.disable_output == other.disable_output
++            && self.memory_output == other.memory_output
++            && self.style == other.style
++            && self.font == other.font
++    }
++}
