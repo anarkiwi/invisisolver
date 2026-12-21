@@ -73,26 +73,28 @@ index 45e4856..21f7b63 100644
 
  impl TextStyle {
 diff --git a/encrusted-heart/src/zmachine.rs b/encrusted-heart/src/zmachine.rs
-index bd3e271..b1c0ec3 100644
+index bd3e271..0cc6ca3 100644
 --- a/encrusted-heart/src/zmachine.rs
 +++ b/encrusted-heart/src/zmachine.rs
-@@ -147,6 +147,7 @@ pub struct Zmachine<ZUI> {
+@@ -147,6 +147,8 @@ pub struct Zmachine<ZUI> {
      paused_instr: Option<Instruction>,
      undos: VecDeque<Vec<u8>>,
      rng: rand::XorShiftRng,
++    pub choices: Option<Choices>,
 +    pub random_override: Option<fn(&mut [u32; 4], i16) -> u16>,
      disable_output: bool,
      memory_output: Vec<(usize, usize)>,
      current_style: TextStyle,
-@@ -218,6 +219,7 @@ impl<ZUI> Zmachine<ZUI> {
+@@ -218,6 +220,8 @@ impl<ZUI> Zmachine<ZUI> {
              paused_instr: None,
              undos: VecDeque::new(),
              rng: rand::SeedableRng::from_seed(options.rand_seed),
++            choices: None,
 +            random_override: None,
              memory,
              options,
              disable_output: false,
-@@ -653,7 +655,7 @@ impl<ZUI> Zmachine<ZUI> {
+@@ -653,7 +657,7 @@ impl<ZUI> Zmachine<ZUI> {
      // Object name is found at the start the object's property table:
      //   text-length   text of short name of object
      //   ---byte----   --some even number of bytes--
@@ -101,7 +103,7 @@ index bd3e271..b1c0ec3 100644
          let addr = self.get_object_prop_table_addr(object);
          let text_length = self.memory.read_byte(addr);
 
-@@ -1486,11 +1488,16 @@ impl<ZUI: UI> Zmachine<ZUI> {
+@@ -1486,11 +1490,16 @@ impl<ZUI: UI> Zmachine<ZUI> {
      // Web UI only
      #[allow(dead_code)]
      pub fn step(&mut self) -> Step {
@@ -118,7 +120,7 @@ index bd3e271..b1c0ec3 100644
 
              if self.options.log_instructions {
                  eprintln!("{}", &instr);
-@@ -1504,29 +1511,27 @@ impl<ZUI: UI> Zmachine<ZUI> {
+@@ -1504,32 +1513,35 @@ impl<ZUI: UI> Zmachine<ZUI> {
 
                      self.paused_instr = Some(instr);
 
@@ -153,10 +155,30 @@ index bd3e271..b1c0ec3 100644
                  }
                  _ => {
                      self.handle_instruction(&instr);
-@@ -2080,15 +2085,21 @@ impl<ZUI: UI> Zmachine<ZUI> {
++                    if instr.branch.is_some() {
++                        if let Some(choices) = &mut self.choices {
++                            choices.branches.push((instr.addr, self.pc));
++                        }
++                    }
+                 }
+             }
+         }
+@@ -2080,15 +2092,33 @@ impl<ZUI: UI> Zmachine<ZUI> {
 
      // VAR_231
      fn do_random(&mut self, range: u16) -> u16 {
++        let actual = self.draw(range);
++        if (range as i16) > 0 {
++            if let Some(choices) = &mut self.choices {
++                let value = choices.prefix.get(choices.draws.len()).copied().unwrap_or(actual);
++                choices.draws.push((self.pc, range, value));
++                return value;
++            }
++        }
++        actual
++    }
++
++    fn draw(&mut self, range: u16) -> u16 {
 +        if let Some(draw) = self.random_override {
 +            return draw(&mut self.options.rand_seed, range as i16);
 +        }
@@ -177,7 +199,7 @@ index bd3e271..b1c0ec3 100644
          }
      }
 
-@@ -2405,3 +2416,96 @@ impl<ZUI: UI> Zmachine<ZUI> {
+@@ -2405,3 +2435,108 @@ impl<ZUI: UI> Zmachine<ZUI> {
          }
      }
  }
@@ -206,7 +228,14 @@ index bd3e271..b1c0ec3 100644
 +    }
 +}
 +
-+#[derive(Debug, Eq, PartialEq, Hash)]
++#[derive(Default)]
++pub struct Choices {
++    pub branches: Vec<(usize, usize)>,
++    pub prefix: Vec<u16>,
++    pub draws: Vec<(usize, u16, u16)>,
++}
++
++#[derive(Clone, Debug, Eq, PartialEq, Hash)]
 +pub struct Prompt {
 +    pub memory: Vec<u8>,
 +    pub pc: usize,
@@ -264,6 +293,11 @@ index bd3e271..b1c0ec3 100644
 +
 +impl<ZUI> Zmachine<ZUI> {
 +    pub fn entries(&self) -> &HashMap<String, usize> { &self.dictionary }
++
++    pub fn trace_prompt(&mut self) where ZUI: UI {
++        self.start_trace();
++        self.paused_instr = Some(self.decode_instruction(self.pc));
++    }
 +
 +    pub fn start_trace(&mut self) {
 +        self.memory.events = Some(Default::default());

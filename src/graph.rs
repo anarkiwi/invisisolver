@@ -1,0 +1,428 @@
+//! Reachable prompt graph and read-before-write refinement.
+use super::{Goal, Outcome, Search, State, Vm, advance, policy};
+use anyhow::{Context, Result, bail, ensure};
+use encrusted_heart::zmachine::Choices;
+use rayon::prelude::*;
+use serde_json::json;
+use std::{
+    collections::HashMap,
+    fs::File,
+    io::{BufWriter, Write},
+    sync::Arc,
+    time::Instant,
+};
+
+const HORIZON: usize = 2;
+const ROOT: usize = 3;
+const MAX_OUTCOMES: usize = 4096;
+
+struct Run {
+    result: Outcome,
+    reads: Vec<usize>,
+    writes: Vec<(usize, u8)>,
+    choices: Choices,
+}
+
+fn observe(
+    vm: &mut Vm,
+    from: &State,
+    command: &str,
+    goal: &Goal,
+    strong: bool,
+    export: bool,
+) -> Result<Vec<Run>> {
+    let mut pending = vec![Vec::new()];
+    let mut runs = Vec::new();
+    while let Some(prefix) = pending.pop() {
+        vm.resume_prompt(from);
+        vm.trace_prompt();
+        vm.choices = Some(Choices {
+            prefix,
+            ..Default::default()
+        });
+        vm.handle_input(command.to_owned());
+        let result = advance(vm, goal, false)?;
+        let mut choices = vm.choices.take().unwrap();
+        let (mem, events) = vm.finish_trace();
+        // A prefix fixes all earlier draws. Only fork the suffix first observed here.
+        if strong {
+            for (i, &(_, range, value)) in
+                choices.draws.iter().enumerate().skip(choices.prefix.len())
+            {
+                ensure!(
+                    runs.len() + pending.len() + usize::from(range) <= MAX_OUTCOMES,
+                    "random outcome budget exceeded for {command:?}"
+                );
+                for alt in (1..=range).filter(|&n| n != value) {
+                    let mut fork = choices.draws[..i].iter().map(|d| d.2).collect::<Vec<_>>();
+                    fork.push(alt);
+                    pending.push(fork);
+                }
+            }
+        }
+        let mut reads = Vec::new();
+        let mut writes = Vec::new();
+        let mut flags = vec![0u8; mem.len()];
+        for (write, at, len) in events {
+            for addr in at..(at + len).min(mem.len()) {
+                if write {
+                    if export && flags[addr] != 2 {
+                        writes.push((addr, mem[addr]));
+                    }
+                    flags[addr] = 2;
+                } else if flags[addr] == 0 {
+                    reads.push(addr);
+                    flags[addr] = 1;
+                }
+            }
+        }
+        if !export {
+            choices.branches = Vec::new();
+            choices.draws = Vec::new();
+        }
+        runs.push(Run {
+            result,
+            reads,
+            writes,
+            choices,
+        });
+    }
+    Ok(runs)
+}
+
+struct Projection {
+    bytes: Vec<usize>,
+}
+
+impl Projection {
+    fn key(&self, s: &State) -> State {
+        if self.bytes.len() == s.memory.len() {
+            return s.clone();
+        }
+        let mut key = (**s).clone();
+        key.memory = self.bytes.iter().map(|&i| s.memory[i]).collect();
+        Arc::new(key)
+    }
+}
+
+pub struct Graph {
+    projection: Projection,
+    ids: HashMap<State, usize>,
+    policy: Vec<Option<(usize, usize)>>,
+    edges: Vec<policy::Edge>,
+}
+
+impl Graph {
+    pub fn command(&self, state: &State, remaining: usize) -> Result<String> {
+        let id = self
+            .ids
+            .get(&self.projection.key(state))
+            .context("live prompt outside the graph")?;
+        let (cost, edge) = self.policy[*id].context("live prompt has no winning policy")?;
+        ensure!(cost <= remaining, "policy exceeds remaining budget");
+        eprintln!("policy node={id} worst_case={cost}");
+        Ok(self.edges[edge].command.clone())
+    }
+}
+
+pub fn build(
+    search: &mut Search,
+    start: &State,
+    depth: usize,
+    strong: bool,
+    path: Option<&str>,
+) -> Result<Graph> {
+    let mut log = path.map(File::create_new).transpose()?.map(BufWriter::new);
+    let export = log.is_some();
+    let begin = Instant::now();
+    // Host-side observations bypass the VM's read trace.
+    let full = search.generator.grammar.is_some()
+        || search.generator.actors.is_some()
+        || search.relations.is_some()
+        || search.treasures.is_some();
+    let mut live = vec![full; start.memory.len()];
+    let mut runs = 0usize;
+    let mut pass = 0;
+    'refine: loop {
+        pass += 1;
+        let projection = Projection {
+            bytes: live
+                .iter()
+                .enumerate()
+                .filter_map(|(i, &v)| v.then_some(i))
+                .collect(),
+        };
+        if let Some(out) = &mut log {
+            writeln!(
+                out,
+                "{}",
+                json!({"pass":pass,"root":ROOT,"strong":strong,"depth":depth,"live":projection.bytes})
+            )?;
+        }
+        let mut ids = HashMap::from([(projection.key(start), ROOT)]);
+        let mut states = vec![start.clone()];
+        let mut edges = Vec::new();
+        let mut first = 0;
+        let mut synthetic = 0;
+        let mut joined = 0;
+        let mut has_goal = false;
+        for level in 1..=depth {
+            let end = states.len();
+            if first == end {
+                break;
+            }
+            let frontier = states[first..].to_vec();
+            let mut refined = false;
+            let mut jobs = frontier.iter().enumerate().flat_map(|(i, s)| {
+                search
+                    .generator
+                    .commands(s)
+                    .into_iter()
+                    .map(move |cmd| (i, cmd))
+            });
+            let workers = search.workers.len();
+            loop {
+                let batch: Vec<_> = jobs
+                    .by_ref()
+                    .take(if strong { workers } else { workers * 64 })
+                    .collect();
+                if batch.is_empty() {
+                    break;
+                }
+                let results = search
+                    .workers
+                    .par_iter_mut()
+                    .zip(batch.par_chunks(batch.len().div_ceil(workers)))
+                    .map(|(vm, chunk)| {
+                        chunk
+                            .iter()
+                            .map(|(i, cmd)| {
+                                if full && !strong && !export {
+                                    return super::play(
+                                        vm,
+                                        &frontier[*i],
+                                        cmd,
+                                        &search.goal,
+                                        false,
+                                    )
+                                    .map(|result| {
+                                        vec![Run {
+                                            result,
+                                            reads: Vec::new(),
+                                            writes: Vec::new(),
+                                            choices: Choices::default(),
+                                        }]
+                                    });
+                                }
+                                observe(vm, &frontier[*i], cmd, &search.goal, strong, export)
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                    .collect::<Vec<_>>();
+                for ((offset, cmd), group) in batch.into_iter().zip(results.into_iter().flatten()) {
+                    let source = ROOT + first + offset;
+                    let state = &frontier[offset];
+                    let mut outcomes = Vec::new();
+                    for run in group? {
+                        runs += 1;
+                        ensure!(runs <= 1_000_000, "graph execution budget exceeded");
+                        for &a in &run.reads {
+                            if !live[a] {
+                                live[a] = true;
+                                refined = true;
+                            }
+                        }
+                        let target = match run.result {
+                            Outcome::Hit => 0,
+                            Outcome::End => 1,
+                            Outcome::Next(s) if search.complete(&search.progress(&s), &s) => 0,
+                            Outcome::Next(_) if level == depth => HORIZON,
+                            Outcome::Next(s) => {
+                                let key = projection.key(&s);
+                                if let Some(&id) = ids.get(&key) {
+                                    joined += 1;
+                                    id
+                                } else {
+                                    ensure!(states.len() < 50_000, "graph state budget exceeded");
+                                    let id = states.len() + ROOT;
+                                    ids.insert(key, id);
+                                    states.push(s);
+                                    id
+                                }
+                            }
+                        };
+                        has_goal |= target == 0;
+                        synthetic += usize::from(!run.choices.prefix.is_empty());
+                        if let Some(out) = &mut log {
+                            let inputs = run
+                                .reads
+                                .iter()
+                                .map(|&i| (i, state.memory[i]))
+                                .collect::<Vec<_>>();
+                            writeln!(
+                                out,
+                                "{}",
+                                json!({"pass":pass,"source":source,"target":target,"command":cmd,"inputs":inputs,"writes":run.writes,"branches":run.choices.branches,"random":run.choices.draws,"forced":run.choices.prefix})
+                            )?;
+                        }
+                        outcomes.push(target);
+                    }
+                    outcomes.sort_unstable();
+                    outcomes.dedup();
+                    edges.push(policy::Edge {
+                        source,
+                        command: cmd,
+                        outcomes,
+                    });
+                }
+            }
+            first = end;
+            eprintln!(
+                "graph pass={pass} depth={level}/{depth} inputs={} nodes={} edges={} joins={joined} synthetic={synthetic} executions={runs} {:.0} runs/s",
+                projection.bytes.len(),
+                states.len(),
+                edges.len(),
+                runs as f64 / begin.elapsed().as_secs_f64()
+            );
+            if refined {
+                continue 'refine;
+            }
+            if has_goal {
+                let policy = policy::solve(states.len() + ROOT, &edges);
+                if let Some((cost, _)) = policy[ROOT]
+                    && cost <= depth
+                {
+                    if let Some(out) = &mut log {
+                        for (node, choice) in policy.iter().enumerate().skip(ROOT) {
+                            if let Some((cost, index)) = choice {
+                                let edge = &edges[*index];
+                                writeln!(
+                                    out,
+                                    "{}",
+                                    json!({"pass":pass,"node":node,"cost":cost,"choose":edge.command,"outcomes":edge.outcomes})
+                                )?;
+                            }
+                        }
+                        out.flush()?;
+                    }
+                    return Ok(Graph {
+                        projection,
+                        ids,
+                        policy,
+                        edges,
+                    });
+                }
+            }
+        }
+        if let Some(out) = &mut log {
+            out.flush()?;
+        }
+        bail!("no winning policy within {depth} moves for the modeled commands and outcomes")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::solve;
+    use std::{collections::BTreeSet, fs};
+
+    fn vault(seed: u32, depth: usize, flags: &[&str]) -> Result<Vec<String>> {
+        solve(
+            &fs::read("target/timed.z3")?,
+            Goal::parse("VICTORY")?,
+            depth,
+            seed,
+            flags.iter().map(|s| s.to_string()).collect(),
+        )
+    }
+
+    #[test]
+    fn counter_and_adversarial_fork() {
+        assert!(vault(1, 6, &["--iw2"]).is_err());
+        assert!(vault(1, 5, &["--strong"]).is_err());
+        let limited = ["red", "blue", "open", "wait", "left"];
+        let mut commands = vec!["--graph"];
+        commands.extend(limited);
+        let route = vault(1, 6, &commands).unwrap();
+        assert_eq!(&route[2..], ["wait", "wait", "open", "left"]);
+        commands[0] = "--strong";
+        let err = vault(1, 6, &commands).unwrap_err();
+        assert!(err.to_string().contains("no winning policy"));
+        assert_eq!(
+            vault(123456, 6, &["--strong"]).unwrap().last().unwrap(),
+            "right"
+        );
+    }
+
+    #[test]
+    fn exported_branches_have_witnesses_and_policy() {
+        let path = format!("target/test-facts-{}.jsonl", std::process::id());
+        let flag = format!("--facts={path}");
+        let route = vault(1, 6, &["--strong", &flag]).unwrap();
+        assert_eq!(route.len(), 6);
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(vault(1, 6, &["--strong", &flag]).is_err());
+        fs::remove_file(path).unwrap();
+        let rows = text
+            .lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+            .collect::<Vec<_>>();
+        let pass = rows.last().unwrap()["pass"].as_u64().unwrap();
+        assert!(pass > 1);
+        let policy = rows
+            .iter()
+            .filter(|r| r["choose"].is_string())
+            .map(|r| (r["node"].as_u64().unwrap(), r))
+            .collect::<HashMap<_, _>>();
+        let mut id = ROOT as u64;
+        for cost in (3..=6).rev() {
+            assert_eq!(policy[&id]["cost"], cost);
+            id = policy[&id]["outcomes"][0].as_u64().unwrap();
+        }
+        assert_eq!(policy[&id]["choose"], "open");
+        let mut draws = BTreeSet::new();
+        for row in rows
+            .iter()
+            .filter(|r| r["pass"] == pass && r["source"] == id && r["command"] == "open")
+        {
+            let values: Vec<_> = row["random"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|d| d[2].as_u64().unwrap())
+                .collect();
+            let choice = &policy[&row["target"].as_u64().unwrap()]["choose"];
+            assert_eq!(choice, if values.contains(&1) { "left" } else { "right" });
+            assert!(draws.insert(values));
+        }
+        assert_eq!(
+            draws,
+            BTreeSet::from([vec![1], vec![2, 1], vec![2, 2], vec![2, 3]])
+        );
+    }
+
+    #[test]
+    fn generated_actions_in_both_layouts() {
+        for (story, goal, generator, route) in [
+            ("zork1", "room=Behind House", "--explore", ["n", "e"]),
+            (
+                "suspended",
+                "in=Poet:Main Supply Room",
+                "--actors",
+                ["poet,w", "poet,w"],
+            ),
+        ] {
+            let data = fs::read(format!("target/{story}.z3")).unwrap();
+            let path = solve(
+                &data,
+                Goal::parse(goal).unwrap(),
+                2,
+                1,
+                vec!["--graph".into(), generator.into()],
+            )
+            .unwrap();
+            assert_eq!(path, route);
+        }
+    }
+}

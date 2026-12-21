@@ -2,7 +2,9 @@ mod actors;
 mod deps;
 mod frotz;
 mod grammar;
+mod graph;
 mod novelty;
+mod policy;
 mod relations;
 mod treasure;
 use anyhow::{Result, bail, ensure};
@@ -169,15 +171,36 @@ enum Mode {
 }
 
 struct Search {
-    actors: Option<actors::Actors>,
+    generator: Generator,
     relations: Option<relations::Relations>,
     treasures: Option<Treasures>,
     mode: Mode,
     workers: Vec<Vm>,
+    goal: Goal,
+}
+
+struct Generator {
+    actors: Option<actors::Actors>,
     actions: Vec<String>,
     grammar: Option<grammar::Grammar>,
     expedition: Option<u8>,
-    goal: Goal,
+}
+
+impl Generator {
+    fn commands(&self, state: &State) -> Vec<String> {
+        let mut actions = self
+            .grammar
+            .as_ref()
+            .map_or_else(Vec::new, |g| match self.expedition {
+                Some(player) => g.expedition(&state.memory, player),
+                None => g.actions(&state.memory),
+            });
+        if let Some(a) = &self.actors {
+            actions.extend(a.actions(&state.memory));
+        }
+        actions.extend_from_slice(&self.actions);
+        actions
+    }
 }
 
 impl Search {
@@ -185,17 +208,18 @@ impl Search {
         self.treasures.as_ref().map_or_else(Progress::default, |t| {
             t.progress(
                 &state.memory,
-                self.grammar.as_ref().map_or(0, |g| g.on_mask),
+                self.generator.grammar.as_ref().map_or(0, |g| g.on_mask),
             )
         })
     }
 
     fn context(&self, state: &Prompt, progress: Progress) -> (Progress, u32, Vec<u8>) {
-        let equipment = if let (Some(player), Some(g)) = (self.expedition, &self.grammar) {
-            inventory_flags(&state.memory, player) & (g.on_mask | g.weapon_mask)
-        } else {
-            0
-        };
+        let equipment =
+            if let (Some(player), Some(g)) = (self.generator.expedition, &self.generator.grammar) {
+                inventory_flags(&state.memory, player) & (g.on_mask | g.weapon_mask)
+            } else {
+                0
+            };
         (
             progress,
             equipment,
@@ -236,8 +260,8 @@ impl Search {
         learned: &mut std::collections::BTreeSet<String>,
     ) -> Result<Option<Vec<String>>> {
         let reduced = if self.mode == Mode::Iterated && mode == Mode::WidthTwo {
-            learned.extend(self.actions.iter().cloned());
-            if let Some(g) = &self.grammar {
+            learned.extend(self.generator.actions.iter().cloned());
+            if let Some(g) = &self.generator.grammar {
                 learned.extend(g.directions().cloned());
             }
             eprintln!("width=2 commands={}", learned.len());
@@ -279,18 +303,7 @@ impl Search {
                 let actions = if let Some(known) = &reduced {
                     known.clone()
                 } else {
-                    let mut actions =
-                        self.grammar
-                            .as_ref()
-                            .map_or_else(Vec::new, |g| match self.expedition {
-                                Some(player) => g.expedition(&state.memory, player),
-                                None => g.actions(&state.memory),
-                            });
-                    if let Some(a) = &self.actors {
-                        actions.extend(a.actions(&state.memory));
-                    }
-                    actions.extend_from_slice(&self.actions);
-                    actions
+                    self.generator.commands(state)
                 };
                 actions.into_iter().map(move |command| (id, command))
             });
@@ -360,7 +373,7 @@ impl Search {
                             None => seen.insert(key(&state, world)?),
                         };
                         if fresh {
-                            let room = if self.expedition.is_some() {
+                            let room = if self.generator.expedition.is_some() {
                                 Some(World::read(&state.memory)?.room)
                             } else {
                                 None
@@ -401,11 +414,20 @@ fn solve(
     ensure!(story.len() >= 64 && story[0] == 3, "expected a V3 story");
     let mut mode = Mode::Exact;
     let mut generator = None;
+    let mut graph_mode = None;
+    let mut facts = None;
     let mut frotz = false;
     let mut trace = false;
     let mut templates = commands.as_slice();
     while let Some((flag, tail)) = templates.split_first() {
         match flag.as_str() {
+            "--graph" | "--strong" => {
+                ensure!(
+                    graph_mode.replace(flag == "--strong").is_none(),
+                    "choose one graph mode"
+                );
+            }
+            flag if flag.starts_with("--facts=") => facts = flag.strip_prefix("--facts="),
             "--frotz" => frotz = true,
             "--deps" => trace = true,
             "--world" => mode = Mode::World,
@@ -423,6 +445,14 @@ fn solve(
         }
         templates = tail;
     }
+    ensure!(
+        facts.is_none() || graph_mode.is_some(),
+        "--facts requires --graph or --strong"
+    );
+    ensure!(
+        graph_mode.is_none() || mode == Mode::Exact,
+        "graph search cannot use novelty or world pruning"
+    );
     let make = |default_seed| {
         let mut vm = machine(story, default_seed);
         if frotz {
@@ -433,7 +463,11 @@ fn solve(
     let mut live = make(seed);
     let mut expected = make(1);
     let mut actual = advance(&mut live, &goal, true)?;
-    let mut predicted = advance(&mut expected, &goal, false)?;
+    let mut predicted = if graph_mode.is_some() {
+        Outcome::End
+    } else {
+        advance(&mut expected, &goal, false)?
+    };
     let mut dependencies = match &actual {
         Outcome::Next(p) if trace => Some(deps::Dependencies::new(&p.memory)),
         _ => None,
@@ -488,16 +522,19 @@ fn solve(
         None
     };
     let mut search = Search {
-        actors,
+        generator: Generator {
+            actors,
+            actions,
+            expedition,
+            grammar,
+        },
         relations,
         treasures,
-        expedition,
         mode,
-        grammar,
         workers: (0..rayon::current_num_threads()).map(|_| make(1)).collect(),
-        actions,
         goal,
     };
+    let mut strategy = None;
     let mut route = Vec::new();
     let mut plan = Vec::new();
     loop {
@@ -524,22 +561,30 @@ fn solve(
         }
         let remaining = depth - route.len();
         ensure!(remaining > 0, "live move budget exhausted");
-        if !matches!(&predicted, Outcome::Next(p) if p.same_world(&state)) {
-            eprintln!("diverged, replanning");
-            plan.clear();
-            predicted = Outcome::Next(state.clone());
-        }
-        let Outcome::Next(p) = predicted else {
-            unreachable!()
-        };
-        if plan.is_empty() {
-            plan = search.plan(p.clone(), remaining)?;
-            plan.reverse();
-        }
-        let command = plan.pop().unwrap();
-        println!("> {command}");
+        let command = if let Some(strong) = graph_mode {
+            if strategy.is_none() {
+                strategy = Some(graph::build(&mut search, &state, remaining, strong, facts)?);
+            }
+            strategy.as_ref().unwrap().command(&state, remaining)?
+        } else {
+            if !matches!(&predicted, Outcome::Next(p) if p.same_world(&state)) {
+                eprintln!("diverged, replanning");
+                plan.clear();
+                predicted = Outcome::Next(state.clone());
+            }
+            let Outcome::Next(p) = predicted else {
+                unreachable!()
+            };
+            if plan.is_empty() {
+                plan = search.plan(p.clone(), remaining)?;
+                plan.reverse();
+            }
+            let command = plan.pop().unwrap();
 
-        predicted = play(&mut expected, &p, &command, &search.goal, false)?;
+            predicted = play(&mut expected, &p, &command, &search.goal, false)?;
+            command
+        };
+        println!("> {command}");
         live.resume_prompt(&state);
         if dependencies.is_some() {
             live.start_trace();
@@ -561,7 +606,7 @@ fn solve(
 fn run(args: &[String]) -> Result<Vec<String>> {
     ensure!(
         args.len() >= 3,
-        "usage: invisisolver STORY GOAL DEPTH [LIVE_SEED [--world|--iw|--iw1|--iw2] [--zil|--explore|--actors] [--deps] [--frotz] [COMMAND ...]]"
+        "usage: invisisolver STORY GOAL DEPTH [LIVE_SEED [--world|--iw|--iw1|--iw2|--graph|--strong] [--facts=FILE] [--zil|--explore|--actors] [--deps] [--frotz] [COMMAND ...]]"
     );
     solve(
         &fs::read(&args[0])?,
