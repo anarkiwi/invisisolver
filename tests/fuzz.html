@@ -1,0 +1,101 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Suspended • Schedule explorer</title>
+<style>
+body{max-width:1180px;margin:auto;padding:3vw;color:#142d36;background:#f6f5f0;font:16px/1.5 system-ui}
+h1{letter-spacing:-.04em;font-size:clamp(30px,5vw,52px);margin:.2em 0}
+small{letter-spacing:.14em;font-weight:bold;color:#166a64}
+main{display:grid;grid-template-columns:1fr 1fr;gap:3vw}
+section{min-width:0}
+canvas{background:#fff;width:100%;cursor:crosshair}
+button,input{padding:6px;background:white;border:1px solid #bbccc8;border-radius:4px;font:inherit}
+button{cursor:pointer}
+input{width:4em}
+article{padding:12px 20px;margin:16px 0;background:white;border-left:5px solid #336699}
+article p{margin:6px 0}
+fieldset{border:0;padding:0}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+th,td{padding:4px;text-align:right;border-bottom:1px solid #ddd}
+code{color:#155e5a}
+@media(max-width:800px){main{display:block}}
+</style>
+<small>V3 · SUSPENDED · RELEASE 8 · SEED 1</small>
+<h1>Which orders can trade places?</h1>
+<p id="stats"></p>
+<main>
+<section>
+<canvas id="matrix" aria-label="Symmetric matrix of order swaps"></canvas>
+<p><b style="color:#0a776c">■ Rank 1</b> &nbsp; <b style="color:#b05800">■ Rank 7</b> &nbsp; <b style="color:#8f5353">■ Unfinished</b> &nbsp; □ Identical orders</p>
+<p>Choose a cell or enter two turn numbers. The main diagonal and swaps of identical inputs are blank. Unfinished runs can still be recoverable.</p>
+<p id="network"></p>
+</section>
+<section>
+<fieldset>
+<label>Turn <input type="number" id="a" min="1"></label>
+<label>and <input type="number" id="b" min="1"></label>
+<button id="compare">Compare</button>
+</fieldset>
+<p><button data-pair="37,38">ICs</button> <button data-pair="10,68">Weather</button> <button data-pair="69,70">Cable</button> <button data-pair="70,71">Codes</button></p>
+<h2 id="outcome"></h2>
+<p id="retry"></p>
+<div id="chain"></div>
+<p id="note"></p>
+<details><summary>Observed state path</summary><div id="path"></div></details>
+</section>
+</main>
+<script>
+function show(data, ranks) {
+  const el = id => document.getElementById(id);
+  const canvas = el('matrix'), ctx = canvas.getContext('2d');
+  const n = data.length, size = 12, g = data.graph;
+  canvas.width = canvas.height = n * size;
+  const index = new Map(data.swaps.map(([i,j],k)=>[i*n+j,k]));
+  el('stats').textContent = data.swaps.length + ' schedules · ' + data.outcomes.win + ' wins · ' + data.outcomes.unfinished + ' unfinished';
+  el('network').textContent = (g.nodes.length-2)+' observed memory states over '+g.fields.length+' selected bytes. The graph records '+g.edges.length+' distinct command-labelled transitions. States sharing a projection can differ elsewhere in the VM.';
+  function draw(i,j) {
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+    for (const [a,b,result] of data.swaps) {
+      ctx.fillStyle = result==='win' ? (ranks[a+' '+b]===7?'#de800d':'#0a776c') : '#e6cecb';
+      for(const [x,y] of [[a,b],[b,a]])ctx.fillRect((x-1)*size,(y-1)*size,size-1,size-1);
+    }
+    ctx.strokeStyle='#133545';ctx.lineWidth=3;
+    ctx.strokeRect((i-1)*size,(j-1)*size,size,size);
+  }
+  function select(i,j) {
+    if (i>j) [i,j]=[j,i];
+    if(!Number.isInteger(i)||!Number.isInteger(j)||i<1||j>n)return;
+    const k=index.get(i*n+j);
+    el('a').value=i;el('b').value=j;draw(i,j);
+    for(const id of ['retry','chain','note','path'])el(id).replaceChildren();
+    if(k===undefined){el('outcome').textContent='Same command';return;}
+    const won=data.swaps[k][2]==='win';
+    el('outcome').textContent=won?'Win · rank '+ranks[i+' '+j]:'Unfinished';
+    const rescue=data.retries.filter(([a,b])=>a===i&&b===j).map(x=>x[2]);
+    if(!won)el('retry').textContent=rescue.length?'A winning continuation repeats the original order from turn '+rescue.join(' or ')+'.':'Neither swapped order alone wins on retry.';
+    const steps=data.chains[k]||[];
+    for(const s of steps){
+      const item=document.createElement('article');
+      const line=t=>{const p=document.createElement('p');p.textContent=t;item.append(p)};
+      line('Turn '+s.turn+(s.command_changed?' · input changed':''));
+      if(s.unresolved)line('Earlier cause unresolved.');
+      else{
+        if(s.bytes.length){
+          const rows=s.bytes.map(([x,v,w])=>'<tr><td>'+x+'</td><td>'+v+'</td><td>'+w+'</td></tr>').join('');
+          item.innerHTML+='<table><tr><th>Byte</th><th>Original</th><th>Swap</th></tr>'+rows+'</table>';
+        }
+        if(s.first_branch)line('First differing branch at 0x'+s.first_branch.base[0].toString(16));
+        line(s.restores&&s.breaks?'Local effect verified in both directions.':s.restores?'Local repair verified.':'Local disruption verified.');
+      }
+      el('chain').append(item);
+    }
+    el('note').textContent=won?'Both schedules satisfy the victory check. Expand the path to compare intermediate states.':'Read backward from the goal. Each card tests one transition with diagnostic edits. Only unmodified play counts toward wins.';
+    const rows=g.paths[k+1].map((id,t)=>'<tr><td>'+t+'</td><td>'+g.paths[0][t]+'</td><td>'+id+'</td></tr>').join('');
+    el('path').innerHTML='<table><tr><th>After turn</th><th>Original node</th><th>Swap node</th></tr>'+rows+'</table>';
+  }
+  canvas.onclick=e=>select(1+Math.floor(n*e.offsetX/canvas.clientWidth),1+Math.floor(n*e.offsetY/canvas.clientHeight));
+  el('compare').onclick=()=>select(+el('a').value,+el('b').value);
+  document.querySelectorAll('[data-pair]').forEach(b=>b.onclick=()=>select(...b.dataset.pair.split(',').map(Number)));
+  select(69,70);
+}
+</script>
