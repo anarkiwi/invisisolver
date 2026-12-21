@@ -13,9 +13,24 @@ target/release/invisisolver target/zork1.z3 Kitchen 4 1 north south east west 'o
 
 The archive's .zip file contains raw Z-code. The first search generates commands from the story and seeks the room description. The second searches single dictionary words. The third restricts the command set while retaining exact states. A room description is a partial objective. Use `room=Cellar` to reach the cellar even in darkness, when the player may see only a warning.
 
+## Treasure search
+
+```sh
+RAYON_NUM_THREADS=8 target/release/invisisolver target/zork1.z3 deposit=2 25 123456 --iw1 --zil
+cargo test --release --locked autonomous_deposits -- --ignored
+```
+
+The goal requires at least N distinct treasures simultaneously inside the trophy case. The solver checks the object tree at each input prompt, including live replay. The inventory report includes nested objects. Only direct children of the case with a positive current treasure value count toward the goal, following [Zork I's scoring routine](https://github.com/historicalsource/zork1/blob/97b7b3d68c075dd9af7da499c3e9690ada3471fd/1actions.zil#L477-L503).
+
+This goal uses Zork I release 119 conventions. The interpreter finds the player and trophy case by name. Candidates come from objects with positive initial TVALUE (property 12). These include damaged variants that can replace other objects, so the number of candidates exceeds the number of simultaneously attainable treasures. The goal counts deposits, including damaged items that still have value. It does not maximize score.
+
+For deposit goals, novelty search keeps separate fact histories for each combination of directly held and deposited treasures, their total value, and whether the player carries an activated object. The grammar supplies the activation attribute from the `turn off` form when available. This approximates portable light. The search prioritizes higher combined value, then more deposits, then shorter paths. It can revisit a known room with a newly acquired item. It can also prune useful detours or miss ways to preserve valuables.
+
+The release test generates a route without supplying commands and independently replays it in a fresh interpreter. It checks the intact egg and painting are directly in the case and verifies the game score.
+
 ## Grammar and action scope
 
-`--zil` decodes seven-byte vocabulary entries and locates the verb pointer table by validating its contiguous count-prefixed lists of eight-byte syntax records. It resolves prepositions, directions and noun operands using the story dictionary. The Zork I layout uses property 18 for synonyms and 5 for room-local objects. The generator searches descendants of the current room and local objects, preferring a unique noun when multiple objects share a name. It uses parser attribute hints for binary actions. Shorter strings come first. Explicit commands supplement generated commands.
+`--zil` decodes seven-byte vocabulary entries and locates the verb pointer table by validating its contiguous count-prefixed lists of eight-byte syntax records. It resolves prepositions, directions and noun operands using the story dictionary. The Zork I layout uses property 18 for synonyms and 5 for room-local objects. The generator searches descendants of the current room and local objects, preferring a unique noun when multiple objects share a name. It uses parser attribute hints for binary actions. Shorter strings come first. Equal-length commands favor matching unary attribute hints and shorter verbs. Explicit commands supplement generated commands.
 
 This mode assumes the packed ZIL layout and property conventions of release 119. Hidden objects can be included. Pseudo-objects, global scenery, adjective disambiguation and actions requiring other synonyms or failing the attribute filter can be missed. The interpreter evaluates each command normally.
 
@@ -33,7 +48,7 @@ This mode assumes the packed ZIL layout and property conventions of release 119.
 
 `prepare.sh` extracts a pinned [encrusted-heart](https://github.com/bkirwi/folly/tree/97f5813086a9adabb70114b12aa5a2073458bc91/encrusted-heart) and applies `vm.patch`. The instruction callback can stop before dispatch. Replay logs READ and RANDOM addresses, breakpoint hits, and status. A text goal matches within a single output interval, including an ending or the opening screen. It can match incidental text.
 
-Each Rayon worker owns an interpreter and restores prompt snapshots into its existing story buffer. Search distributes parent-command pairs across workers within each breadth layer. Results merge in input order for reproducible shortest routes within the selected action set and exact model. Snapshots include dynamic memory, program counter, frames, output controls and random state. The visited set checks equality after hashing. Parent indices reconstruct a route without copying command histories.
+Each Rayon worker owns an interpreter and restores prompt snapshots into its existing story buffer. Search distributes parent-command pairs across workers at each priority and depth. Results merge in input order. Exact mode uses breadth-first ordering for reproducible shortest routes within the selected action set and model. Snapshots include dynamic memory, program counter, frames, output controls and random state. The visited set checks equality after hashing. Parent indices reconstruct a route without copying command histories.
 
 Planning uses seed 1. Replay runs an independent interpreter with the requested seed (default 1). The solver compares memory, frames, program counter and output controls at each prompt, allowing different random streams. Divergence discards the remaining plan and searches from the live snapshot, including its generator. RANDOM 0 resets to the configured seed for reproducibility. A losing terminal outcome cannot be repaired. The planner can miss a route if seed 1 has no solution.
 

@@ -1,6 +1,7 @@
 mod deps;
 mod grammar;
 mod novelty;
+mod treasure;
 use anyhow::{Result, bail, ensure};
 use encrusted_heart::{
     instruction::Opcode,
@@ -10,7 +11,15 @@ use encrusted_heart::{
 };
 use novelty::{Novelty, World};
 use rayon::prelude::*;
-use std::{collections::HashSet, env, fs, sync::Arc, time::Instant};
+use std::{
+    cmp::Reverse,
+    collections::{BTreeMap, HashMap, HashSet},
+    env, fs,
+    sync::Arc,
+    time::Instant,
+};
+
+use treasure::{Progress, Treasures};
 
 #[derive(Default)]
 struct Output(String);
@@ -38,11 +47,17 @@ enum Goal {
     Text(String),
     Room(String),
     Pc(usize),
+    Deposit(usize),
 }
 
 impl Goal {
     fn parse(s: &str) -> Result<Self> {
         ensure!(!s.is_empty(), "empty goal");
+        if let Some(count) = s.strip_prefix("deposit=") {
+            let count = count.parse()?;
+            ensure!(count > 0, "expected a positive deposit count");
+            return Ok(Self::Deposit(count));
+        }
         if let Some(name) = s.strip_prefix("room=") {
             return Ok(Self::Room(name.into()));
         }
@@ -125,6 +140,7 @@ enum Mode {
 }
 
 struct Search {
+    treasures: Option<Treasures>,
     mode: Mode,
     workers: Vec<Vm>,
     actions: Vec<String>,
@@ -133,6 +149,19 @@ struct Search {
 }
 
 impl Search {
+    fn progress(&self, state: &Prompt) -> Progress {
+        self.treasures.as_ref().map_or_else(Progress::default, |t| {
+            t.progress(
+                &state.memory,
+                self.grammar.as_ref().map_or(0, |g| g.on_mask),
+            )
+        })
+    }
+
+    fn complete(&self, progress: &Progress) -> bool {
+        matches!(self.goal, Goal::Deposit(n) if progress.deposited.len() >= n)
+    }
+
     fn plan(&mut self, start: State, depth: usize) -> Result<Vec<String>> {
         let mut learned = std::collections::BTreeSet::new();
         let initial = self.mode;
@@ -169,10 +198,14 @@ impl Search {
             None
         };
         let begin = Instant::now();
-        let mut novelty = Novelty::new(mode == Mode::WidthTwo);
+        let mut novelty = HashMap::new();
+        let initial = self.progress(&start);
+        let mut queue = BTreeMap::from([(initial.priority(1), vec![0usize])]);
         let root = if matches!(mode, Mode::WidthOne | Mode::WidthTwo) {
             let world = World::read(&start.memory)?;
-            novelty.admit(&world, &world);
+            let mut index = Novelty::new(mode == Mode::WidthTwo);
+            index.admit(&world, &world);
+            novelty.insert(initial, index);
             Some(world)
         } else {
             None
@@ -183,17 +216,13 @@ impl Search {
             state: start.clone(),
             parent: None,
         }];
-        let mut first = 0;
+
         let mut tried = 0;
         let workers = self.workers.len();
-        for level in 1..=depth {
-            let end = nodes.len();
-            if first == end {
-                break;
-            }
-            let frontier = nodes[first..]
+        while let Some(((_, _, Reverse(level)), parents)) = queue.pop_last() {
+            let frontier = parents
                 .iter()
-                .map(|n| n.state.clone())
+                .map(|&i| nodes[i].state.clone())
                 .collect::<Vec<_>>();
             let mut edges = frontier.iter().enumerate().flat_map(|(id, state)| {
                 let actions = if let Some(known) = &reduced {
@@ -237,40 +266,50 @@ impl Search {
                 );
                 for ((index, action), result) in batch.into_iter().zip(chunks.into_iter().flatten())
                 {
-                    let mut parent = first + index;
-                    match result? {
-                        Outcome::Hit => {
-                            let mut path = vec![action];
-                            while let Some((prev, a)) = &nodes[parent].parent {
-                                path.push(a.clone());
-                                parent = *prev;
-                            }
-                            path.reverse();
-                            return Ok(Some(path));
+                    let mut parent = parents[index];
+                    let result = result?;
+                    let progress = match &result {
+                        Outcome::Next(s) => self.progress(s),
+                        _ => Progress::default(),
+                    };
+                    if matches!(result, Outcome::Hit) || self.complete(&progress) {
+                        let mut path = vec![action];
+                        while let Some((prev, a)) = &nodes[parent].parent {
+                            path.push(a.clone());
+                            parent = *prev;
                         }
-                        Outcome::Next(state) if level < depth => {
-                            let fresh = match &root {
-                                Some(initial) => {
-                                    novelty.admit(initial, &World::read(&state.memory)?)
-                                }
-                                None => seen.insert(key(&state, world)?),
-                            };
-                            if fresh {
-                                if self.mode == Mode::Iterated && mode == Mode::WidthOne {
-                                    learned.insert(action.clone());
-                                }
-                                ensure!(nodes.len() < 50_000, "state budget exceeded");
-                                nodes.push(Node {
-                                    state,
-                                    parent: Some((parent, action)),
-                                });
+                        path.reverse();
+                        return Ok(Some(path));
+                    }
+                    if let Outcome::Next(state) = result
+                        && level < depth
+                    {
+                        let priority = if root.is_some() {
+                            progress.priority(level + 1)
+                        } else {
+                            (0, 0, Reverse(level + 1))
+                        };
+                        let fresh = match &root {
+                            Some(initial) => novelty
+                                .entry(progress)
+                                .or_insert_with(|| Novelty::new(mode == Mode::WidthTwo))
+                                .admit(initial, &World::read(&state.memory)?),
+                            None => seen.insert(key(&state, world)?),
+                        };
+                        if fresh {
+                            if self.mode == Mode::Iterated && mode == Mode::WidthOne {
+                                learned.insert(action.clone());
                             }
+                            ensure!(nodes.len() < 50_000, "state budget exceeded");
+                            queue.entry(priority).or_default().push(nodes.len());
+                            nodes.push(Node {
+                                state,
+                                parent: Some((parent, action)),
+                            });
                         }
-                        _ => {}
                     }
                 }
             }
-            first = end;
         }
         Ok(None)
     }
@@ -327,7 +366,15 @@ fn solve(
         actions = dictionary;
     }
     ensure!(grammar.is_some() || !actions.is_empty(), "no commands");
+    let treasures = if let Goal::Deposit(n) = goal {
+        let model = Treasures::parse(story, &live)?;
+        ensure!(n <= model.items.len(), "too many treasures requested");
+        Some(model)
+    } else {
+        None
+    };
     let mut search = Search {
+        treasures,
         mode,
         grammar,
         workers: (0..rayon::current_num_threads())
@@ -344,6 +391,22 @@ fn solve(
             Outcome::Next(s) => s,
             Outcome::End => bail!("live run ended before goal"),
         };
+        if let Some(t) = &search.treasures {
+            let p = search.progress(&state);
+            let names = |ids: &[u8]| {
+                ids.iter()
+                    .map(|&id| live.get_object_name(id.into()))
+                    .collect::<Vec<_>>()
+            };
+            eprintln!(
+                "inventory treasures={:?} deposited={:?}",
+                names(&t.carried(&state.memory)),
+                names(&p.deposited)
+            );
+            if search.complete(&p) {
+                return Ok(route);
+            }
+        }
         let remaining = depth - route.len();
         ensure!(remaining > 0, "live move budget exhausted");
         if !matches!(&predicted, Outcome::Next(p) if p.same_world(&state)) {
