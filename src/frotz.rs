@@ -68,6 +68,27 @@ mod tests {
 
     #[test]
     #[ignore = "release CI with dfrotz"]
+    fn victory_prefix() -> anyhow::Result<()> {
+        let file = "target/zork1.z3";
+        let result =
+            crate::victory::report(&std::fs::read(file)?, "Inside the Barrow", Some(1024))?;
+        let search = &result["search"];
+        let score = search["score"].as_u64().unwrap();
+        assert!(score >= 35);
+        let path = search["commands"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|cmd| cmd.as_str().unwrap().to_owned())
+            .collect();
+        let output = replay(file, path, "score");
+        assert!(output.contains(&format!("Your score is {score} (total of 350 points)")));
+        assert!(!output.contains("You have died"));
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "release CI with dfrotz"]
     fn carousel() -> anyhow::Result<()> {
         let file = "target/zork2.z3";
         let story = std::fs::read(file)?;
