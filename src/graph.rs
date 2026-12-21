@@ -16,14 +16,14 @@ const HORIZON: usize = 2;
 const ROOT: usize = 3;
 const MAX_OUTCOMES: usize = 4096;
 
-struct Run {
+pub(crate) struct Run {
     result: Outcome,
-    reads: Vec<usize>,
-    writes: Vec<(usize, u8)>,
-    choices: Choices,
+    pub reads: Vec<usize>,
+    pub writes: Vec<(usize, u8)>,
+    pub choices: Choices,
 }
 
-fn observe(
+pub(crate) fn observe(
     vm: &mut Vm,
     from: &State,
     command: &str,
@@ -37,6 +37,7 @@ fn observe(
         vm.resume_prompt(from);
         vm.trace_prompt();
         vm.choices = Some(Choices {
+            profile: export,
             prefix,
             ..Default::default()
         });
@@ -125,27 +126,51 @@ impl Graph {
     }
 }
 
+// Host command generation reads room, object links, flags and property lists.
+fn mark_objects(mem: &[u8], live: &mut [bool]) -> Result<()> {
+    let world = crate::novelty::World::read(mem)?;
+    let g = usize::from(u16::from_be_bytes([mem[12], mem[13]]));
+    let base = crate::entry(mem, 1);
+    live[10..14].fill(true);
+    live[g..g + 2].fill(true);
+    live[base..base + world.objects.len()].fill(true);
+    for obj in world.objects.as_chunks::<9>().0 {
+        let p = usize::from(u16::from_be_bytes([obj[7], obj[8]]));
+        let mut i = p + 1 + 2 * usize::from(mem[p]);
+        while mem[i] != 0 {
+            i += 2 + usize::from(mem[i] >> 5);
+        }
+        live[p..=i].fill(true);
+    }
+    Ok(())
+}
+
 pub fn build(
     search: &mut Search,
     start: &State,
     depth: usize,
     strong: bool,
     path: Option<&str>,
+    compact: bool,
 ) -> Result<Graph> {
     let mut log = path.map(File::create_new).transpose()?.map(BufWriter::new);
     let export = log.is_some();
     let begin = Instant::now();
     // Host-side observations bypass the VM's read trace.
-    let full = search.generator.grammar.is_some()
+    let host = search.generator.grammar.is_some()
         || search.generator.actors.is_some()
         || search.relations.is_some()
         || search.treasures.is_some();
+    let full = host && (!compact || search.treasures.is_some());
     let mut live = vec![full; start.memory.len()];
+    if host && !full {
+        mark_objects(&start.memory, &mut live)?;
+    }
     let mut runs = 0usize;
     let mut pass = 0;
     'refine: loop {
         pass += 1;
-        let projection = Projection {
+        let mut projection = Projection {
             bytes: live
                 .iter()
                 .enumerate()
@@ -159,6 +184,7 @@ pub fn build(
                 json!({"pass":pass,"root":ROOT,"strong":strong,"depth":depth,"live":projection.bytes})
             )?;
         }
+        let mut differs = vec![false; live.len()];
         let mut ids = HashMap::from([(projection.key(start), ROOT)]);
         let mut states = vec![start.clone()];
         let mut edges = Vec::new();
@@ -173,6 +199,14 @@ pub fn build(
             }
             let frontier = states[first..].to_vec();
             let mut refined = false;
+            if host && !full {
+                for state in &frontier {
+                    mark_objects(&state.memory, &mut live)?;
+                }
+                if live.iter().filter(|&&x| x).count() != projection.bytes.len() {
+                    continue 'refine;
+                }
+            }
             let mut jobs = frontier.iter().enumerate().flat_map(|(i, s)| {
                 search
                     .generator
@@ -240,6 +274,15 @@ pub fn build(
                             Outcome::Next(s) => {
                                 let key = projection.key(&s);
                                 if let Some(&id) = ids.get(&key) {
+                                    if compact && !full {
+                                        for ((flag, &a), &b) in differs
+                                            .iter_mut()
+                                            .zip(&s.memory)
+                                            .zip(&states[id - ROOT].memory)
+                                        {
+                                            *flag |= a != b;
+                                        }
+                                    }
                                     joined += 1;
                                     id
                                 } else {
@@ -262,7 +305,7 @@ pub fn build(
                             writeln!(
                                 out,
                                 "{}",
-                                json!({"pass":pass,"source":source,"target":target,"command":cmd,"inputs":inputs,"writes":run.writes,"branches":run.choices.branches,"random":run.choices.draws,"forced":run.choices.prefix})
+                                json!({"pass":pass,"source":source,"target":target,"command":cmd,"inputs":inputs,"writes":run.writes,"branches":run.choices.branches,"random":run.choices.draws,"forced":run.choices.prefix,"calls":run.choices.calls,"updates":run.choices.updates})
                             )?;
                         }
                         outcomes.push(target);
@@ -285,13 +328,66 @@ pub fn build(
                 runs as f64 / begin.elapsed().as_secs_f64()
             );
             if refined {
-                continue 'refine;
+                // Refine in place if every previous join still agrees on all live bytes.
+                if !compact || differs.iter().zip(&live).any(|(&d, &l)| d && l) {
+                    continue 'refine;
+                }
+                projection.bytes = live
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, &l)| l.then_some(i))
+                    .collect();
+                ids.clear();
+                ids.extend(
+                    states
+                        .iter()
+                        .enumerate()
+                        .map(|(i, s)| (projection.key(s), ROOT + i)),
+                );
+                if let Some(out) = &mut log {
+                    writeln!(
+                        out,
+                        "{}",
+                        json!({"pass":pass,"refined_live":projection.bytes})
+                    )?;
+                }
             }
             if has_goal {
-                let policy = policy::solve(states.len() + ROOT, &edges);
+                let nodes = states.len() + ROOT;
+                let reduction = compact.then(|| crate::quotient::reduce(nodes, &edges));
+                let policy = match &reduction {
+                    Some((classes, reduced)) => {
+                        let count = 1 + classes.iter().max().unwrap();
+                        eprintln!(
+                            "compact nodes={}/{} edges={}/{}",
+                            count - ROOT,
+                            states.len(),
+                            reduced.len(),
+                            edges.len()
+                        );
+                        policy::solve(count, reduced)
+                    }
+                    None => policy::solve(nodes, &edges),
+                };
                 if let Some((cost, _)) = policy[ROOT]
                     && cost <= depth
                 {
+                    if let Some((classes, reduced)) = reduction {
+                        if let Some(out) = &mut log {
+                            writeln!(out, "{}", json!({"pass":pass,"classes":classes}))?;
+                            for edge in &reduced {
+                                writeln!(
+                                    out,
+                                    "{}",
+                                    json!({"pass":pass,"class":edge.source,"witness":edge.command,"successors":edge.outcomes})
+                                )?;
+                            }
+                        }
+                        for id in ids.values_mut() {
+                            *id = classes[*id];
+                        }
+                        edges = reduced;
+                    }
                     if let Some(out) = &mut log {
                         for (node, choice) in policy.iter().enumerate().skip(ROOT) {
                             if let Some((cost, index)) = choice {
@@ -341,6 +437,10 @@ mod tests {
     fn counter_and_adversarial_fork() {
         assert!(vault(1, 6, &["--iw2"]).is_err());
         assert!(vault(1, 5, &["--strong"]).is_err());
+        for seed in [1, 123456] {
+            let compact = vault(seed, 6, &["--strong", "--compact"]).unwrap();
+            assert_eq!(compact, vault(seed, 6, &["--strong"]).unwrap());
+        }
         let limited = ["red", "blue", "open", "wait", "left"];
         let mut commands = vec!["--graph"];
         commands.extend(limited);
@@ -403,6 +503,58 @@ mod tests {
     }
 
     #[test]
+    fn compact_export_has_a_witness_for_each_choice() -> Result<()> {
+        let path = format!("target/compact-{}.jsonl", std::process::id());
+        let flag = format!("--facts={path}");
+        vault(123456, 6, &["--compact", "--strong", &flag])?;
+        let text = fs::read_to_string(&path)?;
+        fs::remove_file(path)?;
+        let rows = text
+            .lines()
+            .map(serde_json::from_str::<serde_json::Value>)
+            .collect::<Result<Vec<_>, _>>()?;
+        assert!(rows.iter().any(|r| r["classes"][ROOT] == ROOT));
+        for r in rows.iter().filter(|r| r["choose"].is_string()) {
+            assert!(rows.iter().any(|w| w["class"] == r["node"]
+                && w["witness"] == r["choose"]
+                && w["successors"] == r["outcomes"]));
+        }
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "full compact graph search in release CI"]
+    fn compact_routes() -> Result<()> {
+        for (game, goal, mode, generator, route) in [
+            (
+                "zork1",
+                "room=Kitchen",
+                "--graph",
+                "--explore",
+                vec!["n", "e", "open window", "w"],
+            ),
+            (
+                "suspended",
+                "in=tres:Poet",
+                "--strong",
+                "--actors",
+                vec!["poet,w", "poet,w", "poet,get tres"],
+            ),
+        ] {
+            let story = fs::read(format!("target/{game}.z3"))?;
+            let found = solve(
+                &story,
+                Goal::parse(goal)?,
+                route.len(),
+                1,
+                vec![mode.into(), "--compact".into(), generator.into()],
+            )?;
+            assert_eq!(found, route);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn generated_actions_in_both_layouts() {
         for (story, goal, generator, route) in [
             ("zork1", "room=Behind House", "--explore", ["n", "e"]),
@@ -419,7 +571,7 @@ mod tests {
                 Goal::parse(goal).unwrap(),
                 2,
                 1,
-                vec!["--graph".into(), generator.into()],
+                vec!["--graph".into(), "--compact".into(), generator.into()],
             )
             .unwrap();
             assert_eq!(path, route);

@@ -1,11 +1,14 @@
 mod actors;
+mod analyze;
 mod deps;
 mod frotz;
 mod grammar;
 mod graph;
 mod novelty;
 mod policy;
+mod quotient;
 mod relations;
+mod syntax;
 mod treasure;
 use anyhow::{Result, bail, ensure};
 use encrusted_heart::{
@@ -415,6 +418,7 @@ fn solve(
     let mut mode = Mode::Exact;
     let mut generator = None;
     let mut graph_mode = None;
+    let mut compact = false;
     let mut facts = None;
     let mut frotz = false;
     let mut trace = false;
@@ -428,6 +432,7 @@ fn solve(
                 );
             }
             flag if flag.starts_with("--facts=") => facts = flag.strip_prefix("--facts="),
+            "--compact" => compact = true,
             "--frotz" => frotz = true,
             "--deps" => trace = true,
             "--world" => mode = Mode::World,
@@ -446,8 +451,8 @@ fn solve(
         templates = tail;
     }
     ensure!(
-        facts.is_none() || graph_mode.is_some(),
-        "--facts requires --graph or --strong"
+        (facts.is_none() && !compact) || graph_mode.is_some(),
+        "--compact and --facts require --graph or --strong"
     );
     ensure!(
         graph_mode.is_none() || mode == Mode::Exact,
@@ -563,7 +568,14 @@ fn solve(
         ensure!(remaining > 0, "live move budget exhausted");
         let command = if let Some(strong) = graph_mode {
             if strategy.is_none() {
-                strategy = Some(graph::build(&mut search, &state, remaining, strong, facts)?);
+                strategy = Some(graph::build(
+                    &mut search,
+                    &state,
+                    remaining,
+                    strong,
+                    facts,
+                    compact,
+                )?);
             }
             strategy.as_ref().unwrap().command(&state, remaining)?
         } else {
@@ -606,7 +618,7 @@ fn solve(
 fn run(args: &[String]) -> Result<Vec<String>> {
     ensure!(
         args.len() >= 3,
-        "usage: invisisolver STORY GOAL DEPTH [LIVE_SEED [--world|--iw|--iw1|--iw2|--graph|--strong] [--facts=FILE] [--zil|--explore|--actors] [--deps] [--frotz] [COMMAND ...]]"
+        "usage: invisisolver STORY GOAL DEPTH [LIVE_SEED [--world|--iw|--iw1|--iw2|--graph|--strong] [--compact] [--facts=FILE] [--zil|--explore|--actors] [--deps] [--frotz] [COMMAND ...]]"
     );
     solve(
         &fs::read(&args[0])?,
@@ -618,7 +630,14 @@ fn run(args: &[String]) -> Result<Vec<String>> {
 }
 
 fn main() -> Result<()> {
-    let route = run(&env::args().skip(1).collect::<Vec<_>>())?;
+    let args = env::args().skip(1).collect::<Vec<_>>();
+    if let [story, flag, commands @ ..] = args.as_slice()
+        && flag == "--analyze"
+    {
+        println!("{}", analyze::report(&fs::read(story)?, commands)?);
+        return Ok(());
+    }
+    let route = run(&args)?;
     println!("goal reached: {}", route.join(" / "));
     Ok(())
 }
