@@ -4,6 +4,7 @@ mod causal;
 mod delta;
 mod deps;
 mod frotz;
+mod generated;
 mod grammar;
 mod graph;
 mod lift;
@@ -723,6 +724,11 @@ fn run(args: &[String]) -> Result<Vec<String>> {
 
 fn main() -> Result<()> {
     let args = env::args().skip(1).collect::<Vec<_>>();
+    if let [flag, rest @ ..] = args.as_slice()
+        && flag == "--generate"
+    {
+        return generated::run(rest);
+    }
     if let [story, flag, ending, rest @ ..] = args.as_slice()
         && flag == "--victory"
     {
