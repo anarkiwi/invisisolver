@@ -1,4 +1,5 @@
 //! Reachable prompt graph and read-before-write refinement.
+mod transfer;
 use super::{Goal, Outcome, Search, State, Vm, advance, policy};
 use anyhow::{Context, Result, bail, ensure};
 use encrusted_heart::zmachine::Choices;
@@ -11,12 +12,15 @@ use std::{
     sync::Arc,
     time::Instant,
 };
+use transfer::{Counter, Job};
 
 const HORIZON: usize = 2;
 const ROOT: usize = 3;
 const MAX_OUTCOMES: usize = 4096;
 
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Run {
+    counters: Vec<Counter>,
     result: Outcome,
     pub reads: Vec<usize>,
     pub writes: Vec<(usize, u8)>,
@@ -44,6 +48,7 @@ pub(crate) fn observe(
         vm.handle_input(command.to_owned());
         let result = advance(vm, goal, false)?;
         let mut choices = vm.choices.take().unwrap();
+        let globals = vm.globals_base();
         let (mem, events) = vm.finish_trace();
         // A prefix fixes all earlier draws. Only fork the suffix first observed here.
         if strong {
@@ -64,8 +69,19 @@ pub(crate) fn observe(
         let mut reads = Vec::new();
         let mut writes = Vec::new();
         let mut flags = vec![0u8; mem.len()];
+        let mut accesses = vec![
+            0u8;
+            if choices.updates.is_empty() {
+                0
+            } else {
+                mem.len()
+            }
+        ];
         for (write, at, len) in events {
             for addr in at..(at + len).min(mem.len()) {
+                if !accesses.is_empty() {
+                    accesses[addr] = accesses[addr].saturating_add(1);
+                }
                 if write {
                     if export && flags[addr] != 2 {
                         writes.push((addr, mem[addr]));
@@ -82,6 +98,7 @@ pub(crate) fn observe(
             choices.draws = Vec::new();
         }
         runs.push(Run {
+            counters: Counter::extract(globals, &accesses, &choices.updates),
             result,
             reads,
             writes,
@@ -152,6 +169,7 @@ pub fn build(
     strong: bool,
     path: Option<&str>,
     compact: bool,
+    symbolic: bool,
 ) -> Result<Graph> {
     let mut log = path.map(File::create_new).transpose()?.map(BufWriter::new);
     let export = log.is_some();
@@ -166,6 +184,8 @@ pub fn build(
     if host && !full {
         mark_objects(&start.memory, &mut live)?;
     }
+
+    let mut reused = 0usize;
     let mut runs = 0usize;
     let mut pass = 0;
     'refine: loop {
@@ -215,11 +235,23 @@ pub fn build(
                     .map(move |cmd| (i, cmd))
             });
             let workers = search.workers.len();
+            let mut positions = Vec::new();
+            let edge_base = edges.len();
+            let mut pending = if symbolic {
+                Job::group(jobs.by_ref(), &frontier)?
+            } else {
+                Default::default()
+            };
             loop {
-                let batch: Vec<_> = jobs
-                    .by_ref()
-                    .take(if strong { workers } else { workers * 64 })
-                    .collect();
+                let batch: Vec<_> = if symbolic {
+                    pending.drain(..workers.min(pending.len())).collect()
+                } else {
+                    jobs.by_ref()
+                        .take(if strong { workers } else { workers * 64 })
+                        .enumerate()
+                        .map(Job::single)
+                        .collect()
+                };
                 if batch.is_empty() {
                     break;
                 }
@@ -230,98 +262,148 @@ pub fn build(
                     .map(|(vm, chunk)| {
                         chunk
                             .iter()
-                            .map(|(i, cmd)| {
-                                if full && !strong && !export {
-                                    return super::play(
-                                        vm,
-                                        &frontier[*i],
-                                        cmd,
-                                        &search.goal,
-                                        false,
-                                    )
-                                    .map(|result| {
-                                        vec![Run {
-                                            result,
-                                            reads: Vec::new(),
-                                            writes: Vec::new(),
-                                            choices: Choices::default(),
-                                        }]
-                                    });
+                            .map(|job| {
+                                let (i, cmd) = (job.first, &job.command);
+                                if full && !strong && !export && !symbolic {
+                                    return super::play(vm, &frontier[i], cmd, &search.goal, false)
+                                        .map(|result| {
+                                            vec![Run {
+                                                counters: Vec::new(),
+                                                result,
+                                                reads: Vec::new(),
+                                                writes: Vec::new(),
+                                                choices: Choices::default(),
+                                            }]
+                                        });
                                 }
-                                observe(vm, &frontier[*i], cmd, &search.goal, strong, export)
+                                observe(
+                                    vm,
+                                    &frontier[i],
+                                    cmd,
+                                    &search.goal,
+                                    strong,
+                                    export || symbolic,
+                                )
                             })
                             .collect::<Vec<_>>()
                     })
                     .collect::<Vec<_>>();
-                for ((offset, cmd), group) in batch.into_iter().zip(results.into_iter().flatten()) {
-                    let source = ROOT + first + offset;
-                    let state = &frontier[offset];
-                    let mut outcomes = Vec::new();
-                    for run in group? {
-                        runs += 1;
-                        ensure!(runs <= 1_000_000, "graph execution budget exceeded");
-                        for &a in &run.reads {
-                            if !live[a] {
-                                live[a] = true;
-                                refined = true;
-                            }
+                for (mut job, group) in batch.into_iter().zip(results.into_iter().flatten()) {
+                    let paths = group?;
+                    job.split(&frontier, &paths, &mut pending);
+                    let cmd = &job.command;
+                    for (position, offset) in job.members() {
+                        if symbolic {
+                            positions.push(position);
                         }
-                        let target = match run.result {
-                            Outcome::Hit => 0,
-                            Outcome::End => 1,
-                            Outcome::Next(s) if search.complete(&search.progress(&s), &s) => 0,
-                            Outcome::Next(_) if level == depth => HORIZON,
-                            Outcome::Next(s) => {
-                                let key = projection.key(&s);
-                                if let Some(&id) = ids.get(&key) {
-                                    if compact && !full {
-                                        for ((flag, &a), &b) in differs
-                                            .iter_mut()
-                                            .zip(&s.memory)
-                                            .zip(&states[id - ROOT].memory)
-                                        {
-                                            *flag |= a != b;
-                                        }
-                                    }
-                                    joined += 1;
-                                    id
-                                } else {
-                                    ensure!(states.len() < 50_000, "graph state budget exceeded");
-                                    let id = states.len() + ROOT;
-                                    ids.insert(key, id);
-                                    states.push(s);
-                                    id
+                        let source = ROOT + first + offset;
+                        let state = &frontier[offset];
+                        let mut outcomes = Vec::new();
+                        let hit = offset != job.first;
+                        let derived;
+                        let paths = if hit {
+                            derived = transfer::apply(&paths, state);
+                            #[cfg(test)]
+                            assert_eq!(
+                                derived,
+                                observe(
+                                    &mut search.workers[0],
+                                    state,
+                                    cmd,
+                                    &search.goal,
+                                    strong,
+                                    true
+                                )?
+                            );
+                            &derived
+                        } else {
+                            &paths
+                        };
+                        for run in paths {
+                            reused += usize::from(hit);
+                            runs += usize::from(!hit);
+                            ensure!(runs <= 1_000_000, "graph execution budget exceeded");
+                            for &a in &run.reads {
+                                if !live[a] {
+                                    live[a] = true;
+                                    refined = true;
                                 }
                             }
-                        };
-                        has_goal |= target == 0;
-                        synthetic += usize::from(!run.choices.prefix.is_empty());
-                        if let Some(out) = &mut log {
-                            let inputs = run
-                                .reads
-                                .iter()
-                                .map(|&i| (i, state.memory[i]))
-                                .collect::<Vec<_>>();
-                            writeln!(
-                                out,
-                                "{}",
-                                json!({"pass":pass,"source":source,"target":target,"command":cmd,"inputs":inputs,"writes":run.writes,"branches":run.choices.branches,"random":run.choices.draws,"forced":run.choices.prefix,"calls":run.choices.calls,"updates":run.choices.updates})
-                            )?;
+                            let target = match &run.result {
+                                Outcome::Hit => 0,
+                                Outcome::End => 1,
+                                Outcome::Next(s) if search.complete(&search.progress(s), s) => 0,
+                                Outcome::Next(_) if level == depth => HORIZON,
+                                Outcome::Next(s) => {
+                                    let key = projection.key(s);
+                                    if let Some(&id) = ids.get(&key) {
+                                        if compact && !full {
+                                            for ((flag, &a), &b) in differs
+                                                .iter_mut()
+                                                .zip(&s.memory)
+                                                .zip(&states[id - ROOT].memory)
+                                            {
+                                                *flag |= a != b;
+                                            }
+                                        }
+                                        joined += 1;
+                                        id
+                                    } else {
+                                        ensure!(
+                                            states.len() < 50_000,
+                                            "graph state budget exceeded"
+                                        );
+                                        let id = states.len() + ROOT;
+                                        ids.insert(key, id);
+                                        states.push(s.clone());
+                                        id
+                                    }
+                                }
+                            };
+                            has_goal |= target == 0;
+                            synthetic += usize::from(!run.choices.prefix.is_empty());
+                            if let Some(out) = &mut log {
+                                let inputs = run
+                                    .reads
+                                    .iter()
+                                    .map(|&i| (i, state.memory[i]))
+                                    .collect::<Vec<_>>();
+                                writeln!(
+                                    out,
+                                    "{}",
+                                    json!({
+                                        "pass":pass,"source":source,"target":target,"command":cmd,
+                                        "reused":hit,"representative":ROOT+first+job.first,
+                                        "counters":run.counters.iter().map(|c|c.fact(state)).collect::<Vec<_>>(),
+                                        "inputs":inputs,"writes":run.writes,"branches":run.choices.branches,
+                                        "random":run.choices.draws,"forced":run.choices.prefix,
+                                        "calls":run.choices.calls,"updates":run.choices.updates
+                                    })
+                                )?;
+                            }
+                            outcomes.push(target);
                         }
-                        outcomes.push(target);
+                        outcomes.sort_unstable();
+                        outcomes.dedup();
+                        edges.push(policy::Edge {
+                            source,
+                            command: cmd.clone(),
+                            outcomes,
+                        });
                     }
-                    outcomes.sort_unstable();
-                    outcomes.dedup();
-                    edges.push(policy::Edge {
-                        source,
-                        command: cmd,
-                        outcomes,
-                    });
+                }
+            }
+            // Restore input-order tie breaking after parallel guard partitioning.
+            for i in 0..positions.len() {
+                while positions[i] != i {
+                    let j = positions[i];
+                    positions.swap(i, j);
+                    edges.swap(edge_base + i, edge_base + j);
                 }
             }
             first = end;
             eprintln!(
-                "graph pass={pass} depth={level}/{depth} inputs={} nodes={} edges={} joins={joined} synthetic={synthetic} executions={runs} {:.0} runs/s",
+                "graph pass={pass} depth={level}/{depth} inputs={} nodes={} edges={} joins={joined} synthetic={synthetic} executions={runs} reused={reused} {:.0} runs/s",
                 projection.bytes.len(),
                 states.len(),
                 edges.len(),
@@ -506,7 +588,7 @@ mod tests {
     fn compact_export_has_a_witness_for_each_choice() -> Result<()> {
         let path = format!("target/compact-{}.jsonl", std::process::id());
         let flag = format!("--facts={path}");
-        vault(123456, 6, &["--compact", "--strong", &flag])?;
+        vault(123456, 6, &["--symbolic", "--strong", &flag])?;
         let text = fs::read_to_string(&path)?;
         fs::remove_file(path)?;
         let rows = text
@@ -514,6 +596,10 @@ mod tests {
             .map(serde_json::from_str::<serde_json::Value>)
             .collect::<Result<Vec<_>, _>>()?;
         assert!(rows.iter().any(|r| r["classes"][ROOT] == ROOT));
+        assert!(
+            rows.iter()
+                .any(|r| r["reused"] == true && r["source"] != r["representative"])
+        );
         for r in rows.iter().filter(|r| r["choose"].is_string()) {
             assert!(rows.iter().any(|w| w["class"] == r["node"]
                 && w["witness"] == r["choose"]
@@ -524,7 +610,7 @@ mod tests {
 
     #[test]
     #[ignore = "full compact graph search in release CI"]
-    fn compact_routes() -> Result<()> {
+    fn symbolic_routes() -> Result<()> {
         for (game, goal, mode, generator, route) in [
             (
                 "zork1",
@@ -547,7 +633,7 @@ mod tests {
                 Goal::parse(goal)?,
                 route.len(),
                 1,
-                vec![mode.into(), "--compact".into(), generator.into()],
+                vec![mode.into(), "--symbolic".into(), generator.into()],
             )?;
             assert_eq!(found, route);
         }

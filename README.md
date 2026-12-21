@@ -14,7 +14,7 @@ target/release/invisisolver target/suspended.z3 'in=tres:Poet;quart:Sensa' 6 1 -
 
 ```text
 invisisolver STORY --analyze [COMMAND ...]
-invisisolver STORY GOAL DEPTH [LIVE_SEED [--world|--iw|--iw1|--iw2|--graph|--strong] [--compact] [--facts=FILE] [--zil|--explore|--actors] [--deps] [--frotz] [COMMAND ...]]
+invisisolver STORY GOAL DEPTH [LIVE_SEED [--world|--iw|--iw1|--iw2|--graph|--strong] [--compact|--symbolic] [--facts=FILE] [--zil|--explore|--actors] [--deps] [--frotz] [COMMAND ...]]
 ```
 
 - Use an output substring, an exact status room such as `room=Kitchen`, or a hexadecimal instruction address such as `@5ae0`.
@@ -25,6 +25,7 @@ invisisolver STORY GOAL DEPTH [LIVE_SEED [--world|--iw|--iw1|--iw2|--graph|--str
 - Use `--frotz` to plan and replay with the supplied dfrotz seed.
 - Use `--iw` for two passes of novelty search or `--world` to merge states by room and object table. Both can miss solutions.
 - Use `--analyze` for a JSON grammar and dispatch report. Add `--compact` to graph searches to merge states and commands by their effects. See [state machine extraction](docs/extraction.md).
+- Use `--symbolic` with either graph mode to share turns across prompts under [checked input conditions](docs/symbolic.md). It includes `--compact`.
 - Use `--graph` for seeded graph search or `--strong` for a strategy covering every modeled random outcome. See [execution facts and policies](docs/graph.md).
 - Use `--deps` to report data dependencies between replay turns.
 - Set `RAYON_NUM_THREADS` to choose the CPU worker count.
