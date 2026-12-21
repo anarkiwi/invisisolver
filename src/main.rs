@@ -1,6 +1,9 @@
+mod actors;
 mod deps;
+mod frotz;
 mod grammar;
 mod novelty;
+mod relations;
 mod treasure;
 use anyhow::{Result, bail, ensure};
 use encrusted_heart::{
@@ -43,7 +46,30 @@ fn machine(story: &[u8], seed: u32) -> Vm {
     Vm::new(story.to_vec(), Output::default(), options)
 }
 
+fn entry(mem: &[u8], id: u8) -> usize {
+    u16::from_be_bytes([mem[10], mem[11]]) as usize + 62 + 9 * (id as usize - 1)
+}
+
+fn parent(mem: &[u8], id: u8) -> u8 {
+    mem[entry(mem, id) + 4]
+}
+
+fn inventory_flags(mem: &[u8], player: u8) -> u32 {
+    let mut flags = 0;
+    let mut item = mem[entry(mem, player) + 6];
+    for _ in 0..u8::MAX {
+        if item == 0 {
+            break;
+        }
+        let at = entry(mem, item);
+        flags |= u32::from_be_bytes(mem[at..at + 4].try_into().unwrap());
+        item = mem[at + 5];
+    }
+    flags
+}
+
 enum Goal {
+    In(String),
     Text(String),
     Room(String),
     Pc(usize),
@@ -53,6 +79,9 @@ enum Goal {
 impl Goal {
     fn parse(s: &str) -> Result<Self> {
         ensure!(!s.is_empty(), "empty goal");
+        if let Some(spec) = s.strip_prefix("in=") {
+            return Ok(Self::In(spec.into()));
+        }
         if let Some(count) = s.strip_prefix("deposit=") {
             let count = count.parse()?;
             ensure!(count > 0, "expected a positive deposit count");
@@ -140,11 +169,14 @@ enum Mode {
 }
 
 struct Search {
+    actors: Option<actors::Actors>,
+    relations: Option<relations::Relations>,
     treasures: Option<Treasures>,
     mode: Mode,
     workers: Vec<Vm>,
     actions: Vec<String>,
     grammar: Option<grammar::Grammar>,
+    expedition: Option<u8>,
     goal: Goal,
 }
 
@@ -158,7 +190,25 @@ impl Search {
         })
     }
 
-    fn complete(&self, progress: &Progress) -> bool {
+    fn context(&self, state: &Prompt, progress: Progress) -> (Progress, u32, Vec<u8>) {
+        let equipment = if let (Some(player), Some(g)) = (self.expedition, &self.grammar) {
+            inventory_flags(&state.memory, player) & (g.on_mask | g.weapon_mask)
+        } else {
+            0
+        };
+        (
+            progress,
+            equipment,
+            self.relations
+                .as_ref()
+                .map_or_else(Vec::new, |r| r.positions(&state.memory)),
+        )
+    }
+
+    fn complete(&self, progress: &Progress, state: &Prompt) -> bool {
+        if let Some(r) = &self.relations {
+            return r.satisfied(&state.memory);
+        }
         matches!(self.goal, Goal::Deposit(n) if progress.deposited.len() >= n)
     }
 
@@ -200,12 +250,12 @@ impl Search {
         let begin = Instant::now();
         let mut novelty = HashMap::new();
         let initial = self.progress(&start);
-        let mut queue = BTreeMap::from([(initial.priority(1), vec![0usize])]);
+        let mut queue = BTreeMap::from([((true, (0, 0), Reverse(1usize)), vec![0usize])]);
         let root = if matches!(mode, Mode::WidthOne | Mode::WidthTwo) {
             let world = World::read(&start.memory)?;
             let mut index = Novelty::new(mode == Mode::WidthTwo);
             index.admit(&world, &world);
-            novelty.insert(initial, index);
+            novelty.insert(self.context(&start, initial), index);
             Some(world)
         } else {
             None
@@ -218,6 +268,7 @@ impl Search {
         }];
 
         let mut tried = 0;
+        let mut rooms = HashSet::new();
         let workers = self.workers.len();
         while let Some(((_, _, Reverse(level)), parents)) = queue.pop_last() {
             let frontier = parents
@@ -228,10 +279,16 @@ impl Search {
                 let actions = if let Some(known) = &reduced {
                     known.clone()
                 } else {
-                    let mut actions = self
-                        .grammar
-                        .as_ref()
-                        .map_or_else(Vec::new, |g| g.actions(&state.memory));
+                    let mut actions =
+                        self.grammar
+                            .as_ref()
+                            .map_or_else(Vec::new, |g| match self.expedition {
+                                Some(player) => g.expedition(&state.memory, player),
+                                None => g.actions(&state.memory),
+                            });
+                    if let Some(a) = &self.actors {
+                        actions.extend(a.actions(&state.memory));
+                    }
                     actions.extend_from_slice(&self.actions);
                     actions
                 };
@@ -272,7 +329,9 @@ impl Search {
                         Outcome::Next(s) => self.progress(s),
                         _ => Progress::default(),
                     };
-                    if matches!(result, Outcome::Hit) || self.complete(&progress) {
+                    if matches!(result, Outcome::Hit)
+                        || matches!(&result,Outcome::Next(s) if self.complete(&progress,s))
+                    {
                         let mut path = vec![action];
                         while let Some((prev, a)) = &nodes[parent].parent {
                             path.push(a.clone());
@@ -285,18 +344,35 @@ impl Search {
                         && level < depth
                     {
                         let priority = if root.is_some() {
-                            progress.priority(level + 1)
+                            let rank = self
+                                .relations
+                                .as_ref()
+                                .map_or_else(|| progress.rank(), |r| r.rank(&state.memory));
+                            (!progress.damaged, rank, Reverse(level + 1))
                         } else {
-                            (0, 0, Reverse(level + 1))
+                            (true, (0, 0), Reverse(level + 1))
                         };
                         let fresh = match &root {
                             Some(initial) => novelty
-                                .entry(progress)
+                                .entry(self.context(&state, progress))
                                 .or_insert_with(|| Novelty::new(mode == Mode::WidthTwo))
                                 .admit(initial, &World::read(&state.memory)?),
                             None => seen.insert(key(&state, world)?),
                         };
                         if fresh {
+                            let room = if self.expedition.is_some() {
+                                Some(World::read(&state.memory)?.room)
+                            } else {
+                                None
+                            };
+                            if let Some(room) = room
+                                && rooms.insert(room)
+                            {
+                                eprintln!(
+                                    "discovered room={room} {:?} depth={level}",
+                                    self.workers[0].get_object_name(room)
+                                );
+                            }
                             if self.mode == Mode::Iterated && mode == Mode::WidthOne {
                                 learned.insert(action.clone());
                             }
@@ -323,31 +399,69 @@ fn solve(
     commands: Vec<String>,
 ) -> Result<Vec<String>> {
     ensure!(story.len() >= 64 && story[0] == 3, "expected a V3 story");
-    let mut live = machine(story, seed);
-    let mut expected = machine(story, 1);
-    let mut actual = advance(&mut live, &goal, true)?;
-    let mut predicted = advance(&mut expected, &goal, false)?;
     let mut mode = Mode::Exact;
-    let mut grammar = None;
-    let mut dependencies = None;
+    let mut generator = None;
+    let mut frotz = false;
+    let mut trace = false;
     let mut templates = commands.as_slice();
     while let Some((flag, tail)) = templates.split_first() {
         match flag.as_str() {
+            "--frotz" => frotz = true,
+            "--deps" => trace = true,
             "--world" => mode = Mode::World,
             "--iw" => mode = Mode::Iterated,
             "--iw1" => mode = Mode::WidthOne,
             "--iw2" => mode = Mode::WidthTwo,
-            "--zil" => grammar = Some(grammar::Grammar::parse(story, live.entries())?),
-            "--deps" => {
-                if let Outcome::Next(p) = &actual {
-                    dependencies = Some(deps::Dependencies::new(&p.memory))
-                }
+            opt @ ("--explore" | "--actors" | "--zil") => {
+                ensure!(
+                    generator.replace(opt).is_none(),
+                    "choose one action generator"
+                );
             }
             _ if flag.starts_with("--") => bail!("unknown option {flag}"),
             _ => break,
         }
         templates = tail;
     }
+    let make = |default_seed| {
+        let mut vm = machine(story, default_seed);
+        if frotz {
+            frotz::configure(&mut vm, seed);
+        }
+        vm
+    };
+    let mut live = make(seed);
+    let mut expected = make(1);
+    let mut actual = advance(&mut live, &goal, true)?;
+    let mut predicted = advance(&mut expected, &goal, false)?;
+    let mut dependencies = match &actual {
+        Outcome::Next(p) if trace => Some(deps::Dependencies::new(&p.memory)),
+        _ => None,
+    };
+    let actors = (generator == Some("--actors"))
+        .then(|| actors::Actors::parse(story, &live))
+        .transpose()?;
+    let grammar = matches!(generator, Some("--explore" | "--zil"))
+        .then(|| grammar::Grammar::parse(story, live.entries()))
+        .transpose()?;
+    let expedition = if generator == Some("--explore") {
+        Some(
+            live.find_yourself()
+                .ok_or_else(|| anyhow::anyhow!("no player object"))? as u8,
+        )
+    } else {
+        None
+    };
+    let relations = if let Goal::In(spec) = &goal {
+        Some(relations::Relations::parse(
+            spec,
+            story,
+            &live,
+            actors.is_some(),
+        )?)
+    } else {
+        None
+    };
     let dictionary = live
         .get_dictionary()
         .into_iter()
@@ -362,10 +476,10 @@ fn solve(
             actions.push(template.clone());
         }
     }
-    if templates.is_empty() && grammar.is_none() {
+    if templates.is_empty() && generator.is_none() {
         actions = dictionary;
     }
-    ensure!(grammar.is_some() || !actions.is_empty(), "no commands");
+    ensure!(generator.is_some() || !actions.is_empty(), "no commands");
     let treasures = if let Goal::Deposit(n) = goal {
         let model = Treasures::parse(story, &live)?;
         ensure!(n <= model.items.len(), "too many treasures requested");
@@ -374,12 +488,13 @@ fn solve(
         None
     };
     let mut search = Search {
+        actors,
+        relations,
         treasures,
+        expedition,
         mode,
         grammar,
-        workers: (0..rayon::current_num_threads())
-            .map(|_| machine(story, 1))
-            .collect(),
+        workers: (0..rayon::current_num_threads()).map(|_| make(1)).collect(),
         actions,
         goal,
     };
@@ -391,8 +506,8 @@ fn solve(
             Outcome::Next(s) => s,
             Outcome::End => bail!("live run ended before goal"),
         };
+        let p = search.progress(&state);
         if let Some(t) = &search.treasures {
-            let p = search.progress(&state);
             let names = |ids: &[u8]| {
                 ids.iter()
                     .map(|&id| live.get_object_name(id.into()))
@@ -403,9 +518,9 @@ fn solve(
                 names(&t.carried(&state.memory)),
                 names(&p.deposited)
             );
-            if search.complete(&p) {
-                return Ok(route);
-            }
+        }
+        if search.complete(&p, &state) {
+            return Ok(route);
         }
         let remaining = depth - route.len();
         ensure!(remaining > 0, "live move budget exhausted");
@@ -446,7 +561,7 @@ fn solve(
 fn run(args: &[String]) -> Result<Vec<String>> {
     ensure!(
         args.len() >= 3,
-        "usage: invisisolver STORY GOAL DEPTH [LIVE_SEED [--world|--iw|--iw1|--iw2] [--zil] [--deps] [COMMAND ...]]"
+        "usage: invisisolver STORY GOAL DEPTH [LIVE_SEED [--world|--iw|--iw1|--iw2] [--zil|--explore|--actors] [--deps] [--frotz] [COMMAND ...]]"
     );
     solve(
         &fs::read(&args[0])?,

@@ -26,7 +26,21 @@ struct Form {
     row: [u8; 8],
 }
 
+struct Referent<'a> {
+    name: &'a str,
+    id: u8,
+    parent: u8,
+    flags: u32,
+}
+
 pub struct Grammar {
+    pub weapon_mask: u32,
+    pub actor_mask: u32,
+    container_mask: u32,
+    take_mask: u32,
+    light_mask: u32,
+    climb_mask: u32,
+    tool_mask: u32,
     directions: BTreeMap<u8, String>,
     pub on_mask: u32,
     forms: Vec<Form>,
@@ -143,7 +157,22 @@ impl Grammar {
                 .collect();
             nouns.push(noun);
         }
+        let hint = |verb: &str, arity: u8, slot: usize| {
+            forms
+                .iter()
+                .find(|f| f.verb == verb && f.row[0] == arity)
+                .map(|f| f.row[3 + slot])
+                .filter(|attr| (1..32).contains(attr))
+                .map_or(0, |attr| 1u32 << (31 - attr))
+        };
         Ok(Self {
+            weapon_mask: hint("hit", 2, 1),
+            actor_mask: hint("hit", 2, 0),
+            container_mask: hint("fill", 1, 0),
+            take_mask: hint("get", 1, 0),
+            light_mask: hint("light", 1, 0),
+            climb_mask: hint("sit", 1, 0),
+            tool_mask: hint("unlock", 2, 1),
             directions,
             on_mask,
             forms,
@@ -156,7 +185,7 @@ impl Grammar {
         self.directions.values()
     }
 
-    pub fn actions(&self, mem: &[u8]) -> Vec<String> {
+    fn scope(&self, mem: &[u8]) -> (Vec<String>, Vec<Referent<'_>>) {
         let room = word(mem, word(mem, 12));
         let entry = |id: usize| self.objects + 9 * (id - 1);
         let mut actions = Vec::new();
@@ -179,7 +208,7 @@ impl Grammar {
                 if parent == room || local.contains(&(id as u8)) {
                     let offset = entry(id);
                     let flags = u32::from_be_bytes(mem[offset..offset + 4].try_into().unwrap());
-                    scope.push((noun, flags));
+                    scope.push((noun, flags, id as u8, mem[offset + 4]));
                     break;
                 }
                 if parent == 0 {
@@ -189,28 +218,89 @@ impl Grammar {
             }
         }
         let mut counts = HashMap::new();
-        for (names, _) in &scope {
+        for (names, ..) in &scope {
             for name in *names {
                 *counts.entry(name).or_insert(0usize) += 1;
             }
         }
         let scope = scope
             .into_iter()
-            .map(|(names, flags)| {
+            .map(|(names, flags, id, parent)| {
                 let name = names
                     .iter()
                     .find(|name| counts[name] == 1)
                     .unwrap_or(&names[0]);
-                (name, flags)
+                Referent {
+                    name,
+                    flags,
+                    id,
+                    parent,
+                }
             })
             .collect::<Vec<_>>();
+        (actions, scope)
+    }
+
+    pub fn expedition(&self, mem: &[u8], player: u8) -> Vec<String> {
+        let (mut actions, scope) = self.scope(mem);
+        let held: Vec<_> = scope.iter().filter(|o| o.parent == player).collect();
+        for o in scope.iter().filter(|o| o.id != player) {
+            let noun = o.name;
+            let has = |mask| o.flags & mask != 0;
+            if o.parent == player {
+                actions.push(format!("drop {noun}"));
+                actions.push(format!("wave {noun}"));
+            } else {
+                if has(self.take_mask) {
+                    actions.push(format!("get {noun}"));
+                }
+                actions.push(format!("move {noun}"));
+                actions.push(format!("push {noun}"));
+                actions.push(format!("enter {noun}"));
+            }
+            if has(self.light_mask) && !has(self.on_mask) {
+                actions.push(format!("light {noun}"));
+            }
+            if has(self.climb_mask) {
+                actions.push(format!("climb {noun}"));
+            }
+            if has(self.actor_mask) {
+                for tool in &held {
+                    if tool.flags & self.weapon_mask != 0 {
+                        actions.push(format!("attack {noun} with {}", tool.name));
+                    }
+                    actions.push(format!("give {} to {noun}", tool.name));
+                }
+            } else {
+                actions.push(format!("open {noun}"));
+                for tool in held.iter().filter(|h| h.id != o.id) {
+                    if has(self.container_mask) {
+                        actions.push(format!("put {} in {noun}", tool.name));
+                    }
+                    if tool.flags & self.tool_mask != 0 {
+                        actions.push(format!("unlock {noun} with {}", tool.name));
+                        actions.push(format!("turn {noun} with {}", tool.name));
+                    }
+                }
+            }
+        }
+        actions.sort_unstable_by(|a, b| (a.len(), a).cmp(&(b.len(), b)));
+        actions.dedup();
+        actions
+    }
+
+    pub fn actions(&self, mem: &[u8]) -> Vec<String> {
+        let (mut actions, scope) = self.scope(mem);
         let mut preferred = std::collections::HashSet::new();
         for Form { verb, second, row } in &self.forms {
             if row[0] == 0 {
                 actions.push(verb.clone());
                 continue;
             }
-            for &(noun, flags) in &scope {
+            for &Referent {
+                name: noun, flags, ..
+            } in &scope
+            {
                 if row[0] == 1 {
                     let cmd = format!("{verb} {noun}");
                     if (1..32).contains(&row[3]) && flags & (1 << (31 - row[3])) != 0 {
@@ -226,7 +316,12 @@ impl Grammar {
                 if !fits(row[3], flags) {
                     continue;
                 }
-                for &(other, bits) in &scope {
+                for &Referent {
+                    name: other,
+                    flags: bits,
+                    ..
+                } in &scope
+                {
                     if noun != other && fits(row[4], bits) {
                         actions.push(format!("{verb} {noun}{second} {other}"));
                     }
@@ -244,6 +339,55 @@ impl Grammar {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn scoped_expedition() {
+        let story = std::fs::read("target/zork1.z3").unwrap();
+        let mut vm = crate::machine(&story, 1);
+        let g = Grammar::parse(&story, vm.entries()).unwrap();
+        vm.step();
+        let player = vm.find_yourself().unwrap() as u8;
+        for command in [
+            "n",
+            "n",
+            "u",
+            "get egg",
+            "d",
+            "s",
+            "e",
+            "open window",
+            "w",
+            "w",
+            "open case",
+            "put egg in case",
+            "move rug",
+            "get sword",
+            "light lamp",
+            "open trapdo",
+            "d",
+            "n",
+            "attack troll with sword",
+        ] {
+            let actions = g.expedition(&vm.prompt().memory, player);
+            assert!(!actions.iter().any(|s| s == "attack troll with lamp"));
+            if command == "get sword" {
+                assert!(
+                    !actions
+                        .iter()
+                        .any(|s| s == "drop sword" || s == "put sword in case")
+                );
+            }
+            if command == "light lamp" {
+                assert!(actions.iter().any(|s| s == "drop sword"));
+            }
+            assert!(
+                actions.iter().any(|s| s == command),
+                "missing {command} in {actions:?}"
+            );
+            vm.handle_input(command.into());
+            vm.step();
+        }
+    }
+
     #[test]
     fn recover_forms_and_update_scope() {
         let story = std::fs::read("target/zork1.z3").unwrap();
