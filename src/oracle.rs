@@ -1,3 +1,4 @@
+mod fuzz;
 pub(crate) mod refine;
 use crate::{Goal, Outcome, State, Vm, World, advance, machine, play, relations::Relations};
 use anyhow::{Result, bail, ensure};
@@ -44,13 +45,13 @@ impl Target {
     }
 }
 
-pub fn report(
-    story: &[u8],
-    spec: &str,
-    script: &str,
-    seed: u32,
-    probe: Option<&str>,
-) -> Result<Value> {
+pub enum Mode<'a> {
+    Oracle,
+    Refine(&'a str),
+    Fuzz,
+}
+
+pub fn report(story: &[u8], spec: &str, script: &str, seed: u32, mode: Mode) -> Result<Value> {
     let fresh = || {
         let mut v = machine(story, seed);
         crate::frotz::configure(&mut v, seed);
@@ -98,6 +99,9 @@ pub fn report(
         target.check(outcome) == Outcome::Hit,
         "walkthrough missed goal"
     );
+    if matches!(mode, Mode::Fuzz) {
+        return fuzz::report(&target, &states, &commands, seed, fresh);
+    }
     let start = Instant::now();
     let count = AtomicUsize::new(0);
     let rows = (0..n)
@@ -154,7 +158,7 @@ pub fn report(
         "swappable": rows.iter().filter(|r|r.2==Some(true)).count(),
         "steps": details
     });
-    if let Some(action) = probe {
+    if let Mode::Refine(action) = mode {
         let data = refine::Data {
             states,
             commands: &commands,
@@ -178,7 +182,7 @@ mod tests {
             "cannot detect any four-inch cable",
             "sensa,examine four-inch cable",
             1,
-            None,
+            Mode::Oracle,
         )?;
         assert_eq!(v["commands"], 1);
         Ok(())
@@ -187,7 +191,7 @@ mod tests {
     fn switches_and_timer() -> Result<()> {
         let story = std::fs::read("target/timed.z3")?;
         let script = "red\nblue\nwait\nwait\nopen\nleft";
-        let report = report(&story, "VICTORY", script, 1, Some("look"))?;
+        let report = report(&story, "VICTORY", script, 1, Mode::Refine("look"))?;
         let test = &report["refinement"]["holdout"];
         assert_eq!(test["wrong"], 0);
         assert_eq!(test["matched"], 5);
@@ -204,7 +208,7 @@ mod tests {
     fn hidden_clock() -> Result<()> {
         let s = std::fs::read("target/counter.z3")?;
         let commands = "tick\ntock\n".repeat(4);
-        let v = report(&s, "Expired", &commands, 1, Some("look"))?;
+        let v = report(&s, "Expired", &commands, 1, Mode::Refine("look"))?;
         assert_eq!(v["worlds"], 1);
         let bytes = serde_json::to_vec(&v)?;
         let projection = refine::load(&s, &bytes)?;
@@ -233,7 +237,7 @@ mod tests {
         assert_eq!(v["wait_only"], 8);
         assert_eq!(v["steps"][1]["successful_suffixes"], json!([1, 2]));
         for bad in ["", "tick", &"tick\n".repeat(9)] {
-            assert!(report(&s, "Expired", bad, 1, None).is_err());
+            assert!(report(&s, "Expired", bad, 1, Mode::Oracle).is_err());
         }
         Ok(())
     }
