@@ -165,12 +165,21 @@ enum Key {
     World(u16, Vec<u8>),
 }
 
-fn key(state: &State, world: bool) -> Result<Key> {
+fn key(state: &State, world: bool, offsets: &oracle::refine::Projection) -> Result<Key> {
     if !world {
         return Ok(Key::Exact(state.clone()));
     }
     let view = World::read(&state.memory)?;
-    Ok(Key::World(view.room, view.objects.to_vec()))
+    let mut bytes = view.objects.to_vec();
+    for &addr in offsets.get(&view.room).into_iter().flatten() {
+        bytes.push(
+            *state
+                .memory
+                .get(addr)
+                .ok_or_else(|| anyhow::anyhow!("invalid offset {addr}"))?,
+        );
+    }
+    Ok(Key::World(view.room, bytes))
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -183,6 +192,7 @@ enum Mode {
 }
 
 struct Search {
+    offsets: oracle::refine::Projection,
     state_limit: usize,
     causal: Option<causal::Plan>,
     generator: Generator,
@@ -304,7 +314,7 @@ impl Search {
             None
         };
         let world = mode == Mode::World;
-        let mut seen = HashSet::from([key(&start, world)?]);
+        let mut seen = HashSet::from([key(&start, world, &self.offsets)?]);
         let mut nodes = vec![Node {
             state: start.clone(),
             parent: None,
@@ -408,7 +418,7 @@ impl Search {
                                 })
                                 .or_insert_with(|| Novelty::new(mode == Mode::WidthTwo))
                                 .admit(initial, &World::read(&state.memory)?),
-                            None => seen.insert(key(&state, world)?),
+                            None => seen.insert(key(&state, world, &self.offsets)?),
                         };
                         if fresh {
                             let room = if self.generator.expedition.is_some() {
@@ -489,6 +499,7 @@ fn solve(
 ) -> Result<Vec<String>> {
     ensure!(story.len() >= 64 && story[0] == 3, "expected a V3 story");
     let mut mode = Mode::Exact;
+    let mut projection = None;
     let mut generator = None;
     let mut graph_mode = None;
     let mut compact = false;
@@ -522,6 +533,10 @@ fn solve(
             }
             "--frotz" => frotz = true,
             "--deps" => trace = true,
+            flag if flag.starts_with("--world=") => {
+                projection = flag.strip_prefix("--world=");
+                mode = Mode::World;
+            }
             "--world" => mode = Mode::World,
             "--iw" => mode = Mode::Iterated,
             "--iw1" => mode = Mode::WidthOne,
@@ -612,7 +627,14 @@ fn solve(
     } else {
         None
     };
+    let offsets = if let Some(path) = projection {
+        ensure!(mode == Mode::World, "choose one pruning mode");
+        oracle::refine::load(story, &fs::read(path)?)?
+    } else {
+        BTreeMap::new()
+    };
     let mut search = Search {
+        offsets,
         state_limit,
         causal: None,
         generator: Generator {
@@ -713,7 +735,7 @@ fn solve(
 fn run(args: &[String]) -> Result<Vec<String>> {
     ensure!(
         args.len() >= 3,
-        "usage: invisisolver STORY GOAL DEPTH [LIVE_SEED [--world|--iw|--iw1|--iw2|--graph|--strong] [--compact|--symbolic|--causal] [--states=N] [--from=FILE] [--facts=FILE] [--zil|--explore|--actors] [--deps] [--frotz] [COMMAND ...]]"
+        "usage: invisisolver STORY GOAL DEPTH [LIVE_SEED [--world[=FILE]|--iw|--iw1|--iw2|--graph|--strong] [--compact|--symbolic|--causal] [--states=N] [--from=FILE] [--facts=FILE] [--zil|--explore|--actors] [--deps] [--frotz] [COMMAND ...]]"
     );
     solve(
         &fs::read(&args[0])?,
@@ -727,7 +749,7 @@ fn run(args: &[String]) -> Result<Vec<String>> {
 fn main() -> Result<()> {
     let args = env::args().skip(1).collect::<Vec<_>>();
     if let [file, flag, goal, path, rest @ ..] = args.as_slice()
-        && flag == "--oracle"
+        && (flag == "--oracle" || flag.starts_with("--refine="))
     {
         ensure!(rest.len() <= 1, "expected optional seed");
         println!(
@@ -736,7 +758,8 @@ fn main() -> Result<()> {
                 &fs::read(file)?,
                 goal,
                 &fs::read_to_string(path)?,
-                rest.first().map_or(Ok(1), |s| s.parse())?
+                rest.first().map_or(Ok(1), |s| s.parse())?,
+                flag.strip_prefix("--refine=")
             )?
         );
         return Ok(());
@@ -838,8 +861,14 @@ mod tests {
             panic!()
         };
         assert_eq!(next, repeated);
-        assert!(key(&root, false).unwrap() != key(&next, false).unwrap());
-        assert!(key(&root, true).unwrap() == key(&next, true).unwrap());
+        assert!(
+            key(&root, false, &BTreeMap::new()).unwrap()
+                != key(&next, false, &BTreeMap::new()).unwrap()
+        );
+        assert!(
+            key(&root, true, &BTreeMap::new()).unwrap()
+                == key(&next, true, &BTreeMap::new()).unwrap()
+        );
     }
 
     #[test]

@@ -21,7 +21,7 @@ const MAX_OUTCOMES: usize = 4096;
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Run {
     counters: Vec<Counter>,
-    result: Outcome,
+    pub result: Outcome,
     pub reads: Vec<usize>,
     pub writes: Vec<(usize, u8)>,
     pub choices: Choices,
