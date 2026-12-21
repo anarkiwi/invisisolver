@@ -1,6 +1,8 @@
 # The Last Crossing
 
-A small parser adventure for V3 interpreters. A ferry is approaching Gull Rock in fog. Restore the station and guide the ship past the reef.
+Use [the ZIL build](zil.md) to exercise the Infocom grammar and dispatch decoder.
+
+A small PunyInform parser adventure for V3 interpreters. A ferry is approaching Gull Rock in fog. Restore the station and guide the ship past the reef.
 
 ```sh
 ./prepare.sh

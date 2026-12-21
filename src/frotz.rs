@@ -68,6 +68,69 @@ mod tests {
 
     #[test]
     #[ignore = "release CI with dfrotz"]
+    fn zil_dispatch_and_storage() -> anyhow::Result<()> {
+        use serde_json::{Value, json};
+        let dir = tempfile::tempdir_in("target")?;
+        crate::generated::adventure::run(&[
+            dir.path().to_str().unwrap().into(),
+            "0".into(),
+            "1".into(),
+            "--zil".into(),
+        ])?;
+        let case = dir.path().join("0");
+        let path = std::fs::read_to_string(case.join("win.txt"))?
+            .lines()
+            .map(String::from)
+            .collect::<Vec<_>>();
+        for name in ["signal", "attribute", "property"] {
+            let file = case.join(name).with_extension("z3");
+            let story = std::fs::read(&file)?;
+            let stats: Value =
+                serde_json::from_slice(&std::fs::read(case.join(name).with_extension("json"))?)?;
+            let analysis = crate::analyze::report(&story, &["look".into(), "north".into()])?;
+            assert_eq!(analysis["syntax_rows"], 84);
+            assert_eq!(analysis["action_count"], 61);
+            assert_eq!(
+                analysis["observed"]["probes"][1]["dispatch"][0]["actions"],
+                json!([4])
+            );
+            let mut route = crate::solve(
+                &story,
+                crate::Goal::parse("room=Workshop")?,
+                1,
+                1,
+                vec!["--zil".into()],
+            )?;
+            assert_eq!(route.len(), 1);
+            route.extend(path[1..].iter().cloned());
+            assert!(replay(file.to_str().unwrap(), route.clone(), "quit").contains("You have won"));
+            route.pop();
+            route.extend(std::iter::repeat_n("wait".to_string(), 10));
+            let expired = replay(file.to_str().unwrap(), route, path.last().unwrap());
+            assert!(expired.contains("The ferry has passed") && !expired.contains("You have won"));
+            let read = stats["turns"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|t| t["command"] == "read log")
+                .unwrap();
+            let journal = &read["objects"][0];
+            match name {
+                "signal" => assert!(
+                    read["globals"]
+                        .as_array()
+                        .unwrap()
+                        .contains(&json!([37, 0, 1]))
+                ),
+                "attribute" => assert!(journal["set"].as_array().unwrap().contains(&json!(4))),
+                _ => assert_eq!(journal["properties"][0]["after"], json!([0, 1])),
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "release CI with dfrotz"]
     fn lighthouse() -> anyhow::Result<()> {
         let dir = tempfile::tempdir_in("target")?;
         let count = 8;

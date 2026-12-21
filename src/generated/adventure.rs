@@ -83,11 +83,30 @@ fn map(rng: &mut StdRng) -> Map {
     edges
 }
 
-fn rooms(map: &Map) -> String {
+fn rooms(map: &Map, zil: bool) -> String {
     let mut text = String::new();
     for (id, exits) in map.iter().enumerate() {
         let (title, description) = ROOMS[id];
         let dirs = exits.iter().map(|e| e.0).collect::<Vec<_>>().join(", ");
+        if zil {
+            write!(&mut text,"<ROOM PLACE{id} (IN ROOMS) (DESC \"{title}\") (LDESC \"{description} Exits: {dirs}.\")").unwrap();
+            for &(dir, to) in exits {
+                let gate = if to == 5 {
+                    " IF LAMP-LIT ELSE \"The cellar stairs are too dark.\""
+                } else {
+                    ""
+                };
+                write!(&mut text, " ({} TO PLACE{to}{gate})", dir.to_uppercase()).unwrap();
+            }
+            if id != 5 {
+                text.push_str(" (FLAGS LIGHTBIT)");
+            }
+            if id == 6 {
+                text.push_str(" (ACTION GALLERY-F)");
+            }
+            text.push_str(">\n");
+            continue;
+        }
         write!(
             &mut text,
             "Object Place{id} \"{title}\" with description \"{description} Exits: {dirs}.\""
@@ -150,10 +169,24 @@ impl Island {
     fn color(&self) -> &'static str {
         if self.red { "red" } else { "green" }
     }
-    fn source(&self) -> String {
+    fn source(&self, zil: bool) -> String {
         let gift = self.source.iter().position(|&s| s == 3).unwrap();
-        let mut text = include_str!("signal.inf")
-            .replace("@ROOMS", &rooms(&self.map))
+        let template = if zil {
+            include_str!("signal.zil")
+        } else {
+            include_str!("signal.inf")
+        };
+        let symbol = |s: &str| if zil { s.to_uppercase() } else { s.to_owned() };
+        let mut text = template
+            .replace(
+                "@BUTTON",
+                if self.red {
+                    "RED-BUTTON"
+                } else {
+                    "GREEN-BUTTON"
+                },
+            )
+            .replace("@ROOMS", &rooms(&self.map, zil))
             .replace("@KEEPER", &self.keeper.to_string())
             .replace("@LOG", &self.log.to_string())
             .replace("@LAMP", &self.lamp.to_string())
@@ -161,15 +194,18 @@ impl Island {
             .replace("@START", &(self.window + 1).to_string())
             .replace("@COLOR", self.color())
             .replace("@SAFE", if self.red { "1" } else { "2" })
-            .replace("@REWARD", ["BrassKey", "Locket", "Lens", "Gear"][gift])
+            .replace(
+                "@REWARD",
+                &symbol(["BrassKey", "Locket", "Lens", "Gear"][gift]),
+            )
             .replace("@GIFT", LOOT[gift]);
         for (name, src) in LOOT.iter().zip(self.source) {
-            text = text.replace(&format!("@{}", name.to_uppercase()), SOURCES[src]);
+            text = text.replace(&format!("@{}", name.to_uppercase()), &symbol(SOURCES[src]));
         }
         text
     }
 
-    fn model(&self) -> (Game, Vec<String>) {
+    fn model(&self, zil: bool) -> (Game, Vec<String>) {
         const ROOM: usize = 0;
         const LAMP: usize = 1;
         const LIGHT: usize = 2;
@@ -203,7 +239,15 @@ impl Island {
             vec![(ROOM, self.lamp as u8)],
             vec![(LAMP, 1)],
         );
-        add("switch on lantern", vec![(LAMP, 1)], vec![(LIGHT, 1)]);
+        add(
+            if zil {
+                "turn on lantern"
+            } else {
+                "switch on lantern"
+            },
+            vec![(LAMP, 1)],
+            vec![(LIGHT, 1)],
+        );
         add("open desk", vec![(ROOM, 1)], vec![(DRAWER, 1)]);
         add(
             "unlock cabinet with key",
@@ -303,32 +347,125 @@ fn plan(game: &Game) -> Result<Vec<usize>> {
     anyhow::bail!("unreachable rescue")
 }
 
-fn generate(dir: &Path, seed: u64) -> Result<()> {
+fn generate(dir: &Path, seed: u64, zil: bool) -> Result<()> {
     fs::create_dir(dir)?;
     let island = Island::new(seed);
-    let (game, commands) = island.model();
+    let (game, commands) = island.model(zil);
     let path = plan(&game)?;
     let solution = path
         .iter()
         .map(|&id| commands[id].clone())
         .collect::<Vec<_>>();
     fs::write(dir.join("win.txt"), solution.join("\n") + "\n")?;
-    let source = dir.join("signal.inf");
-    fs::write(&source, island.source())?;
-    let bin = dir.join("signal.z3");
-    let out = Command::new("inform6")
-        .args(["-v3", "+include_path=target/puny/lib"])
-        .arg(source)
-        .arg(&bin)
-        .output()?;
-    ensure!(
-        out.status.success(),
-        "inform6: {}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
+    let text = island.source(zil);
+    if zil {
+        for (name, flags, declare, field, test, write) in [
+            (
+                "signal",
+                "",
+                "<GLOBAL BEARING <>>",
+                "",
+                ",BEARING",
+                "<SETG BEARING T>",
+            ),
+            (
+                "attribute",
+                "<SETG EXTRA-FLAGS '(KNOWNBIT)>",
+                "",
+                "",
+                "<FSET? ,JOURNAL ,KNOWNBIT>",
+                "<FSET ,JOURNAL ,KNOWNBIT>",
+            ),
+            (
+                "property",
+                "",
+                "<PROPDEF BEARING 0>",
+                "(BEARING 0)",
+                "<GETP ,JOURNAL ,P?BEARING>",
+                "<PUTP ,JOURNAL ,P?BEARING 1>",
+            ),
+        ] {
+            let source = text
+                .replace("@FLAGS", flags)
+                .replace("@DECLARE", declare)
+                .replace("@FIELD", field)
+                .replace("@TEST", test)
+                .replace("@WRITE", write);
+            let story = compile(dir, name, source, true)?;
+            verify(
+                &story,
+                &solution,
+                island.red,
+                Some(&dir.join(name).with_extension("json")),
+            )?;
+        }
+    } else {
+        verify(
+            &compile(dir, "signal", text, false)?,
+            &solution,
+            island.red,
+            None,
+        )?;
+    }
+    let actions = commands
+        .iter()
+        .zip(game.actions)
+        .map(|(cmd, a)| json!({"command":cmd,"guard":a.guard,"set":a.set}))
+        .collect::<Vec<_>>();
+    let reference = json!({"variables":["room","has_lantern","lit","desk_open","cabinet_unlocked","cabinet_open","read_log","key","locket","lens","gear","turns_remaining","rescued"],"window":island.window,"rooms":ROOMS.map(|r|r.0),"seed":seed,"map":island.map,"initial":game.initial,"actions":actions,"goal":game.goal,"witness":solution});
+    fs::write(
+        dir.join("reference.json"),
+        serde_json::to_vec_pretty(&reference)?,
+    )?;
+    Ok(())
+}
+
+fn compile(dir: &Path, name: &str, text: String, zil: bool) -> Result<Vec<u8>> {
+    let source = dir
+        .join(name)
+        .with_extension(if zil { "zil" } else { "inf" });
+    fs::write(&source, text)?;
+    let bin = dir.join(name).with_extension("z3");
+    let compile = |cmd: &mut Command| -> Result<()> {
+        let out = cmd.output()?;
+        ensure!(
+            out.status.success(),
+            "{cmd:?}: {}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        Ok(())
+    };
+    if zil {
+        compile(
+            Command::new("mono")
+                .args([
+                    "target/zilf-0.8/bin/zilf.exe",
+                    "-ip",
+                    "target/zilf-0.8/library",
+                ])
+                .arg(&source),
+        )?;
+        compile(
+            Command::new("mono")
+                .arg("target/zilf-0.8/bin/zapf.exe")
+                .arg(source.with_extension("zap")),
+        )?;
+    } else {
+        compile(
+            Command::new("inform6")
+                .args(["-v3", "+include_path=target/puny/lib"])
+                .arg(&source)
+                .arg(&bin),
+        )?;
+    }
     let story = fs::read(bin)?;
-    let mut vm = machine(&story, 1);
+    Ok(story)
+}
+fn verify(story: &[u8], solution: &[String], red: bool, report: Option<&Path>) -> Result<()> {
+    let mut vm = machine(story, 1);
+    let mut calls = Vec::new();
+    let mut facts = Vec::new();
     let goal = Goal::Text("You have won".into());
     let mut state = advance(&mut vm, &goal, false)?;
     for (i, cmd) in solution.iter().enumerate() {
@@ -336,7 +473,7 @@ fn generate(dir: &Path, seed: u64) -> Result<()> {
             anyhow::bail!("ended before {cmd}")
         };
         if i + 1 == solution.len() {
-            let wrong = if island.red {
+            let wrong = if red {
                 "push green button"
             } else {
                 "push red button"
@@ -355,31 +492,81 @@ fn generate(dir: &Path, seed: u64) -> Result<()> {
                 "wrong signal did not lose"
             );
         }
+        if report.is_some() {
+            vm.choices = Some(encrusted_heart::zmachine::Choices {
+                profile: true,
+                ..Default::default()
+            });
+        }
         state = play(&mut vm, &p, cmd, &goal, false)?;
+        if let Some(trace) = vm.choices.take() {
+            calls.extend(trace.calls);
+            if let Outcome::Next(next) = &state {
+                let delta = crate::delta::changes(&p.memory, &next.memory)?;
+                let start = vm.globals_base();
+                let end = usize::from(u16::from_be_bytes([story[10], story[11]])).min(start + 480);
+                let globals = p.memory[start..end]
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .zip(next.memory[start..end].as_chunks::<2>().0.iter())
+                    .enumerate()
+                    .filter(|(_, (a, b))| a != b)
+                    .map(|(id, (a, b))| (id, u16::from_be_bytes(*a), u16::from_be_bytes(*b)))
+                    .collect::<Vec<_>>();
+                facts.push(json!({"command":cmd,"objects":delta,"globals":globals}));
+            }
+        }
     }
     ensure!(matches!(state, Outcome::Hit), "witness failed");
-    let actions = commands
+    let Some(path) = report else { return Ok(()) };
+    let t = crate::syntax::parse(story, vm.entries())?;
+    let sites = calls
         .iter()
-        .zip(game.actions)
-        .map(|(cmd, a)| json!({"command":cmd,"guard":a.guard,"set":a.set}))
-        .collect::<Vec<_>>();
-    let reference = json!({"variables":["room","has_lantern","lit","desk_open","cabinet_unlocked","cabinet_open","read_log","key","locket","lens","gear","turns_remaining","rescued"],"window":island.window,"rooms":ROOMS.map(|r|r.0),"seed":seed,"map":island.map,"initial":game.initial,"actions":actions,"goal":game.goal,"witness":solution});
-    fs::write(
-        dir.join("reference.json"),
-        serde_json::to_vec_pretty(&reference)?,
-    )?;
+        .filter_map(|&(site, target)| t.actions.contains(&target).then_some(site))
+        .collect::<BTreeSet<_>>();
+    let calls = calls
+        .into_iter()
+        .map(|(_, target)| target)
+        .collect::<BTreeSet<_>>();
+    let observed = |routines: &[usize]| {
+        routines
+            .iter()
+            .filter(|pc| calls.contains(*pc))
+            .copied()
+            .collect::<BTreeSet<_>>()
+    };
+    let actions = observed(&t.actions);
+    let preactions = observed(&t.before);
+    ensure!(
+        !actions.is_empty() && !preactions.is_empty(),
+        "missing dispatch witnesses"
+    );
+    let report = json!({"verbs":t.verbs.len(),"syntax_rows":t.rows.len(),"action_slots":t.actions.len(),"turns":facts,"dictionary_entries":vm.entries().len(),"executed_actions":actions,"executed_preactions":preactions,"dispatch_sites":sites,"called_routines":calls.len()});
+    fs::write(path, serde_json::to_vec_pretty(&report)?)?;
     Ok(())
 }
 
 pub fn run(args: &[String]) -> Result<()> {
-    let [dir, seed, count] = args else {
-        anyhow::bail!("expected --adventures DIR SEED COUNT")
+    let [dir, seed, count, rest @ ..] = args else {
+        anyhow::bail!("expected --adventures DIR SEED COUNT [--zil]")
     };
-    ensure!(
-        Path::new("target/puny/lib/puny.h").exists(),
-        "run tests/puny.sh first"
-    );
-    super::batch(dir, seed.parse()?, count.parse()?, generate)
+    let zil = matches!(rest,[flag] if flag=="--zil");
+    ensure!(rest.is_empty() || zil, "unknown adventure layout");
+    if zil {
+        ensure!(
+            Path::new("target/zilf-0.8/bin/zilf.exe").exists(),
+            "run tests/zilf.sh first"
+        );
+    } else {
+        ensure!(
+            Path::new("target/puny/lib/puny.h").exists(),
+            "run tests/puny.sh first"
+        );
+    }
+    super::batch(dir, seed.parse()?, count.parse()?, |dir, seed| {
+        generate(dir, seed, zil)
+    })
 }
 
 #[cfg(test)]
@@ -393,7 +580,7 @@ mod tests {
             let island = Island::new(seed);
             colors.insert(island.red);
             arrangements.insert(island.source);
-            let (game, commands) = island.model();
+            let (game, commands) = island.model(false);
             let path = plan(&game)?;
             let horn = path
                 .iter()
