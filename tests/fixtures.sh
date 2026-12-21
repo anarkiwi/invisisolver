@@ -6,3 +6,7 @@ if [ ! -f target/zork1.z3 ]; then
     curl -fsSL https://raw.githubusercontent.com/historicalsource/zork1/97b7b3d68c075dd9af7da499c3e9690ada3471fd/zork1.zip -o target/zork1.z3
 fi
 echo '37084966477dff679282de42974b2077156b1bd68fad92a65d4ea94d8eb64d79  target/zork1.z3' | sha256sum -c -
+if [ ! -f target/suspended.z3 ]; then
+    curl -fsSL https://raw.githubusercontent.com/historicalsource/suspended/ce4b8edf322227593bb8bb96b9f693ee7fb169ac/suspended.zip -o target/suspended.z3
+fi
+echo 'e499cef6be2af274937591bf05ba275f4b383fb35ee8f0e1e9f47b940275d655  target/suspended.z3' | sha256sum -c -

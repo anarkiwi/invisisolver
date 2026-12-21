@@ -1,6 +1,6 @@
 use crate::{Vm, grammar::properties, novelty::World};
+use crate::{entry, parent};
 use anyhow::{Context, Result, ensure};
-use std::cmp::Reverse;
 
 #[derive(Default, Hash, Eq, PartialEq)]
 pub struct Progress {
@@ -8,11 +8,12 @@ pub struct Progress {
     held: Vec<u8>,
     value: usize,
     lit: bool,
+    pub damaged: bool,
 }
 
 impl Progress {
-    pub fn priority(&self, level: usize) -> (usize, usize, Reverse<usize>) {
-        (self.value, self.deposited.len(), Reverse(level))
+    pub fn rank(&self) -> (usize, usize) {
+        (self.value, self.deposited.len())
     }
 }
 
@@ -22,14 +23,7 @@ pub struct Treasures {
     case: u8,
     player: u8,
     pub items: Vec<u8>,
-}
-
-fn entry(mem: &[u8], id: u8) -> usize {
-    u16::from_be_bytes([mem[10], mem[11]]) as usize + 62 + 9 * (id as usize - 1)
-}
-
-fn parent(mem: &[u8], id: u8) -> u8 {
-    mem[entry(mem, id) + 4]
+    placed: Vec<u8>,
 }
 
 fn value(mem: &[u8], id: u8) -> usize {
@@ -55,6 +49,11 @@ impl Treasures {
         Ok(Self {
             case,
             player,
+            placed: items
+                .iter()
+                .copied()
+                .filter(|&id| parent(story, id) != 0)
+                .collect(),
             items,
         })
     }
@@ -62,7 +61,11 @@ impl Treasures {
     /// OTVAL-FROB adds TVALUE for direct children only.
     pub fn progress(&self, mem: &[u8], mask: u32) -> Progress {
         let mut result = Progress {
-            lit: self.illuminated(mem, mask),
+            lit: mask != 0 && crate::inventory_flags(mem, self.player) & mask != 0,
+            damaged: self
+                .placed
+                .iter()
+                .any(|&id| parent(mem, id) == 0 || value(mem, id) == 0),
             ..Default::default()
         };
         for &id in &self.items {
@@ -78,21 +81,6 @@ impl Treasures {
             }
         }
         result
-    }
-
-    fn illuminated(&self, mem: &[u8], mask: u32) -> bool {
-        if mask == 0 {
-            return false;
-        }
-        let mut id = mem[entry(mem, self.player) + 6];
-        while id != 0 {
-            let obj = entry(mem, id);
-            if u32::from_be_bytes(mem[obj..obj + 4].try_into().unwrap()) & mask != 0 {
-                return true;
-            }
-            id = mem[obj + 5];
-        }
-        false
     }
 
     pub fn carried(&self, mem: &[u8]) -> Vec<u8> {
@@ -178,6 +166,25 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "release CI"]
+    fn replan_underground() {
+        let story = std::fs::read("target/zork1.z3").unwrap();
+        let run = |seed| {
+            crate::solve(
+                &story,
+                crate::Goal::Deposit(3),
+                55,
+                seed,
+                vec!["--iw1".into(), "--explore".into()],
+            )
+            .unwrap()
+        };
+        let planned = run(1);
+        assert!(planned.iter().any(|a| a.starts_with("attack ")));
+        assert_ne!(planned, run(123456));
+    }
+
+    #[test]
     fn nested_inventory_and_case_scoring() {
         let mut story = std::fs::read("target/zork1.z3").unwrap();
         let vm = crate::machine(&story, 1);
@@ -197,6 +204,10 @@ mod tests {
         let holder = entry(&story, egg) + 4;
         story[holder] = treasures.player;
         assert_eq!(treasures.progress(&story, 0).held, [egg]);
+        assert!(!treasures.progress(&story, 0).damaged);
+        story[holder] = 0;
+        assert!(treasures.progress(&story, 0).damaged);
+        story[holder] = treasures.player;
         let inventory = treasures.carried(&story);
         assert!(inventory.contains(&egg) && inventory.contains(&bird));
         story[holder] = treasures.case;

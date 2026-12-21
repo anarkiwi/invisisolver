@@ -1,6 +1,6 @@
 # invisisolver
 
-Parallel search and adaptive replay for trusted V3 Z-machine stories. Requires stable Rust and Git. Tests also use Inform 6, curl and sha256sum.
+Parallel search and adaptive replay for trusted V3 Z-machine stories. Requires stable Rust and Git. Tests also use Inform 6, curl and sha256sum. Full release tests use dfrotz 2.54.
 
 ```sh
 ./prepare.sh
@@ -8,17 +8,20 @@ cargo build --release --locked
 tests/fixtures.sh
 cargo test --locked
 target/release/invisisolver target/puzzle.z3 VICTORY 2 123456
-RAYON_NUM_THREADS=8 target/release/invisisolver target/zork1.z3 deposit=2 25 1 --iw1 --zil
+RAYON_NUM_THREADS=8 target/release/invisisolver target/zork1.z3 deposit=3 55 1 --iw1 --explore --frotz
+target/release/invisisolver target/suspended.z3 'in=tres:Poet;quart:Sensa' 6 1 --iw1 --actors
 ```
 
 ```text
-invisisolver STORY GOAL DEPTH [LIVE_SEED [--world|--iw|--iw1|--iw2] [--zil] [--deps] [COMMAND ...]]
+invisisolver STORY GOAL DEPTH [LIVE_SEED [--world|--iw|--iw1|--iw2] [--zil|--explore|--actors] [--deps] [--frotz] [COMMAND ...]]
 ```
 
 - Use an output substring, an exact status room such as `room=Kitchen`, or a hexadecimal instruction address such as `@5ae0`.
 - Use `deposit=N` to collect and place N treasures in the Zork I trophy case. See [treasure search](docs/search.md#treasure-search) for assumptions.
-- Omit commands to try ASCII dictionary entries. Quote commands and templates such as `'open *'`.
-- Use `--zil` to generate scoped commands from a compatible Infocom grammar.
+- Use `in=object:parent` for a direct containment goal. Join simultaneous goals with `;` and quote the whole argument.
+- Without a generator or commands the solver tries individual ASCII dictionary entries. Quote commands and templates such as `'open *'`.
+- Use `--zil` for a compatible Infocom grammar, `--explore` for focused Zork I exploration or `--actors` for Suspended robot orders.
+- Use `--frotz` to plan and replay with the supplied dfrotz seed.
 - Use `--iw` for two passes of novelty search or `--world` to merge states by room and object table. Both can miss solutions.
 - Use `--deps` to report data dependencies between replay turns.
 - Set `RAYON_NUM_THREADS` to choose the CPU worker count.

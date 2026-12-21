@@ -1,5 +1,19 @@
 # Search and replay
 
+## Shared object goals
+
+Both games use the V3 object tree. The solver checks `in=object:parent` against the current direct parent at each prompt. Multiple clauses separated by semicolons must hold at the same time. Names are case insensitive and ambiguous references are rejected. The search treats a change of carrier or a move by a carrier as a new context for novelty. It favors states satisfying more clauses, then states with more requested objects in hand.
+
+```sh
+tests/fixtures.sh
+target/release/invisisolver target/zork1.z3 'in=leather bag of coins:trophy case' 35 1 --explore --iw1
+target/release/invisisolver target/suspended.z3 'in=tres:Central Chamber;quart:Central Chamber' 8 1 --actors --iw1
+```
+
+## Suspended
+
+The fixture script downloads [Suspended release 8](https://github.com/historicalsource/suspended) and checks its digest. In this game the status object names a robot. `--actors` uses properties 7 and 9 to distinguish robots from their proxies and property 16 to resolve synonyms. It derives exits from the room of each robot and proposes orders for movement and nearby objects. Its English verb set is limited. The mode does not model the full repair procedure, deadlines or casualty minimization. The shared search and replay code uses no Zork score target for these tasks.
+
 ## Zork I
 
 Run `tests/fixtures.sh` to compile the randomized test and fetch release 119 from the [historical source archive](https://github.com/historicalsource/zork1) after building.
@@ -24,9 +38,18 @@ The goal requires at least N distinct treasures simultaneously inside the trophy
 
 This goal uses Zork I release 119 conventions. The interpreter finds the player and trophy case by name. Candidates come from objects with positive initial TVALUE (property 12). These include damaged variants that can replace other objects, so the number of candidates exceeds the number of simultaneously attainable treasures. The goal counts deposits, including damaged items that still have value. It does not maximize score.
 
-For deposit goals, novelty search keeps separate fact histories for each combination of directly held and deposited treasures, their total value, and whether the player carries an activated object. The grammar supplies the activation attribute from the `turn off` form when available. This approximates portable light. The search prioritizes higher combined value, then more deposits, then shorter paths. It can revisit a known room with a newly acquired item. It can also prune useful detours or miss ways to preserve valuables.
+For deposit goals, novelty search keeps separate fact histories for each combination of directly held and deposited treasures, their total value, and whether the player carries an activated object. The grammar supplies the activation attribute from the `turn off` form when available. This approximates portable light. The search defers states where an initially placed treasure loses its parent or all its value. This heuristic can also flag temporary removal. Within each group it prioritizes higher combined value, then more deposits, then shorter paths. It can revisit a known room with a newly acquired item. It can also prune useful detours or miss ways to preserve valuables.
 
 The release test generates a route without supplying commands and independently replays it in a fresh interpreter. It checks the intact egg and painting are directly in the case and verifies the game score.
+
+## Underground exploration
+
+```sh
+target/release/invisisolver target/zork1.z3 deposit=3 55 123456 --iw1 --explore
+target/release/invisisolver target/zork1.z3 deposit=3 55 1 --iw1 --explore --frotz
+```
+
+`--explore` shares the ZIL decoder but limits branching with a set of English verb templates and attributes inferred from grammar hints. It proposes attacks using held weapons, transfers, tool actions and travel. It logs newly reached room numbers so distinct rooms with the same description remain distinguishable. Novelty search distinguishes arrivals with different weapon and light availability. The VM resolves combat, theft and movement restrictions. Search can miss necessary actions and cannot guarantee recovery from a bad live outcome.
 
 ## Grammar and action scope
 
@@ -50,7 +73,13 @@ This mode assumes the packed ZIL layout and property conventions of release 119.
 
 Each Rayon worker owns an interpreter and restores prompt snapshots into its existing story buffer. Search distributes parent-command pairs across workers at each priority and depth. Results merge in input order. Exact mode uses breadth-first ordering for reproducible shortest routes within the selected action set and model. Snapshots include dynamic memory, program counter, frames, output controls and random state. The visited set checks equality after hashing. Parent indices reconstruct a route without copying command histories.
 
-Planning uses seed 1. Replay runs an independent interpreter with the requested seed (default 1). The solver compares memory, frames, program counter and output controls at each prompt, allowing different random streams. Divergence discards the remaining plan and searches from the live snapshot, including its generator. RANDOM 0 resets to the configured seed for reproducibility. A losing terminal outcome cannot be repaired. The planner can miss a route if seed 1 has no solution.
+By default planning uses seed 1. Replay runs an independent interpreter with the requested seed (default 1). The solver compares memory, frames, program counter and output controls at each prompt, allowing different random streams. Divergence discards the remaining plan and searches from the live snapshot, including its generator. RANDOM 0 resets to the configured seed for reproducibility. A losing terminal outcome cannot be repaired. The planner can miss a route if seed 1 has no solution.
+
+## Seeded Frotz replay
+
+With `--frotz` both planning and live execution use the supplied seed and the random number sequence of [dfrotz 2.54](https://sources.debian.org/src/frotz/2.54%2Bdfsg-3/src/common/random.c/). Match it with `dfrotz -s SEED`. The same seed in the default generator can yield different combat and theft outcomes. This option only addresses RANDOM behavior. It cannot guarantee compatibility with every interpreter or game.
+
+Run `cargo test --release --locked -- --include-ignored` with `/usr/games/dfrotz` installed to test generated command sequences against an independent interpreter for both fixtures.
 
 ## Limits
 

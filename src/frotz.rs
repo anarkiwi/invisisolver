@@ -1,0 +1,110 @@
+//! Seeded RANDOM semantics for interoperability with dfrotz 2.54.
+pub fn configure(vm: &mut crate::Vm, seed: u32) {
+    vm.options.rand_seed = [seed, seed, 0, 0];
+    vm.random_override = Some(draw);
+}
+
+fn draw([initial, state, period, index]: &mut [u32; 4], range: i16) -> u16 {
+    if range <= 0 {
+        let seed = u32::from(range.unsigned_abs());
+        *period = if seed < 1000 { seed } else { 0 };
+        *index = 0;
+        *state = if seed == 0 { *initial } else { seed };
+        return 0;
+    }
+    let sample = if *period > 0 {
+        let n = *index;
+        *index = (n + 1) % *period;
+        n
+    } else {
+        *state = state.wrapping_mul(22_695_477).wrapping_add(1);
+        (*state >> 16) & 0x7fff
+    };
+    1 + (sample as u16) % (range as u16)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        io::Write,
+        process::{Command, Stdio},
+    };
+
+    #[test]
+    fn story_seed_and_restart() {
+        let mut stream = [1, 1, 0, 0];
+        let first = draw(&mut stream, 100);
+        assert_eq!(first, 47);
+        assert_eq!(draw(&mut stream, -3), 0);
+        assert_eq!([1, 2, 3, 1], std::array::from_fn(|_| draw(&mut stream, 10)));
+        assert_eq!(draw(&mut stream, 0), 0);
+        assert_eq!(draw(&mut stream, 100), first);
+        draw(&mut stream, -1000);
+        assert_eq!(stream, [1, 1000, 0, 0]);
+    }
+
+    fn replay(story: &str, path: Vec<String>, check: &str) -> String {
+        let mut child = Command::new("/usr/games/dfrotz")
+            .args(["-m", "-p", "-w", "200", "-s", "1", story])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        writeln!(
+            child.stdin.take().unwrap(),
+            "{}\n{check}\nquit\ny",
+            path.join("\n")
+        )
+        .unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success());
+        String::from_utf8(out.stdout).unwrap()
+    }
+
+    #[test]
+    #[ignore = "release CI with dfrotz"]
+    fn cross_interpreter_deposits() {
+        let file = "target/zork1.z3";
+        let route = crate::solve(
+            &std::fs::read(file).unwrap(),
+            crate::Goal::Deposit(3),
+            55,
+            1,
+            ["--explore", "--iw1", "--frotz"].map(String::from).into(),
+        )
+        .unwrap();
+        let output = replay(file, route, "score\nlook in case");
+        let case = output
+            .rsplit_once("Your collection of treasures consists of:")
+            .unwrap()
+            .1;
+        for item in ["painting", "jewel-encrusted egg", "leather bag of coins"] {
+            assert!(case.contains(item), "{case}");
+        }
+        assert!(case.contains("70 (total of 350 points)"));
+    }
+
+    #[test]
+    #[ignore = "release CI with dfrotz"]
+    fn cross_interpreter_delivery() {
+        let file = "target/suspended.z3";
+        let route = crate::solve(
+            &std::fs::read(file).unwrap(),
+            crate::Goal::parse("in=tres:Central Chamber;quart:Central Chamber").unwrap(),
+            8,
+            1,
+            ["--actors", "--iw1", "--frotz"].map(String::from).into(),
+        )
+        .unwrap();
+        let output = replay(file, route, "poet,look");
+        let room = output
+            .rsplit_once("Internal map reference -- Central Chamber")
+            .unwrap()
+            .1;
+        assert!(
+            room.contains("brain tres") && room.contains("brain quart"),
+            "{room}"
+        );
+    }
+}
