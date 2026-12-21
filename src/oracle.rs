@@ -2,6 +2,7 @@ mod fuzz;
 mod navigation;
 mod ordering;
 pub(crate) mod refine;
+mod selection;
 use crate::{Goal, Outcome, State, Vm, World, advance, machine, play, relations::Relations};
 use anyhow::{Result, bail, ensure};
 use rayon::prelude::*;
@@ -53,6 +54,8 @@ pub enum Mode<'a> {
     Fuzz,
     Navigate,
     Order,
+    Execute,
+    Select(String),
 }
 
 pub fn report(story: &[u8], spec: &str, script: &str, seed: u32, mode: Mode) -> Result<Value> {
@@ -69,6 +72,9 @@ pub fn report(story: &[u8], spec: &str, script: &str, seed: u32, mode: Mode) -> 
         _ => None,
     };
     let target = Target { goal, relations };
+    if matches!(mode, Mode::Execute) {
+        return selection::execute(story, &target, script, seed, &mut vm);
+    }
     let commands: Vec<_> = script
         .lines()
         .map(str::trim)
@@ -103,6 +109,9 @@ pub fn report(story: &[u8], spec: &str, script: &str, seed: u32, mode: Mode) -> 
         target.check(outcome) == Outcome::Hit,
         "walkthrough missed goal"
     );
+    if let Mode::Select(pool) = mode {
+        return selection::learn(story, &target, &states, &commands, seed, fresh, &pool);
+    }
     if matches!(mode, Mode::Order) {
         return ordering::report(story, &target, &states, &commands, seed, fresh);
     }
