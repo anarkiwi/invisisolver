@@ -1,0 +1,10 @@
+[package]
+name = "invisisolver"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+
+[dependencies]
+encrusted-heart = { path = ".deps/encrusted-heart" }
+rayon = "1"
+anyhow = "1"

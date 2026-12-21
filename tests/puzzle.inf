@@ -1,0 +1,36 @@
+Global location;
+Global score;
+Global turns;
+Object Hall "Signal Hall";
+Array line -> 80;
+Array tokens -> 34;
+
+[ Main signal command;
+    location = Hall;
+    score = 0;
+    turns = 0;
+    line->0 = 79;
+    tokens->0 = 8;
+    print "Type START to light a signal.^";
+    while (true) {
+        print "> ";
+        @sread line tokens;
+        if (tokens->1 ~= 1) continue;
+        command = (tokens->2) * 256 + tokens->3;
+        if (signal == 0) {
+            if (command ~= 'start') continue;
+            if (random(2) == 1) {
+                signal = 'left';
+                print "Left light.^";
+            } else {
+                signal = 'right';
+                print "Right light.^";
+            }
+        } else {
+            if (command ~= 'left' or 'right') continue;
+            if (command == signal) print "VICTORY^";
+            else print "Defeat.^";
+            quit;
+        }
+    }
+];
