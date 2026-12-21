@@ -27,6 +27,7 @@ A command forms one edge to a set of successor nodes. Starting at success with c
 
 * A header gives the pass, root, mode, depth and projected byte addresses (`live`).
 * Each execution records source, command, target, dynamic inputs and final writes as address/value pairs, branch PC and next PC pairs, and random PC/range/result triples. The `forced` list is the synthetic prefix for this turn. An empty prefix can still descend from a synthetic ancestor.
+* The `objects` field records [changes to links, attributes and property values](objects.md) across the turn.
 * Policy rows give node, chosen command, cost and outcomes in the successful pass. Nodes 0, 1, 2 and 3 mean success, terminal failure, depth cutoff and root respectively.
 
 The timed fixture requires two switches, two waits and an open command. Its possible draw sequences are [1], [2,1], [2,2] and [2,3]. The sixth command depends on the result. Omit `right` by passing `red blue wait open left` after the flags to see why a successful seed can lack a strong policy.

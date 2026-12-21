@@ -13,12 +13,13 @@ target/release/invisisolver target/suspended.z3 'in=tres:Poet;quart:Sensa' 6 1 -
 ```
 
 ```text
-invisisolver STORY --analyze [COMMAND ...]
+invisisolver STORY --analyze [--from=FILE] [--seeds=1,2,...] [--frotz] [COMMAND ...]
 invisisolver STORY GOAL DEPTH [LIVE_SEED [--world|--iw|--iw1|--iw2|--graph|--strong] [--compact|--symbolic|--causal] [--states=N] [--from=FILE] [--facts=FILE] [--zil|--explore|--actors] [--deps] [--frotz] [COMMAND ...]]
 ```
 
 - Use an output substring, an exact status room such as `room=Kitchen`, or a hexadecimal instruction address such as `@5ae0`.
 - Use `deposit=N` to collect and place N treasures in the Zork I trophy case. See [treasure search](docs/search.md#treasure-search) for assumptions.
+- Combine ownership, activation and location in `state=carry(lamp);on(lamp);at(Menhir Room)`. See [Zork II and object effects](docs/objects.md).
 - Use `in=object:parent` for a direct containment goal. Join simultaneous goals with `;` and quote the whole argument.
 - Without a generator or commands the solver tries individual ASCII dictionary entries. Quote commands and templates such as `'open *'`.
 - Use `--zil` for a compatible Infocom grammar, `--explore` for focused Zork I exploration or `--actors` for Suspended robot orders.

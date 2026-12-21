@@ -45,8 +45,12 @@ mod tests {
     }
 
     fn replay(story: &str, path: Vec<String>, check: &str) -> String {
+        replay_seed(story, path, check, 1)
+    }
+
+    fn replay_seed(story: &str, path: Vec<String>, check: &str, seed: u32) -> String {
         let mut child = Command::new("/usr/games/dfrotz")
-            .args(["-m", "-p", "-w", "200", "-s", "1", story])
+            .args(["-m", "-p", "-w", "200", "-s", &seed.to_string(), story])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -60,6 +64,31 @@ mod tests {
         let out = child.wait_with_output().unwrap();
         assert!(out.status.success());
         String::from_utf8(out.stdout).unwrap()
+    }
+
+    #[test]
+    #[ignore = "release CI with dfrotz"]
+    fn carousel() -> anyhow::Result<()> {
+        let file = "target/zork2.z3";
+        let story = std::fs::read(file)?;
+        let mut lengths = Vec::new();
+        for seed in [1, 2] {
+            let path = crate::solve(
+                &story,
+                crate::Goal::parse("state=carry(lamp);on(lamp);at(Menhir Room)")?,
+                16,
+                seed,
+                ["--graph", "--causal", "--explore", "--frotz"]
+                    .map(String::from)
+                    .into(),
+            )?;
+            lengths.push(path.len());
+            let output = replay_seed(file, path, "look\ninventory", seed);
+            let end = output.rsplit_once("Menhir Room").unwrap().1;
+            assert!(end.contains("You are carrying:\n  A lamp (providing light)"));
+        }
+        assert_ne!(lengths[0], lengths[1]);
+        Ok(())
     }
 
     #[test]

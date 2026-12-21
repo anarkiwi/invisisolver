@@ -1,7 +1,21 @@
 use crate::{Vm, actors, novelty::World};
 use anyhow::{Context, Result, ensure};
 
+#[derive(Clone, Copy)]
+pub struct Active {
+    pub id: u8,
+    mask: u32,
+}
+
+impl Active {
+    pub fn holds(self, mem: &[u8]) -> bool {
+        let at = crate::entry(mem, self.id);
+        u32::from_be_bytes(mem[at..at + 4].try_into().unwrap()) & self.mask != 0
+    }
+}
+
 pub struct Relations {
+    pub active: Vec<Active>,
     pub(crate) targets: Vec<(u8, u8)>,
     carriers: [bool; 256],
 }
@@ -26,10 +40,31 @@ impl Relations {
             Ok(id)
         };
         let mut targets = Vec::new();
+        let mut active = Vec::new();
+        let player = if !robots && spec.contains('(') {
+            crate::causal::player(story, vm)?
+        } else {
+            vm.find_yourself().map(|id| id as u8)
+        };
         for pair in spec.split(';') {
-            let (child, parent) = pair.split_once(':').context("expected in=object:parent")?;
-            let child = resolve(child)?;
-            let parent = resolve(parent)?;
+            let predicate = |kind: &str| pair.strip_prefix(kind)?.strip_suffix(')');
+            if let Some(name) = predicate("on(") {
+                let id = resolve(name)?;
+                let mask = crate::grammar::Grammar::parse(story, vm.entries())?.on_mask;
+                ensure!(mask != 0, "no activation attribute in grammar");
+                active.push(Active { id, mask });
+                continue;
+            }
+            let (child, parent) = if let Some(name) = predicate("carry(") {
+                (resolve(name)?, player.context("no player object")?)
+            } else if let Some(name) = predicate("at(") {
+                (player.context("no player object")?, resolve(name)?)
+            } else {
+                let (a, b) = pair
+                    .split_once(':')
+                    .context("expected object:parent, carry(...), at(...) or on(...)")?;
+                (resolve(a)?, resolve(b)?)
+            };
             ensure!(
                 child != parent && !targets.iter().any(|&(id, _)| id == child),
                 "invalid or repeated child"
@@ -41,14 +76,18 @@ impl Relations {
             for id in 1..=count {
                 carriers[id as usize] = actors::active(story, id);
             }
-        } else if let Some(player) = vm.find_yourself() {
+        } else if let Some(player) = player {
             carriers[player as usize] = true;
         }
-        Ok(Self { targets, carriers })
+        Ok(Self {
+            targets,
+            carriers,
+            active,
+        })
     }
 
     pub fn rank(&self, mem: &[u8]) -> (usize, usize) {
-        let mut matched = 0;
+        let mut matched = self.active.iter().filter(|a| a.holds(mem)).count();
         let mut held = 0;
         for &(child, dest) in &self.targets {
             let p = crate::parent(mem, child);
@@ -72,13 +111,16 @@ impl Relations {
                     },
                 ]
             })
+            .chain(self.active.iter().map(|a| u8::from(a.holds(mem))))
             .collect()
     }
 
     pub fn satisfied(&self, mem: &[u8]) -> bool {
-        self.targets
-            .iter()
-            .all(|&(child, parent)| crate::parent(mem, child) == parent)
+        self.active.iter().all(|a| a.holds(mem))
+            && self
+                .targets
+                .iter()
+                .all(|&(child, parent)| crate::parent(mem, child) == parent)
     }
 }
 

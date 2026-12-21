@@ -157,6 +157,7 @@ mod tests {
             ("zork1", 135, 267, 148),
             ("suspended", 104, 236, 119),
             ("planetfall", 104, 252, 138),
+            ("zork2", 135, 269, 148),
             ("zork3", 135, 267, 148),
         ] {
             let s = std::fs::read(format!("target/{name}.z3")).unwrap();
