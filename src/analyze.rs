@@ -12,8 +12,9 @@ pub fn report(story: &[u8], commands: &[String]) -> Result<Value> {
     let start = Instant::now();
     let mut vm = machine(story, 1);
     let tables = syntax::parse(story, vm.entries())?;
-    let mut result = syntax::report(&tables, vm.entries().len());
-    result["lifted"] = crate::lift::report(&vm, story, &tables.actions);
+    let mut result = crate::causal::handlers(story, &vm, &tables);
+    result["objects"] = crate::causal::objects(story, &vm, &tables.directions)?;
+
     let mut handlers = HashMap::<usize, Vec<usize>>::new();
     for (id, &routine) in tables.actions.iter().enumerate() {
         handlers.entry(routine).or_default().push(id);

@@ -20,7 +20,7 @@ impl Progress {
 const TVALUE: u8 = 12;
 
 pub struct Treasures {
-    case: u8,
+    pub(crate) case: u8,
     player: u8,
     pub items: Vec<u8>,
     placed: Vec<u8>,

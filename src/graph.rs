@@ -165,7 +165,7 @@ fn mark_objects(mem: &[u8], live: &mut [bool]) -> Result<()> {
 pub fn build(
     search: &mut Search,
     start: &State,
-    depth: usize,
+    limit: usize,
     strong: bool,
     path: Option<&str>,
     compact: bool,
@@ -188,7 +188,13 @@ pub fn build(
     let mut reused = 0usize;
     let mut runs = 0usize;
     let mut pass = 0;
+    let mut depth = if search.causal.is_some() && search.treasures.is_some() {
+        1
+    } else {
+        limit
+    };
     'refine: loop {
+        let mut next_depth = usize::MAX;
         pass += 1;
         let mut projection = Projection {
             bytes: live
@@ -201,7 +207,7 @@ pub fn build(
             writeln!(
                 out,
                 "{}",
-                json!({"pass":pass,"root":ROOT,"strong":strong,"depth":depth,"live":projection.bytes})
+                json!({"pass":pass,"root":ROOT,"causal":search.causal.is_some(),"strong":strong,"depth":depth,"live":projection.bytes})
             )?;
         }
         let mut differs = vec![false; live.len()];
@@ -228,11 +234,17 @@ pub fn build(
                 }
             }
             let mut jobs = frontier.iter().enumerate().flat_map(|(i, s)| {
-                search
-                    .generator
-                    .commands(s)
-                    .into_iter()
-                    .map(move |cmd| (i, cmd))
+                let mut commands = search.generator.commands(s);
+                if let Some(plan) = &search.causal {
+                    let deferred = plan.select(
+                        &search.generator,
+                        &s.memory,
+                        depth - level + 1,
+                        &mut commands,
+                    );
+                    next_depth = next_depth.min(deferred.saturating_add(level - 1));
+                }
+                commands.into_iter().map(move |cmd| (i, cmd))
             });
             let workers = search.workers.len();
             let mut positions = Vec::new();
@@ -401,6 +413,9 @@ pub fn build(
                     edges.swap(edge_base + i, edge_base + j);
                 }
             }
+            if level == depth && edges.len() > edge_base {
+                next_depth = next_depth.min(depth.saturating_add(1));
+            }
             first = end;
             eprintln!(
                 "graph pass={pass} depth={level}/{depth} inputs={} nodes={} edges={} joins={joined} synthetic={synthetic} executions={runs} reused={reused} {:.0} runs/s",
@@ -494,6 +509,15 @@ pub fn build(
         }
         if let Some(out) = &mut log {
             out.flush()?;
+        }
+        if next_depth != usize::MAX && next_depth <= limit && next_depth > depth {
+            depth = next_depth;
+            continue 'refine;
+        }
+        if search.causal.take().is_some() {
+            depth = limit;
+            eprintln!("causal proposals exhausted, retrying with all generated commands");
+            continue 'refine;
         }
         bail!("no winning policy within {depth} moves for the modeled commands and outcomes")
     }
