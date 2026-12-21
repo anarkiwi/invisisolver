@@ -64,6 +64,70 @@ mod tests {
 
     #[test]
     #[ignore = "release CI with dfrotz"]
+    fn royal_puzzle_exit() -> anyhow::Result<()> {
+        let file = "target/zork3.z3";
+        let commands = [
+            "--graph",
+            "--symbolic",
+            "--from=tests/royal.txt",
+            "--frotz",
+            "--states=100000",
+            "n",
+            "ne",
+            "e",
+            "se",
+            "s",
+            "sw",
+            "w",
+            "nw",
+            "push east wall",
+            "push south wall",
+            "push west wall",
+            "push north wall",
+            "get book",
+            "put book in slot",
+        ];
+        let path = crate::solve(
+            &std::fs::read(file)?,
+            crate::Goal::parse("room=Side Room")?,
+            11,
+            1,
+            commands.map(String::from).into(),
+        )?;
+        let prefix = std::fs::read_to_string("tests/royal.txt")?;
+        let transcript = prefix.lines().map(String::from).chain(path).collect();
+        let output = replay(file, transcript, "look");
+        let (_, after) = output
+            .split_once("Royal Puzzle Exit Fee Paid")
+            .expect("exit fee");
+        assert!(after.contains("Side Room"));
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "release CI with dfrotz"]
+    fn timed_pod() -> anyhow::Result<()> {
+        let file = "target/planetfall.z3";
+        let path = crate::solve(
+            &std::fs::read(file)?,
+            crate::Goal::parse("room=Escape Pod")?,
+            12,
+            1,
+            ["--graph", "--causal", "--explore", "--frotz"]
+                .map(String::from)
+                .into(),
+        )?;
+        assert!(path.iter().any(|c| c == "z" || c == "wait"));
+        let output = replay(file, path, "look");
+        let (_, after) = output
+            .split_once("door to port slides open")
+            .expect("timed door");
+        assert!(after.contains("Escape Pod"));
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "release CI with dfrotz"]
     fn cross_interpreter_deposits() {
         let file = "target/zork1.z3";
         let route = crate::solve(

@@ -46,12 +46,13 @@ pub struct Grammar {
     forms: Vec<Form>,
     pub(crate) nouns: Vec<Vec<String>>,
     objects: usize,
+    locals: Option<u8>,
 }
 
 impl Grammar {
     pub fn parse(s: &[u8], entries: &HashMap<String, usize>) -> Result<Self> {
         let t = crate::syntax::parse(s, entries)?;
-        let directions = t
+        let directions: BTreeMap<u8, String> = t
             .directions
             .into_iter()
             .map(|(code, names)| (code, names[0].to_owned()))
@@ -97,10 +98,40 @@ impl Grammar {
             end > objects && end <= s.len() && (end - objects).is_multiple_of(9),
             "invalid V3 object table"
         );
+        let mut noun_fields = 0u32;
+        let mut invalid = 0u32;
+        let mut local_fields = u32::MAX;
+        for entry in (objects..end).step_by(9) {
+            for (p, data) in properties(s, entry) {
+                let (pairs, tail) = data.as_chunks::<2>();
+                if tail.is_empty() && pairs.iter().all(|v| words.contains_key(&word(v, 0))) {
+                    noun_fields |= 1 << p;
+                } else {
+                    invalid |= 1 << p;
+                }
+                if directions.contains_key(&p)
+                    && let [_, door, _, _, _] = data
+                {
+                    let mut possible = 0u32;
+                    for (q, items) in properties(s, entry) {
+                        if !directions.contains_key(&q) && items.contains(door) {
+                            possible |= 1 << q;
+                        }
+                    }
+                    local_fields &= possible;
+                }
+            }
+        }
+        let noun_fields = noun_fields & !invalid;
+        ensure!(noun_fields.is_power_of_two(), "ambiguous ZIL noun property");
+        let synonyms = noun_fields.trailing_zeros() as u8;
+        let locals = local_fields
+            .is_power_of_two()
+            .then(|| local_fields.trailing_zeros() as u8);
         let mut nouns = vec![Vec::new()];
         for entry in (objects..end).step_by(9) {
             let noun = properties(s, entry)
-                .filter(|(id, _)| *id == 18)
+                .filter(|(id, _)| *id == synonyms)
                 .flat_map(|(_, data)| data.as_chunks::<2>().0.iter())
                 .filter_map(|w| words.get(&word(w, 0)).map(|s| (*s).clone()))
                 .collect();
@@ -127,6 +158,7 @@ impl Grammar {
             forms,
             nouns,
             objects,
+            locals,
         })
     }
 
@@ -140,7 +172,7 @@ impl Grammar {
         let mut actions = Vec::new();
         let mut local = &[][..];
         for (id, value) in properties(mem, entry(room)) {
-            if id == 5 {
+            if Some(id) == self.locals {
                 local = value;
             }
             if let Some(dir) = self.directions.get(&id) {

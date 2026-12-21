@@ -177,6 +177,7 @@ enum Mode {
 }
 
 struct Search {
+    state_limit: usize,
     causal: Option<causal::Plan>,
     generator: Generator,
     relations: Option<relations::Relations>,
@@ -396,7 +397,7 @@ impl Search {
                             if self.mode == Mode::Iterated && mode == Mode::WidthOne {
                                 learned.insert(action.clone());
                             }
-                            ensure!(nodes.len() < 50_000, "state budget exceeded");
+                            ensure!(nodes.len() < self.state_limit, "state budget exceeded");
                             queue.entry(priority).or_default().push(nodes.len());
                             nodes.push(Node {
                                 state,
@@ -425,7 +426,9 @@ fn solve(
     let mut compact = false;
     let mut symbolic = false;
     let mut guided = false;
+    let mut state_limit = 50_000;
     let mut facts = None;
+    let mut prefix = None;
     let mut frotz = false;
     let mut trace = false;
     let mut templates = commands.as_slice();
@@ -436,6 +439,11 @@ fn solve(
                     graph_mode.replace(flag == "--strong").is_none(),
                     "choose one graph mode"
                 );
+            }
+            flag if flag.starts_with("--from=") => prefix = flag.strip_prefix("--from="),
+            flag if flag.starts_with("--states=") => {
+                state_limit = flag["--states=".len()..].parse()?;
+                ensure!(state_limit > 0, "state limit must be positive");
             }
             flag if flag.starts_with("--facts=") => facts = flag.strip_prefix("--facts="),
             "--compact" => compact = true,
@@ -478,8 +486,41 @@ fn solve(
     };
     let mut live = make(seed);
     let mut expected = make(1);
-    let mut actual = advance(&mut live, &goal, true)?;
-    let mut predicted = if graph_mode.is_some() {
+    let mut actual = if let Some(path) = prefix {
+        let text = fs::read_to_string(path)?;
+        let cmds = text
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+            .collect::<Vec<_>>();
+        ensure!(!cmds.is_empty(), "empty command prefix");
+        let start = Instant::now();
+        let neutral = Goal::Pc(usize::MAX);
+        let mut current = advance(&mut live, &neutral, false)?;
+        for (index, cmd) in cmds.iter().enumerate() {
+            let Outcome::Next(state) = current else {
+                bail!("prefix ended before command {}", index + 1)
+            };
+            let last = index + 1 == cmds.len();
+            current = play(
+                &mut live,
+                &state,
+                cmd,
+                if last { &goal } else { &neutral },
+                last,
+            )?;
+        }
+        eprintln!(
+            "prefix={0}/{0} {1:.0} moves/s",
+            cmds.len(),
+            cmds.len() as f64 / start.elapsed().as_secs_f64()
+        );
+        current
+    } else {
+        advance(&mut live, &goal, true)?
+    };
+    let mut predicted = if prefix.is_some() {
+        actual.clone()
+    } else if graph_mode.is_some() {
         Outcome::End
     } else {
         advance(&mut expected, &goal, false)?
@@ -495,10 +536,7 @@ fn solve(
         .then(|| grammar::Grammar::parse(story, live.entries()))
         .transpose()?;
     let expedition = if generator == Some("--explore") {
-        Some(
-            live.find_yourself()
-                .ok_or_else(|| anyhow::anyhow!("no player object"))? as u8,
-        )
+        Some(causal::player(story, &live)?.ok_or_else(|| anyhow::anyhow!("no player object"))?)
     } else {
         None
     };
@@ -538,6 +576,7 @@ fn solve(
         None
     };
     let mut search = Search {
+        state_limit,
         causal: None,
         generator: Generator {
             actors,
@@ -637,7 +676,7 @@ fn solve(
 fn run(args: &[String]) -> Result<Vec<String>> {
     ensure!(
         args.len() >= 3,
-        "usage: invisisolver STORY GOAL DEPTH [LIVE_SEED [--world|--iw|--iw1|--iw2|--graph|--strong] [--compact|--symbolic|--causal] [--facts=FILE] [--zil|--explore|--actors] [--deps] [--frotz] [COMMAND ...]]"
+        "usage: invisisolver STORY GOAL DEPTH [LIVE_SEED [--world|--iw|--iw1|--iw2|--graph|--strong] [--compact|--symbolic|--causal] [--states=N] [--from=FILE] [--facts=FILE] [--zil|--explore|--actors] [--deps] [--frotz] [COMMAND ...]]"
     );
     solve(
         &fs::read(&args[0])?,

@@ -21,7 +21,7 @@ struct Producer {
     action: u8,
     arity: u8,
     direct: u8,
-    destination: u8,
+    destination: lift::Destination,
     template: String,
 }
 
@@ -44,13 +44,46 @@ fn producers(tables: &syntax::Tables<'_>, analysis: &lift::Analysis) -> Vec<Prod
     result
 }
 
+pub fn player(story: &[u8], vm: &Vm) -> Result<Option<u8>> {
+    let tables = syntax::parse(story, vm.entries())?;
+    let pickups = tables
+        .rows
+        .iter()
+        .filter(|(verb, row)| row[0] == 1 && row[1] == 0 && tables.verbs[verb].contains(&"get"))
+        .map(|(_, row)| tables.actions[row[7] as usize])
+        .collect::<Vec<_>>();
+    let lifted = lift::analyze(vm, story, &pickups);
+    let count = World::read(story)?.objects.len() / 9;
+    let literals = pickups
+        .into_iter()
+        .flat_map(|pc| lifted.insertions(pc))
+        .filter_map(|(_, dest)| match dest {
+            lift::Destination::Object(id) if id != 0 && usize::from(id) <= count => Some(id),
+            _ => None,
+        })
+        .collect::<HashSet<_>>();
+    if literals.len() == 1 {
+        return Ok(literals.into_iter().next());
+    }
+    Ok(vm.find_yourself().map(|v| v as u8))
+}
+
 pub fn handlers(story: &[u8], vm: &Vm, tables: &syntax::Tables<'_>) -> Value {
     let analysis = lift::analyze(vm, story, &tables.actions);
     let mut report = syntax::report(tables, vm.entries().len());
     report["lifted"] = analysis.report();
-    let insertions = producers(tables, &analysis).into_iter().map(|p| {
-        json!({"action":p.action,"source_global":p.direct,"destination_global":p.destination,"template":p.template})
-    }).collect();
+    let insertions = producers(tables, &analysis)
+        .into_iter()
+        .map(|p| {
+            let mut fact =
+                json!({"action":p.action,"source_global":p.direct,"template":p.template});
+            match p.destination {
+                lift::Destination::Global(i) => fact["destination_global"] = json!(i),
+                lift::Destination::Object(id) => fact["destination_object"] = json!(id),
+            }
+            fact
+        })
+        .collect();
     report["insertions"] = Value::Array(insertions);
     report
 }
@@ -69,6 +102,8 @@ pub struct Plan {
     take: Vec<String>,
     put: Vec<String>,
     deposit: bool,
+    wait: Option<String>,
+    waiting: bool,
 }
 
 impl Plan {
@@ -184,7 +219,13 @@ impl Plan {
             take.len(),
             put.len()
         );
+        let wait = tables.rows.iter().find_map(|&(verb, row)| {
+            (row[0] == 0 && tables.verbs[&verb].contains(&"wait"))
+                .then(|| tables.verbs[&verb][0].to_owned())
+        });
         Ok(Some(Self {
+            wait,
+            waiting: false,
             exits,
             distance,
             actors,
@@ -193,6 +234,14 @@ impl Plan {
             put,
             deposit,
         }))
+    }
+
+    pub fn allow_wait(&mut self) -> bool {
+        if self.waiting || self.wait.is_none() || self.actors.values().any(|p| !p.is_empty()) {
+            return false;
+        }
+        self.waiting = true;
+        true
     }
 
     fn location(&self, mem: &[u8], mut id: u8) -> Option<u8> {
@@ -299,6 +348,12 @@ impl Plan {
             }
         }
         commands.retain(|cmd| wanted.contains(cmd));
+        if self.waiting
+            && let Some(wait) = &self.wait
+            && !commands.contains(wait)
+        {
+            commands.push(wait.clone());
+        }
         deferred
     }
 }
@@ -316,6 +371,20 @@ mod tests {
             .map(String::from)
             .collect();
         solve(&story, Goal::parse(goal)?, depth, 1, commands)
+    }
+
+    #[test]
+    fn literal_carrier_and_nested_pickup() -> Result<()> {
+        let flags = ["--graph", "--explore"];
+        assert_eq!(
+            route("planetfall", "in=ID card:player", 1, &flags)?,
+            ["get card"]
+        );
+        assert_eq!(
+            route("planetfall", "room=Deck Eight", 2, &flags)?,
+            ["u", "u"]
+        );
+        Ok(())
     }
 
     #[test]

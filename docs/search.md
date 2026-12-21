@@ -2,7 +2,7 @@
 
 ## Shared object goals
 
-Both games use the V3 object tree. The solver checks `in=object:parent` against the current direct parent at each prompt. Multiple clauses separated by semicolons must hold at the same time. Names are case insensitive and ambiguous references are rejected. The search treats a change of carrier or a move by a carrier as a new context for novelty. It favors states satisfying more clauses, then states with more requested objects in hand.
+The fixtures use the V3 object tree. The solver checks `in=object:parent` against the current direct parent at each prompt. Multiple clauses separated by semicolons must hold at the same time. Names are case insensitive and ambiguous references are rejected. The search treats a change of carrier or a move by a carrier as a new context for novelty. It favors states satisfying more clauses, then states with more requested objects in hand.
 
 ```sh
 tests/fixtures.sh
@@ -84,6 +84,6 @@ Run `cargo test --release --locked -- --include-ignored` with `/usr/games/dfrotz
 ## Limits
 
 - Only line-input V3 stories are supported. Save, restore, character input and quit terminate a branch. Use trusted files because malformed stories or unsupported opcodes may panic in the interpreter.
-- Each execution interval allows one million instructions. Search retains up to 50,000 states per plan. Memory usage scales with dynamic memory size times retained states. Exact search distinguishes input buffers and timers, so branching grows quickly.
+- Each execution interval allows one million instructions. Search defaults to 50,000 states per plan. Set `--states=N` to change this limit. Memory usage scales with dynamic memory size times retained states. Exact search distinguishes input buffers and timers, so branching grows quickly.
 - `--world` assumes global zero holds the room and the first object's property pointer follows the last V3 object entry. It ignores properties, other globals, stack, timers and RNG. It can discard necessary actions. The randomized test puzzle demonstrates this failure.
 - Templates substitute the same dictionary word for every asterisk. Victory recognition requires a user-supplied goal.

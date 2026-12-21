@@ -147,16 +147,22 @@ impl Effects {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Destination {
+    Global(u8),
+    Object(u8),
+}
+
 pub struct Analysis {
     entries: Vec<usize>,
     code: BTreeMap<usize, Value>,
     callees: BTreeMap<usize, BTreeSet<usize>>,
     effects: BTreeMap<usize, Effects>,
-    inserts: BTreeMap<usize, (u8, u8)>,
+    inserts: BTreeMap<usize, (u8, Destination)>,
 }
 
 impl Analysis {
-    pub fn insertions(&self, handler: usize) -> impl Iterator<Item = (u8, u8)> + '_ {
+    pub fn insertions(&self, handler: usize) -> impl Iterator<Item = (u8, Destination)> + '_ {
         self.effects[&handler]
             .moves
             .iter()
@@ -195,12 +201,18 @@ pub fn analyze(vm: &Vm, story: &[u8], handlers: &[usize]) -> Analysis {
                 continue;
             }
             let i = vm.decode_instruction(pc);
-            if let (OP2_14, [Operand::Variable(a), Operand::Variable(b)]) =
-                (i.opcode, i.operands.as_slice())
+            if let (OP2_14, [Operand::Variable(a), target]) = (i.opcode, i.operands.as_slice())
                 && *a >= 16
-                && *b >= 16
             {
-                inserts.insert(pc, (*a - 16, *b - 16));
+                let dest = match *target {
+                    Operand::Variable(b) if b >= 16 => Some(Destination::Global(b - 16)),
+                    Operand::Small(b) => Some(Destination::Object(b)),
+                    Operand::Large(b) => u8::try_from(b).ok().map(Destination::Object),
+                    _ => None,
+                };
+                if let Some(dest) = dest {
+                    inserts.insert(pc, (*a - 16, dest));
+                }
             }
             let t = transition(&i, &mut work, story);
             if let Some(call) = t.get("call") {
