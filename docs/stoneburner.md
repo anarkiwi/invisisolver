@@ -60,6 +60,26 @@ A nomination needs a gain with no required losses. Check both suites. CI compare
 
 On the checked-in cases, the object-only key loses all three synthetic goals. Adding globals recovers the switches and clock. Preserving the VM frames also recovers the signal saved in a local variable. Against exact search, the resulting `world-globals` policy keeps all five verified route lengths and reduces executed probes on the timed lock from 186 to 168. Both navigation cases tie. These are development results. The default remains exact.
 
+## Triage a missed Zork I ending
+
+The [victory search](victory.md) generates commands from the story. Use the development adapter to compare retained-state limits on the same build. For a revision comparison use the same `victory-N` twice with `--baseline-solver`. Both binaries must emit victory triage data.
+
+```sh
+python tools/study.py target/barrow tests/study-victory.json victory-5000 victory-50000 \
+  --protect-work >target/barrow.json
+study=$(jq -er .study target/barrow.json)
+arm=$(jq -er .candidate target/barrow/victory-50000/comparison.json)
+stoneburner --db target/barrow/study.sqlite explain "$study" "$arm" --coordinate barrow score_gap
+jq '.measurements.barrow' target/barrow/victory-50000/evidence.json
+```
+
+Each arm uses release 119, dfrotz seed 1 and two Rayon workers to fix batch size. The executable digest binds the command generator and order. The frozen plan records the story digest, ending, worker count and limits. Keep the evidence private. Confirmation is disabled for this single-story workflow.
+
+* Check `search.triage.stop` first. A `budget` stop means a fresh successor could not be retained. A `frontier` stop means no queued states remain. Only a replayed `goal` counts as solved.
+* `score_gap` subtracts the replayed score from the decoded victory threshold. `deposited` counts treasure IDs in the case on that route. For a win both describe the prompt before the ending command. `rooms` counts distinct room IDs across all retained states including the root.
+* `turns` counts ordered probes. Each retains a non-root state, fails width-one novelty (`novelty_pruned`), loses cumulative base points (`point_losses`), ends without the goal (`terminal`), or triggers the goal or budget stop. `executed` includes the rest of the parallel batch. `since_gain` counts ordered probes since the last strict score improvement, or all probes if none improved. The best score is observed before novelty and capacity checks.
+* These diagnostic coordinates remain visible on misses. Counts depend on the limit. A high rejection count alone cannot identify a discarded winning route. Only solved cases on both sides get route length and work deltas. Partial gains cannot earn a nomination.
+
 ## Confirm a nomination
 
 The bundled suites are development evidence. Reserve genuinely independent stories and keep their output private. The coordinator can run the following once for a nominated candidate with a gain on the chosen primary metric. Set `SEALED_SUITE` to the independent manifest and `PRIVATE_OUT` to a new directory.
