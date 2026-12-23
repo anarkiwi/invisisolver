@@ -14,6 +14,7 @@ python -m pip install -r requirements.txt
 | Input | Run | Primary evidence |
 |---|---|---|
 | Fixed commands | [Literal policies](evaluation.md) | Fresh replay, route length and executed probes |
+| Story-only finite rules and fixed terminal queries | [Timed search](budget.md) | Verified traces and offline solution progress |
 | Generated actions and goal fixtures | [Planner studies](planning.md) | Progress across individual and joint goals |
 | Demonstration-derived operators | [Assisted IR panel](ir-panel.md) | Retained operators and full-game replay |
 | Exported IR panel models | [Ordering constraints](constraint-ablation.md) | Supplied prerequisites and scheduling work |

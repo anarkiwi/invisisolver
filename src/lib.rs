@@ -1,5 +1,6 @@
 mod actors;
 mod analyze;
+mod budget;
 mod causal;
 pub mod debug;
 mod delta;
@@ -911,6 +912,11 @@ pub fn cli() -> Result<()> {
 }
 
 fn solver_cli(args: &[String]) -> Result<()> {
+    if let [file, flag, rest @ ..] = args
+        && flag == "--budget-search"
+    {
+        return budget::run(&fs::read(file)?, rest);
+    }
     if let [file, flag, rest @ ..] = args
         && matches!(
             flag.as_str(),
