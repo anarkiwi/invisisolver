@@ -2,6 +2,8 @@
 
 import argparse
 import json
+import os
+import re
 import subprocess
 from contextlib import closing
 from functools import partial
@@ -12,6 +14,18 @@ from stoneburner import bundle, exact_bundle
 from stoneburner.contract import decode, digest, encode
 from stoneburner.ledger import Ledger
 from tqdm import tqdm
+
+TRIAGE = {
+    "score_gap": "min",
+    "deposited": "max",
+    "rooms": "max",
+    "since_gain": "min",
+    "novelty_pruned": "min",
+    "point_losses": "min",
+    "terminal": "min",
+    "retained": "min",
+    "turns": "min",
+}
 
 
 def freeze(args):
@@ -34,6 +48,12 @@ def freeze(args):
         "length": "required",
         "executed": "required" if args.protect_work else "diagnostic",
     }
+    victory = args.policies[0].startswith("victory-")
+    diagnostics = TRIAGE if victory else {}
+    if victory:
+        if args.confirm_from or any(case["seed"] != 1 for case in cases):
+            raise ValueError("victory requires development mode and seed 1")
+        roles.update(dict.fromkeys(diagnostics, "diagnostic"))
     return {
         "project": "invisisolver",
         "scope": "confirmation" if args.confirm_from else "development",
@@ -41,13 +61,15 @@ def freeze(args):
         "protocol": {
             "evaluator": build,
             "baseline": reference,
-            "adapter": "single-policy/v3",
+            "adapter": "victory/v1" if victory else "single-policy/v3",
+            **({"rayon_threads": 2} if victory else {}),
             "pystoneburner": version("pystoneburner"),
             "stoneburner_censored_v1": True,
             "stoneburner_exact_v1": {
                 "solved": "max",
                 "length": "min",
                 "executed": "min",
+                **diagnostics,
             },
             "stoneburner_paired_v1": {"length": "solved", "executed": "solved"},
         },
@@ -89,6 +111,50 @@ def score(case, story, policy, arm):
     return {"solved": 1, "length": length, "executed": arm["executed"]}
 
 
+def victory_score(case, story, policy, arm):
+    """Check the ordered search partition independently of speculative batch work."""
+    search = arm["search"]
+    stats = search["triage"]
+    limit = int(policy.removeprefix("victory-"))
+    if (
+        search["story_sha256"],
+        search["seed"],
+        search["state_limit"],
+        arm["ending"]["text"],
+    ) != (story, case["seed"], limit, case["goal"]):
+        raise ValueError("wrong victory inputs")
+    stop = stats["stop"]
+    won = search["won"]
+    turns = stats["turns"]
+    rejected = sum(stats[key] for key in ("novelty_pruned", "point_losses", "terminal"))
+    if (
+        stop not in {"goal", "budget", "frontier"}
+        or won is not (stop == "goal")
+        or not 1 <= stats["rooms"] <= stats["retained"] <= limit
+        or (stop == "budget" and stats["retained"] != limit)
+    ):
+        raise ValueError("inconsistent victory stop")
+    if (
+        not 0 <= stats["last_gain"] <= turns <= stats["executed"]
+        or turns != stats["retained"] - 1 + rejected + (stop != "frontier")
+        or any(stats[k] < 0 for k in ("novelty_pruned", "point_losses", "terminal"))
+    ):
+        raise ValueError("inconsistent probe counts")
+    if not 0 <= search["score"] <= arm["score"] == arm["sources"]["total"] or (
+        won and not search["commands"]
+    ):
+        raise ValueError("inconsistent victory report")
+    return {
+        "solved": int(won),
+        "length": len(search["commands"]) if won else None,
+        "executed": stats["executed"],
+        "score_gap": arm["score"] - search["score"],
+        "deposited": len(search["deposited"]),
+        "since_gain": turns - stats["last_gain"],
+        **{key: stats[key] for key in TRIAGE if key in stats},
+    }
+
+
 def identities(plan, policies):
     """Bind both strategies to the binaries that executed them."""
     baseline, candidate = policies
@@ -96,8 +162,17 @@ def identities(plan, policies):
     return f"{protocol['baseline']}/{baseline}", f"{protocol['evaluator']}/{candidate}"
 
 
+LITERAL_FIELDS = {
+    "solved": ("stop", "results"),
+    "length": ("verified_length", "results"),
+    "executed": ("stop", "turns", "executed"),
+}
+
+
 def export(directory, plan, policies, report):
     """Attach only the relevant native witnesses to each exact comparison."""
+    victory = plan["protocol"]["adapter"] == "victory/v1"
+    scorer = victory_score if victory else score
     measurements = {}
     pointers = {}
     for index, (case, row) in enumerate(
@@ -106,21 +181,17 @@ def export(directory, plan, policies, report):
         name = case["name"]
         if case != row["case"]:
             raise ValueError(f"case mismatch for {name}")
-        arms = ("leader", "candidate")
         paired = [
-            score(case, plan["stories"][name], policy, row[side])
-            for side, policy in zip(arms, policies, strict=True)
+            scorer(case, plan["stories"][name], policy, row[side])
+            for side, policy in zip(("leader", "candidate"), policies, strict=True)
         ]
         measurements[name] = {}
-        for key, fields in (
-            ("solved", ("stop", "results")),
-            ("length", ("verified_length", "results")),
-            ("executed", ("stop", "turns", "executed")),
-        ):
+        for key in paired[0]:
+            fields = ("search", "score") if victory else LITERAL_FIELDS[key]
             measurements[name][key] = [arm[key] for arm in paired]
             pointers[name, key] = [
                 f"/native/cases/{index}/{side}/{field}"
-                for side in arms
+                for side in ("leader", "candidate")
                 for field in fields
             ]
     exact_bundle(
@@ -134,11 +205,27 @@ def export(directory, plan, policies, report):
     )
 
 
-def measure(binary, expected, suite, policy):
+def measure(binary, expected, suite, policy, plan):
     """Collect one independently replayed policy without native scoring."""
-    rows = decode(subprocess.check_output([binary, "--evaluate", suite, policy]))[
-        "cases"
-    ]
+    if plan["protocol"]["adapter"] == "victory/v1":
+        rows = []
+        for case in plan["cases"]:
+            command = [
+                binary,
+                case["story"],
+                "--victory",
+                case["goal"],
+                policy.removeprefix("victory-"),
+            ]
+            env = dict(
+                os.environ, RAYON_NUM_THREADS=str(plan["protocol"]["rayon_threads"])
+            )
+            report = decode(subprocess.check_output(command, env=env))
+            rows.append({"case": case, "result": report})
+    else:
+        rows = decode(subprocess.check_output([binary, "--evaluate", suite, policy]))[
+            "cases"
+        ]
     if digest(binary.read_bytes()) != expected:
         raise ValueError("solver executable changed during study")
     return rows
@@ -156,8 +243,9 @@ def evaluate(args, plan, candidate, record):
             protocol["baseline"],
             suite,
             policies[0],
+            plan,
         )
-        trial = measure(args.solver, protocol["evaluator"], suite, candidate)
+        trial = measure(args.solver, protocol["evaluator"], suite, candidate, plan)
         report = {"cases": []}
         for left, right in zip(leader, trial, strict=True):
             if left["case"] != right["case"]:
@@ -259,7 +347,7 @@ def main(argv=None):
     parser.add_argument(
         "policies",
         nargs="+",
-        choices=("exact", "world", "world-globals", "edges", "globals", "all"),
+        help="literal policies or victory-N retained state budgets",
     )
     parser.add_argument(
         "--solver", type=Path, default=Path("target/release/invisisolver")
@@ -290,6 +378,11 @@ def main(argv=None):
         parser.error("--primary requires --confirm-from")
     if len(args.policies) < 2:
         parser.error("supply a baseline and at least one candidate")
+    literal = {"exact", "world", "world-globals", "edges", "globals", "all"}
+    if not set(args.policies) <= literal and not all(
+        re.fullmatch(r"victory-[1-9][0-9]*", p) for p in args.policies
+    ):
+        parser.error("use literal policies or victory-N throughout")
     print(json.dumps(run(args), sort_keys=True))
 
 

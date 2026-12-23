@@ -343,6 +343,11 @@ impl Search {
 
         let mut tried = 0;
         let mut rooms = HashSet::new();
+        if objective.is_some()
+            && let Some(world) = &root
+        {
+            rooms.insert(world.room);
+        }
         let workers = self.workers.len();
         while let Some(((_, _, Reverse(level)), parents)) = queue.pop_last() {
             let frontier = parents
@@ -406,6 +411,11 @@ impl Search {
                 {
                     let mut parent = parents[index];
                     let result = result?;
+                    if let Some(o) = objective.as_deref_mut() {
+                        o.triage.executed = tried;
+                        o.triage.turns += 1;
+                        o.triage.terminal += usize::from(matches!(result, Outcome::End));
+                    }
                     let progress = match &result {
                         Outcome::Next(s) => self.progress(s),
                         _ => Progress::default(),
@@ -413,6 +423,9 @@ impl Search {
                     if matches!(result, Outcome::Hit)
                         || matches!(&result,Outcome::Next(s) if self.complete(&progress,s))
                     {
+                        if let Some(o) = objective.as_deref_mut() {
+                            o.triage.stop = "goal";
+                        }
                         if let Some(w) = work {
                             w.turns = tried - n + i + 1;
                         }
@@ -431,6 +444,9 @@ impl Search {
                             .as_ref()
                             .is_some_and(|r| r.loses_points(&nodes[parent].state, &state))
                         {
+                            if let Some(o) = objective.as_deref_mut() {
+                                o.triage.point_losses += 1;
+                            }
                             continue;
                         }
                         let priority = if root.is_some() {
@@ -459,7 +475,15 @@ impl Search {
                             None => seen.insert(key(&state, mode, &self.offsets)?),
                         };
                         if fresh {
-                            let room = if self.generator.expedition.is_some() {
+                            if let Some(o) = objective.as_deref_mut() {
+                                if nodes.len() >= self.state_limit {
+                                    o.triage.stop = "budget";
+                                    return Ok(None);
+                                }
+                                o.triage.retained += 1;
+                            }
+                            let room = if objective.is_some() || self.generator.expedition.is_some()
+                            {
                                 Some(World::read(&state.memory)?.room)
                             } else {
                                 None
@@ -467,6 +491,9 @@ impl Search {
                             if let Some(room) = room
                                 && rooms.insert(room)
                             {
+                                if let Some(o) = objective.as_deref_mut() {
+                                    o.triage.rooms = rooms.len();
+                                }
                                 eprintln!(
                                     "discovered room={room} {:?} depth={level}",
                                     self.workers[0].get_object_name(room)
@@ -475,15 +502,14 @@ impl Search {
                             if self.mode == Mode::Iterated && mode == Mode::WidthOne {
                                 learned.insert(action.clone());
                             }
-                            if objective.is_some() && nodes.len() >= self.state_limit {
-                                return Ok(None);
-                            }
                             ensure!(nodes.len() < self.state_limit, "state budget exceeded");
                             queue.entry(priority).or_default().push(nodes.len());
                             nodes.push(Node {
                                 state,
                                 parent: Some((parent, action)),
                             });
+                        } else if let Some(o) = objective.as_deref_mut() {
+                            o.triage.novelty_pruned += 1;
                         }
                     }
                 }

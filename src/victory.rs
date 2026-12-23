@@ -7,6 +7,7 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use encrusted_heart::instruction::{Instruction, Opcode::*, Operand::*};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -21,6 +22,15 @@ fn global(story: &[u8], var: u8) -> usize {
 }
 
 pub fn report(story: &[u8], ending: &str, budget: Option<usize>) -> Result<Value> {
+    let (mut analysis, rules) = analyze(story, ending)?;
+    let search = budget
+        .map(|limit| attempt(story, ending, limit, rules))
+        .transpose()?;
+    analysis["search"] = search.unwrap_or(Value::Null);
+    Ok(analysis)
+}
+
+fn analyze(story: &[u8], ending: &str) -> Result<(Value, Rules)> {
     ensure!(!ending.is_empty(), "missing ending text");
     ensure!(
         story.get(2..4) == Some(&[0, 119]) && story.get(18..24) == Some(b"880429"),
@@ -182,12 +192,10 @@ pub fn report(story: &[u8], ending: &str, budget: Option<usize>) -> Result<Value
         rules.track.extend(addr..addr + 2);
     }
     let effects = rules.regress(story, &routines, &handlers, &tables, &gates)?;
-    let search = budget
-        .map(|limit| attempt(story, ending, limit, rules))
-        .transpose()?;
-    Ok(
-        json!({"sources":sources,"producers":effects,"search":search,"ending":{"text":ending,"pc":pc,"room":names[0],"guards":guards},"entrance":{"from":names[1],"global":flag-16,"conditional_suffixes":suffixes},"producer":{"routine":base,"pc":store,"guards":tests.iter().map(|(i,b)|describe(i,*b)).collect::<Vec<_>>()},"score":threshold}),
-    )
+    Ok((
+        json!({"sources":sources,"producers":effects,"ending":{"text":ending,"pc":pc,"room":names[0],"guards":guards},"entrance":{"from":names[1],"global":flag-16,"conditional_suffixes":suffixes},"producer":{"routine":base,"pc":store,"guards":tests.iter().map(|(i,b)|describe(i,*b)).collect::<Vec<_>>()},"score":threshold}),
+        rules,
+    ))
 }
 
 pub type Bindings = BTreeMap<u8, BTreeSet<(u8, BTreeSet<u8>)>>;
@@ -342,7 +350,21 @@ impl Rules {
             .guarded(&state.memory, &self.actions, actions);
     }
 }
+#[derive(Default, serde::Serialize)]
+pub(super) struct Triage {
+    pub executed: usize,
+    pub turns: usize,
+    pub retained: usize,
+    pub novelty_pruned: usize,
+    pub point_losses: usize,
+    pub terminal: usize,
+    pub rooms: usize,
+    pub last_gain: usize,
+    pub stop: &'static str,
+}
+
 pub struct Objective {
+    pub(super) triage: Triage,
     pub rules: Arc<Rules>,
     best: u16,
     path: Vec<String>,
@@ -363,6 +385,7 @@ impl Objective {
         let points = (score(s) as i16).max(0) as u16;
         if points > self.best {
             self.best = points;
+            self.triage.last_gain = self.triage.turns;
             self.path.clear();
             self.path.push(action.into());
             while let Some((prev, cmd)) = &nodes[parent].parent {
@@ -379,11 +402,21 @@ impl Objective {
         (points.into(), p.deposited.len())
     }
 }
+fn generator(story: &[u8], vm: &crate::Vm) -> Result<Generator> {
+    Ok(Generator {
+        actors: None,
+        actions: Vec::new(),
+        expedition: vm.find_yourself().map(|id| id as u8),
+        grammar: Some(Grammar::parse(story, vm.entries())?),
+    })
+}
+
 fn attempt(story: &[u8], ending: &str, limit: usize, rules: Rules) -> Result<Value> {
     ensure!(limit > 0, "expected positive state budget");
+    let seed = 1;
     let make = || {
-        let mut vm = machine(story, 1);
-        crate::frotz::configure(&mut vm, 1);
+        let mut vm = machine(story, seed);
+        crate::frotz::configure(&mut vm, seed);
         vm
     };
     let mut vm = make();
@@ -395,12 +428,7 @@ fn attempt(story: &[u8], ending: &str, limit: usize, rules: Rules) -> Result<Val
         offsets: Default::default(),
         state_limit: limit,
         causal: None,
-        generator: Generator {
-            actors: None,
-            actions: Vec::new(),
-            expedition: vm.find_yourself().map(|id| id as u8),
-            grammar: Some(Grammar::parse(story, vm.entries())?),
-        },
+        generator: generator(story, &vm)?,
         relations: None,
         treasures: Some(Treasures::parse(story, &vm)?),
         mode: Mode::WidthOne,
@@ -409,6 +437,12 @@ fn attempt(story: &[u8], ending: &str, limit: usize, rules: Rules) -> Result<Val
     };
     let mut objective = Objective {
         rules: Arc::new(rules),
+        triage: Triage {
+            retained: 1,
+            rooms: 1,
+            stop: "frontier",
+            ..Default::default()
+        },
         best: 0,
         path: Vec::new(),
     };
@@ -425,25 +459,103 @@ fn attempt(story: &[u8], ending: &str, limit: usize, rules: Rules) -> Result<Val
     let mut state = start;
     for (step, cmd) in path.iter().enumerate() {
         match play(&mut vm, &state, cmd, &search.goal, false)? {
-            Outcome::Next(s) => state = s,
+            Outcome::Next(s) if !won || step + 1 < path.len() => state = s,
             Outcome::Hit if won && step + 1 == path.len() => {
-                return Ok(json!({"won":true,"commands":path}));
+                break;
             }
             _ => anyhow::bail!("replay mismatch at {step}"),
         }
     }
     ensure!(
-        !won && score(&state) == objective.best,
+        won || score(&state) == objective.best,
         "score replay mismatch"
     );
-    Ok(
-        json!({"won":false,"score":objective.best,"commands":path,"deposited":search.progress(&state).deposited}),
-    )
+    Ok(json!({
+        "story_sha256": format!("{:x}", Sha256::digest(story)),
+        "seed": seed,
+        "state_limit": limit,
+        "won": won,
+        "score": score(&state),
+        "commands": path,
+        "deposited": search.progress(&state).deposited,
+        "triage": objective.triage,
+    }))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn retained_budget_accounts_for_ordered_probes() -> Result<()> {
+        let story = std::fs::read("target/zork1.z3")?;
+        for limit in [1, 32] {
+            let result = report(&story, "Inside the Barrow", Some(limit))?;
+            let search = &result["search"];
+            let stats = &search["triage"];
+            let count = |field: &str| stats[field].as_u64().unwrap();
+            assert_eq!(search["won"], false);
+            assert_eq!(stats["stop"], "budget");
+            assert_eq!(count("retained"), limit as u64);
+            assert_eq!(
+                count("turns"),
+                count("retained")
+                    + count("novelty_pruned")
+                    + count("point_losses")
+                    + count("terminal")
+            );
+            assert!(count("executed") >= count("turns"));
+            assert!(count("last_gain") <= count("turns"));
+            assert_eq!(count("last_gain") == 0, search["score"] == 0);
+            if limit == 1 {
+                assert_eq!(count("rooms"), 1);
+            } else {
+                assert!(count("rooms") > 1);
+                assert!(count("novelty_pruned") > 0);
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn loud_room_action_gap() -> Result<()> {
+        let story = std::fs::read("target/zork1.z3")?;
+        let ending = "Inside the Barrow";
+        let (_, rules) = analyze(&story, ending)?;
+        let mut vm = machine(&story, 1);
+        crate::frotz::configure(&mut vm, 1);
+        let goal = Goal::Text(ending.into());
+        let Outcome::Next(start) = advance(&mut vm, &goal, false)? else {
+            anyhow::bail!("no prompt")
+        };
+        let player = vm.find_yourself().unwrap() as u8;
+        let generator = generator(&story, &vm)?;
+        let mut step = |state: &State, cmd: &str| -> Result<State> {
+            let Outcome::Next(next) = play(&mut vm, state, cmd, &goal, false)? else {
+                anyhow::bail!("unexpected end after {cmd}")
+            };
+            Ok(next)
+        };
+        let mut loud = start.clone();
+        let prefix = "n;e;open window;w;w;move rug;light lamp;get sword;open trapdo;d;n;\
+                      attack troll with sword;attack troll with sword;attack troll with sword;e;e;e";
+        for cmd in prefix.split(';') {
+            loud = step(&loud, cmd)?;
+        }
+        let mut commands = generator.commands(&loud);
+        rules.extend(&generator, &loud, &mut commands);
+        assert!(!commands.iter().any(|c| c == "echo"));
+        let bar = 201;
+        assert_ne!(crate::parent(&step(&loud, "get bar")?.memory, bar), player);
+        let quiet = step(&loud, "echo")?;
+        assert_eq!(crate::parent(&step(&quiet, "get bar")?.memory, bar), player);
+        assert_eq!(rules.context(&loud), rules.context(&quiet));
+        let initial = World::read(&start.memory)?;
+        let mut index = crate::Novelty::new(false);
+        index.admit(&initial, &World::read(&loud.memory)?);
+        assert!(index.admit(&initial, &World::read(&quiet.memory)?));
+        Ok(())
+    }
+
     #[test]
     fn ending_slice() -> Result<()> {
         let mut story = std::fs::read("target/zork1.z3")?;

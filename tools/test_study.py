@@ -218,3 +218,40 @@ def test_identical_build_and_policy(tmp_path):
                 str(alias),
             ]
         )
+
+
+def test_victory_triage(tmp_path, capsys):
+    """Compare the real generated search at two state limits without rewarding misses."""
+    out = tmp_path / "victory"
+    study.main(
+        [
+            str(out),
+            "tests/study-victory.json",
+            "victory-1",
+            "victory-32",
+            "--protect-work",
+        ]
+    )
+    summary = json.loads(capsys.readouterr().out)
+    (arm,) = summary["arms"]
+    assert summary["arms"][arm]["decision"] == "retain"
+    assert not summary["nominations"]
+    ledger = Ledger(out / "study.sqlite")
+    with closing(ledger.db):
+        result = ledger.explain(summary["study"], arm, coordinate=("barrow", "rooms"))
+        assert result["row"]["delta"] > 0
+        assert (
+            result["witnesses"]["/native/cases/0/leader/search"]["triage"]["stop"]
+            == "budget"
+        )
+    evidence = json.loads((out / "victory-32/evidence.json").read_bytes())
+    metrics = evidence["measurements"]["barrow"]
+    assert metrics["retained"] == [1, 32]
+    assert metrics["length"] == [None, None]
+    assert metrics["score_gap"][0] == 350
+    plan = json.loads((out / "plan.json").read_bytes())
+    report = evidence["native"]
+    stats = report["cases"][0]["candidate"]["search"]["triage"]
+    stats["novelty_pruned"] += 1
+    with pytest.raises(ValueError, match="probe counts"):
+        study.export(tmp_path / "bad", plan, plan["policies"], report)
