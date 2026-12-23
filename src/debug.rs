@@ -182,7 +182,7 @@ impl Debugger {
             }
             ["disasm", addr] => {
                 let pc = region(vm, &["memory", addr])?.start;
-                println!("{}", vm.decode_instruction(pc));
+                println!("{}", crate::dis::listing(&vm.decode_instruction(pc)));
             }
             ["input", ..] => {
                 ensure!(*state == Stop::Input, "not at input");
@@ -274,7 +274,10 @@ fn interpret(vm: &mut Vm, at_prompt: bool, source: impl BufRead, tty: bool) -> R
     let mut lines = source.lines();
     loop {
         let pc = vm.debug_pc();
-        println!("{state:?} {pc:#x} {}", vm.decode_instruction(pc));
+        println!(
+            "{state:?} {pc:#x} {}",
+            crate::dis::listing(&vm.decode_instruction(pc))
+        );
         if tty {
             print!("zdbg> ");
             io::stdout().flush()?;
@@ -298,13 +301,19 @@ fn interpret(vm: &mut Vm, at_prompt: bool, source: impl BufRead, tty: bool) -> R
 }
 
 pub fn run(story: &[u8], args: &[String]) -> Result<()> {
-    let mut seed = 1;
+    let mut seed = None;
+    let mut witness = None;
+    let mut result = None;
     let mut prefix = None;
     let mut script = None;
     let mut frotz = false;
     for arg in args {
         if let Some(s) = arg.strip_prefix("--seed=") {
-            seed = s.parse()?;
+            seed = Some(s.parse()?);
+        } else if let Some(s) = arg.strip_prefix("--witness=") {
+            witness = Some(s);
+        } else if let Some(s) = arg.strip_prefix("--result=") {
+            result = Some(s.parse()?);
         } else if let Some(s) = arg.strip_prefix("--from=") {
             prefix = Some(s);
         } else if let Some(s) = arg.strip_prefix("--script=") {
@@ -315,28 +324,43 @@ pub fn run(story: &[u8], args: &[String]) -> Result<()> {
             bail!("unknown debugger option {arg}")
         }
     }
-    let mut vm = machine(story, seed);
-    if frotz {
-        crate::frotz::configure(&mut vm, seed);
-    }
-    if prefix.is_some() {
+    let (mut vm, at_prompt) = if let Some(path) = witness {
         ensure!(
-            matches!(
-                bootstrap(&mut vm, &Goal::Pc(usize::MAX), prefix, false)?,
-                Outcome::Next(_)
-            ),
-            "prefix ended game"
+            prefix.is_none() && seed.is_none() && !frotz,
+            "witness supplies prefix and RNG"
         );
-    }
+        crate::probe::replay(
+            story,
+            &serde_json::from_slice(&std::fs::read(path)?)?,
+            result.unwrap_or(0),
+        )?
+    } else {
+        ensure!(result.is_none(), "--result requires --witness");
+        let seed = seed.unwrap_or(1);
+        let mut vm = machine(story, seed);
+        if frotz {
+            crate::frotz::configure(&mut vm, seed);
+        }
+        if prefix.is_some() {
+            ensure!(
+                matches!(
+                    bootstrap(&mut vm, &Goal::Pc(usize::MAX), prefix, false)?,
+                    Outcome::Next(_)
+                ),
+                "prefix ended game"
+            );
+        }
+        (vm, prefix.is_some())
+    };
     if let Some(path) = script {
         return interpret(
             &mut vm,
-            prefix.is_some(),
+            at_prompt,
             io::BufReader::new(std::fs::File::open(path)?),
             false,
         );
     }
-    session(&mut vm, prefix.is_some())
+    session(&mut vm, at_prompt)
 }
 
 #[cfg(test)]

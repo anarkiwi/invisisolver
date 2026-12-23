@@ -289,18 +289,49 @@ pub fn run(story: &[u8], args: &[String]) -> Result<()> {
     }
     let hit = &report["results"][0];
     ensure!(hit["hit"] == true, "no matching witness");
+    let (mut vm, prompt) = replay(story, &report, 0)?;
+    debug::session(&mut vm, prompt)
+}
+
+pub fn replay(story: &[u8], report: &Value, index: usize) -> Result<(Vm, bool)> {
+    ensure!(
+        report["story_sha256"] == format!("{:x}", Sha256::digest(story)),
+        "witness story mismatch"
+    );
+    let spec = Probe {
+        seed: serde_json::from_value(report["seed"].clone())?,
+        frotz: serde_json::from_value(report["frotz"].clone())?,
+        pc: serde_json::from_value(report["breakpoint"].clone())?,
+        change: serde_json::from_value(report["change"].clone())?,
+        ..Default::default()
+    };
+    let hit = report["results"].get(index).context("unknown result")?;
     let route: Vec<String> = serde_json::from_value(hit["commands"].clone())?;
     let (last, prior) = route.split_last().context("missing command")?;
     let mut vm = spec.worker(story);
     let state = spec.restore(&mut vm, prior)?;
+    ensure!(
+        spec.change
+            .as_ref()
+            .is_none_or(|r| !r.is_empty() && r.end <= state.memory.len()),
+        "invalid witness region"
+    );
     let turn = spec.execute(&mut vm, &state, last, &mut Coverage::default())?;
     ensure!(
-        turn.hit && (turn.prompt || spec.pc.is_some()),
+        turn.prompt || spec.pc.is_some(),
         "hit did not leave a resumable VM"
+    );
+    ensure!(
+        hit["pc"] == turn.state.pc
+            && hit["hit"] == turn.hit
+            && hit["output"] == turn.text
+            && hit["prompt"] == turn.prompt
+            && hit["instructions"] == turn.instructions,
+        "witness replay diverged"
     );
     vm.ui.0 = turn.text;
     eprintln!("witness={route:?}");
-    debug::session(&mut vm, turn.prompt)
+    Ok((vm, turn.prompt))
 }
 
 pub fn bench(story: &[u8], args: &[String]) -> Result<()> {

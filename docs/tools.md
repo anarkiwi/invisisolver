@@ -29,7 +29,7 @@ global 3
 quit
 ```
 
-`--debug [--seed=N] [--frotz] [--from=FILE] [--script=FILE]` starts at the initial PC or after the supplied game commands. A script contains debugger commands. Piped input works too. Script errors fail the process.
+`--debug [--seed=N] [--frotz] [--from=FILE] [--script=FILE]` starts at the initial PC or after the supplied game commands. Use `--debug --witness=REPORT.json [--result=N]` to reopen a saved probe result by zero-based index. The debugger checks story identity, replays the recorded path with the saved RNG settings and verifies the stop, instruction count and output. A script contains debugger commands. Piped input works too. Script errors fail the process.
 
 | Command | Meaning |
 |---|---|

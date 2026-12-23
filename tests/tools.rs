@@ -29,6 +29,13 @@ fn find_and_debug_switch() -> Result<()> {
     assert_eq!(hits["results"].as_array().unwrap().len(), 1);
     assert_eq!(hits["results"][0]["commands"], json!(["red"]));
     let dir = tempfile::tempdir()?;
+    let witness = dir.path().join("report");
+    fs::write(&witness, hits.to_string())?;
+    let flag = format!("--witness={}", witness.display());
+    let view = cli("timed", &["--debug", &flag, "--result=0"])?;
+    assert!(view.contains("sread"));
+    assert!(cli("timed", &["--debug", &flag, "--result=1"]).is_err());
+    assert!(cli("counter", &["--debug", &flag]).is_err());
     let red = dir.path().join("red");
     let blue = dir.path().join("blue");
     fs::write(&red, "red\n")?;

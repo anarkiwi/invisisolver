@@ -96,7 +96,7 @@ fn hex(s: &str) -> Result<usize> {
     Ok(usize::from_str_radix(s.trim_start_matches("0x"), 16)?)
 }
 
-fn listing(i: &Instruction) -> String {
+pub(crate) fn listing(i: &Instruction) -> String {
     let text = i.to_string();
     text.replacen(
         Instruction::name(i.opcode, 5),
