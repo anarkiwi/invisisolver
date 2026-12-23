@@ -199,3 +199,51 @@ fn single_policy_evaluation() -> Result<()> {
     assert!(evaluate("1", path, "edges").is_err());
     Ok(())
 }
+
+#[test]
+#[ignore = "requires fixtures"]
+fn human_goal_oracles() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = |name: &str| dir.path().join(name).display().to_string();
+    let fixture = path("goals");
+    let candidate = path("commands");
+    let source = path("source");
+    let compile = |input: &str| cli("zork1", &["--goal-oracles", input, "1", &candidate]);
+    let check = || cli("zork1", &["--check-goals", &fixture, &candidate]);
+    let data = compile("tests/oracles/mailbox.solution")?;
+    assert_eq!(data, fs::read_to_string("tests/oracles/mailbox.json")?);
+    fs::write(&fixture, data)?;
+    check()?;
+    fs::write(&candidate, "open mailbox\nget leaflet\n")?;
+    assert!(check().is_err());
+    fs::write(
+        &candidate,
+        "north\nwest\nopen mailbox\ntake leaflet\nclose mailbox\n",
+    )?;
+    let report: Value = serde_json::from_str(&check()?)?;
+    assert_eq!(
+        report["hits"].as_array().unwrap().last().unwrap()["turn"],
+        5
+    );
+    assert!(cli("planetfall", &["--check-goals", &fixture, &candidate]).is_err());
+    fs::write(&source, "# route\nnorth\n")?;
+    fs::write(&fixture, compile(&source)?)?;
+    assert!(check().is_err());
+    fs::write(
+        &source,
+        "@capture noun 7 small {}\nopen ${noun}\n@goal state=open(small mailbox)\n",
+    )?;
+    fs::write(&fixture, compile(&source)?)?;
+    assert_eq!(fs::read_to_string(&candidate)?, "open mailbox\n");
+    check()?;
+    for bad in [
+        "north\n@goal room=West of House",
+        "@capture x 3 missing {}",
+        "open ${unknown}",
+        "@typo",
+    ] {
+        fs::write(&source, bad)?;
+        assert!(compile(&source).is_err());
+    }
+    Ok(())
+}

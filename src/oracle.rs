@@ -1,3 +1,4 @@
+pub(crate) mod fixtures;
 mod fuzz;
 mod navigation;
 mod ordering;

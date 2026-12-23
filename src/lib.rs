@@ -862,6 +862,11 @@ pub fn cli() -> Result<()> {
 }
 
 fn solver_cli(args: &[String]) -> Result<()> {
+    if let [file, flag, rest @ ..] = args
+        && matches!(flag.as_str(), "--goal-oracles" | "--check-goals")
+    {
+        return oracle::fixtures::run(&fs::read(file)?, flag, rest);
+    }
     if let [file, flag, seed, output] = args
         && flag == "--relocate"
     {

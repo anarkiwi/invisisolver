@@ -1,5 +1,6 @@
 #!/bin/bash
 set -euo pipefail
+umask 077
 solver=$PWD/target/release/invisisolver
 mkdir -p target/oracle
 cd target/oracle
@@ -24,6 +25,10 @@ perl -0777 -ne 'print "wait\n"x8; s/\s+/ /g; />> (w\. get into webbing.*?)\. n\.
 perl -0777 -ne 's/\s+/ /g; while(/#(\d+) ([A-Z0-9, -]+?)(?= #| [A-Z][a-z]| \()/g){die unless $1==++$i; last if $i>66; print "iris,examine front panel\niris,examine first circle\nsensa,look\n" if $i==66; print lc($2),"\n"}' suspended.txt >repair_path
 
 measure_path() {
+    local seed=${4:-1}
+    { cat "${5:-$3}"; printf '\n@goal %s\n' "$2"; } >"$3.solution"
+    "$solver" "../$1.z3" --goal-oracles "$3.solution" "$seed" "$3" >"$3.goals.json"
+    "$solver" "../$1.z3" --check-goals "$3.goals.json" "$3" >"$3.check.json"
     "$solver" "../$1.z3" --oracle "$2" "$3" "${4:-1}" >"$3.json"
     jq -c 'del(.steps)' "$3.json"
 }
@@ -31,15 +36,15 @@ measure_path zork1 'in=painting:trophy case' painting
 measure_path zork2 'room=Riddle Room' ride
 measure_path zork3 'you exit the puzzle' puzzle
 measure_path planetfall 'room=Courtyard' escape
+cat >>repair_path <<'SOLUTION'
+@capture reset 6 It says {}.
+iris,press ${reset:0:3} circle
+iris,press ${reset:3:6} circle
+SOLUTION
 last=${1:-3}
 [[ $last =~ ^[1-3]$ ]]
 for ((seed=1;seed<=last;seed++)); do
-    /usr/games/dfrotz -m -p -s "$seed" ../suspended.z3 <repair_path >observations
-    code=$(sed -nE 's/.*It says ([A-Z]{6})\..*/\1/p' observations)
-    [[ ${#code} == 6 ]]
-    cp repair_path "win$seed"
-    printf 'iris,press %s circle\n' "${code:0:3}" "${code:3:3}" | tr A-Z a-z >>"win$seed"
+    measure_path suspended 'You successfully completed your task' "win$seed" "$seed" repair_path
     /usr/games/dfrotz -m -p -s "$seed" ../suspended.z3 <"win$seed" >"win$seed.log"
     grep -F 'You successfully completed your task' "win$seed.log"
-    measure_path suspended 'You successfully completed your task' "win$seed" "$seed"
 done

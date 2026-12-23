@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "story_sha256": "37084966477dff679282de42974b2077156b1bd68fad92a65d4ea94d8eb64d79",
+  "seed": 1,
+  "goals": [
+    {
+      "turn": 1,
+      "goal": "in=thief:East-West Passage",
+      "required": false
+    },
+    {
+      "turn": 2,
+      "goal": "in=leaflet:cretin",
+      "required": false
+    },
+    {
+      "turn": 2,
+      "goal": "in=thief:Atlantis Room",
+      "required": false
+    },
+    {
+      "turn": 3,
+      "goal": "in=thief:Twisting Passage",
+      "required": false
+    },
+    {
+      "turn": 3,
+      "goal": "state=closed(small mailbox);carry(leaflet)",
+      "required": true
+    }
+  ]
+}
