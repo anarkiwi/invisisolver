@@ -129,7 +129,6 @@ dependencies = [
  "num_enum",
  "rand 0.4.6",
  "serde",
- "serde_derive",
  "serde_json",
 ]
 

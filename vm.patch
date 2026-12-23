@@ -1,8 +1,8 @@
 diff --git a/encrusted-heart/src/buffer.rs b/encrusted-heart/src/buffer.rs
-index 3c13545..0b39fbe 100644
+index 3c13545..b4c36d3 100644
 --- a/encrusted-heart/src/buffer.rs
 +++ b/encrusted-heart/src/buffer.rs
-@@ -57,11 +57,12 @@ impl<'a> Writer<'a> {
+@@ -57,30 +57,37 @@ impl<'a> Writer<'a> {
  #[derive(Debug)]
  pub struct Buffer {
      buf: Vec<u8>,
@@ -15,8 +15,10 @@ index 3c13545..0b39fbe 100644
 +        Buffer { buf, events: None }
      }
 
++    pub fn is_empty(&self) -> bool { self.buf.is_empty() }
++
      pub fn len(&self) -> usize {
-@@ -69,18 +70,22 @@ impl Buffer {
+         self.buf.len()
      }
 
      pub fn read_byte(&self, location: usize) -> u8 {
@@ -39,7 +41,7 @@ index 3c13545..0b39fbe 100644
          let top = ((value & 0xFF00) >> 8) as u8;
          let bottom = (value & 0x00FF) as u8;
 
-@@ -89,6 +94,7 @@ impl Buffer {
+@@ -89,12 +96,13 @@ impl Buffer {
      }
 
      pub fn read(&self, location: usize, length: usize) -> &[u8] {
@@ -47,11 +49,35 @@ index 3c13545..0b39fbe 100644
          &self.buf[location..location + length]
      }
 
+     pub fn write(&mut self, location: usize, buf: &[u8]) {
+         for (i, b) in buf.iter().enumerate() {
+-            self.write_byte(location + i as usize, *b);
++            self.write_byte(location + i, *b);
+         }
+     }
+
+@@ -102,14 +110,14 @@ impl Buffer {
+         &self.buf[start..end]
+     }
+
+-    pub fn get_reader(&self, cursor: usize) -> Reader {
++    pub fn get_reader(&self, cursor: usize) -> Reader<'_> {
+         Reader {
+             buffer: self,
+             cursor,
+         }
+     }
+
+-    pub fn get_writer(&mut self, cursor: usize) -> Writer {
++    pub fn get_writer(&mut self, cursor: usize) -> Writer<'_> {
+         Writer {
+             buffer: self,
+             cursor,
 diff --git a/encrusted-heart/src/frame.rs b/encrusted-heart/src/frame.rs
-index b523093..07c3a26 100644
+index b523093..932fd08 100644
 --- a/encrusted-heart/src/frame.rs
 +++ b/encrusted-heart/src/frame.rs
-@@ -1,6 +1,6 @@
+@@ -1,8 +1,8 @@
  use std::fmt;
 
 -#[derive(Debug, Eq, PartialEq)]
@@ -60,22 +86,165 @@ index b523093..07c3a26 100644
 -    stack: Vec<u16>,
 +    pub(crate) stack: Vec<u16>,
      locals: Vec<u16>,
+     pub arg_count: u8,
+     pub resume: usize,
+@@ -125,7 +125,7 @@ impl Frame {
+         *self.stack.last().expect("Can't peek on an empty stack!")
+     }
+
+-    pub fn to_string(&self) -> String {
++    pub fn describe(&self) -> String {
+         let stringify = |values: &Vec<u16>| {
+             let mut out = String::from("[");
+
+@@ -142,8 +142,8 @@ impl Frame {
+
+         format!(
+             "Locals: {} Stack: {} -> {:?} @ {:04x}",
+-            &stringify(&self.locals),
+-            &stringify(&self.stack),
++            stringify(&self.locals),
++            stringify(&self.stack),
+             self.store,
+             self.resume
+         )
+@@ -191,7 +191,7 @@ impl Frame {
+
+ impl fmt::Display for Frame {
+     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+-        write!(f, "{}", self.to_string())
++        write!(f, "{}", self.describe())
+     }
+ }
+
+diff --git a/encrusted-heart/src/instruction.rs b/encrusted-heart/src/instruction.rs
+index 8966fab..9f3d742 100644
+--- a/encrusted-heart/src/instruction.rs
++++ b/encrusted-heart/src/instruction.rs
+@@ -212,10 +212,7 @@ impl Instruction {
+     pub fn does_text(opcode: Opcode) -> bool {
+         use self::Opcode::*;
+
+-        match opcode {
+-            OP0_178 | OP0_179 => true,
+-            _ => false,
+-        }
++        matches!(opcode, OP0_178 | OP0_179)
+     }
+
+     pub fn name(opcode: Opcode, version: u8) -> &'static str {
+@@ -379,11 +376,7 @@ impl Instruction {
+
+         // Some instructions never advance to the next instruction:
+         // throw, ret, jump, rtrue, rfalse, print_ret, restart, and ret_popped
+-        match self.opcode {
+-            OP2_28 | OP1_139 | OP1_140 | OP0_176 | OP0_177 | OP0_179 | OP0_183 | OP0_184
+-            | OP0_186 => false,
+-            _ => true,
+-        }
++        !matches!(self.opcode, OP2_28 | OP1_139 | OP1_140 | OP0_176 | OP0_177 | OP0_179 | OP0_183 | OP0_184 | OP0_186)
+     }
+
+     pub fn does_call(&self, version: u8) -> bool {
+diff --git a/encrusted-heart/src/options.rs b/encrusted-heart/src/options.rs
+index 33ecdaf..6de2808 100644
+--- a/encrusted-heart/src/options.rs
++++ b/encrusted-heart/src/options.rs
+@@ -6,8 +6,8 @@ pub struct Options {
+     pub undo_limit: usize,
+ }
+
+-impl Options {
+-    pub fn default() -> Options {
++impl Default for Options {
++    fn default() -> Options {
+         Options {
+             log_instructions: false,
+             rand_seed: [90, 111, 114, 107],
+diff --git a/encrusted-heart/src/quetzal.rs b/encrusted-heart/src/quetzal.rs
+index 4ab4774..498201d 100644
+--- a/encrusted-heart/src/quetzal.rs
++++ b/encrusted-heart/src/quetzal.rs
+@@ -53,7 +53,7 @@ impl QuetzalSave {
+         }
+
+         if !save.is_complete() {
+-            panic!("Save file doesn't contain all necessary fields: {}", &save);
++            panic!("Save file doesn't contain all necessary fields: {}", save);
+         }
+
+         save
+@@ -119,7 +119,7 @@ impl QuetzalSave {
+
+         // If the body length is odd, add a padding byte. This extra byte is
+         // *not* included in the length marker above.
+-        if body.len() % 2 != 0 {
++        if !body.len().is_multiple_of(2) {
+             bytes.push(0);
+         }
+     }
 diff --git a/encrusted-heart/src/traits.rs b/encrusted-heart/src/traits.rs
-index 45e4856..21f7b63 100644
+index 45e4856..24a525f 100644
 --- a/encrusted-heart/src/traits.rs
 +++ b/encrusted-heart/src/traits.rs
-@@ -4,7 +4,7 @@ pub enum Window {
+@@ -4,7 +4,8 @@ pub enum Window {
      Upper,
  }
 
 -#[derive(Eq, PartialEq, Debug, Copy, Clone)]
 +#[derive(Eq, PartialEq, Debug, Copy, Clone, Hash)]
++#[derive(Default)]
  pub struct TextStyle(pub u16);
 
  impl TextStyle {
+@@ -28,11 +29,6 @@ impl TextStyle {
+     }
+ }
+
+-impl Default for TextStyle {
+-    fn default() -> Self {
+-        TextStyle(0)
+-    }
+-}
+
+ pub trait UI {
+     fn print(&mut self, text: &str, style: TextStyle);
+@@ -103,6 +99,12 @@ impl BaseUI {
+     }
+ }
+
++impl Default for BaseUI {
++    fn default() -> Self {
++        Self::new()
++    }
++}
++
+ impl UI for BaseUI {
+     fn print(&mut self, text: &str, style: TextStyle) {
+         match self.current_window {
+diff --git a/encrusted-heart/src/zmachine.rs b/encrusted-heart/src/zmachine.rs
+index bd3e271..ea33511 100644
 --- a/encrusted-heart/src/zmachine.rs
 +++ b/encrusted-heart/src/zmachine.rs
-@@ -136,6 +136,7 @@
+@@ -79,7 +79,7 @@ impl Object {
+         out
+     }
+
+-    fn to_string(&self) -> String {
++    fn describe(&self) -> String {
+         if !self.children.is_empty() {
+             self.print_tree("", 0, false)
+         } else {
+@@ -90,7 +90,7 @@ impl Object {
+
+ impl fmt::Display for Object {
+     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+-        write!(f, "{}", self.to_string())
++        write!(f, "{}", self.describe())
+     }
+ }
+
+@@ -136,6 +136,7 @@ pub struct Zmachine<ZUI> {
      abbrev_table: usize,
      separators: Vec<char>,
      dictionary: HashMap<String, usize>,
@@ -83,7 +252,7 @@ index 45e4856..21f7b63 100644
      frames: Vec<Frame>,
      initial_pc: usize,
      pc: usize,
-@@ -147,6 +148,9 @@
+@@ -147,6 +148,9 @@ pub struct Zmachine<ZUI> {
      paused_instr: Option<Instruction>,
      undos: VecDeque<Vec<u8>>,
      rng: rand::XorShiftRng,
@@ -93,7 +262,7 @@ index 45e4856..21f7b63 100644
      disable_output: bool,
      memory_output: Vec<(usize, usize)>,
      current_style: TextStyle,
-@@ -211,6 +215,7 @@
+@@ -211,6 +215,7 @@ impl<ZUI> Zmachine<ZUI> {
              abbrev_table: memory.read_word(0x18) as usize,
              separators: Vec::new(),
              dictionary: HashMap::new(),
@@ -101,7 +270,7 @@ index 45e4856..21f7b63 100644
              prop_defaults,
              obj_table_addr: prop_defaults + (if version <= 3 { 31 } else { 63 }) * 2,
              obj_size: if version <= 3 { 9 } else { 14 },
-@@ -218,6 +223,9 @@
+@@ -218,6 +223,9 @@ impl<ZUI> Zmachine<ZUI> {
              paused_instr: None,
              undos: VecDeque::new(),
              rng: rand::SeedableRng::from_seed(options.rand_seed),
@@ -111,7 +280,7 @@ index 45e4856..21f7b63 100644
              memory,
              options,
              disable_output: false,
-@@ -338,6 +346,7 @@
+@@ -338,6 +346,7 @@ impl<ZUI> Zmachine<ZUI> {
      }
 
      fn read_local(&self, index: u8) -> u16 {
@@ -119,7 +288,7 @@ index 45e4856..21f7b63 100644
          self.frames
              .last()
              .expect("Can't write local, no frames!")
-@@ -345,6 +354,7 @@
+@@ -345,6 +354,7 @@ impl<ZUI> Zmachine<ZUI> {
      }
 
      fn write_local(&mut self, index: u8, value: u16) {
@@ -127,7 +296,7 @@ index 45e4856..21f7b63 100644
          self.frames
              .last_mut()
              .expect("Can't write local, no frames!")
-@@ -352,6 +362,7 @@
+@@ -352,6 +362,7 @@ impl<ZUI> Zmachine<ZUI> {
      }
 
      fn stack_push(&mut self, value: u16) {
@@ -135,7 +304,7 @@ index 45e4856..21f7b63 100644
          self.frames
              .last_mut()
              .expect("Can't push to stack, no frames!")
-@@ -359,6 +370,7 @@
+@@ -359,6 +370,7 @@ impl<ZUI> Zmachine<ZUI> {
      }
 
      fn stack_pop(&mut self) -> u16 {
@@ -143,7 +312,7 @@ index 45e4856..21f7b63 100644
          self.frames
              .last_mut()
              .expect("Can't pop stack, no frames!")
-@@ -366,6 +378,7 @@
+@@ -366,6 +378,7 @@ impl<ZUI> Zmachine<ZUI> {
      }
 
      fn stack_peek(&mut self) -> u16 {
@@ -151,12 +320,42 @@ index 45e4856..21f7b63 100644
          self.frames
              .last_mut()
              .expect("Can't peek stack, no frames!")
-@@ -426,3 +439,3 @@
+@@ -423,7 +436,7 @@ impl<ZUI> Zmachine<ZUI> {
+         self.read_zstring_impl(addr as usize, abbreviation_stack)
+     }
+
 -    fn read_zstring(&self, addr: usize) -> String {
 +    pub fn read_zstring(&self, addr: usize) -> String {
          self.read_zstring_impl(addr, &mut vec![])
      }
-@@ -581,10 +594,37 @@
+
+@@ -449,7 +462,7 @@ impl<ZUI> Zmachine<ZUI> {
+                     (_, &Tenbit1) => Tenbit2(zchar),
+                     (_, &Tenbit2(first)) => {
+                         let letter = ZChar((first << 5) + zchar).to_char(self.unicode_table());
+-                        zstring.push_str(&letter.to_string());
++                        zstring.push(letter);
+                         Alphabet(0)
+                     }
+                     // get the abbrev at this addr
+@@ -518,14 +531,14 @@ impl<ZUI> Zmachine<ZUI> {
+     pub fn unicode_table(&self) -> &[char] {
+         match self.unicode_table.as_ref() {
+             None => DEFAULT_UNICODE_TABLE,
+-            Some(v) => &*v,
++            Some(v) => v,
+         }
+     }
+
+     fn bytes_to_string(&self, chars: &[u8]) -> String {
+         chars
+             .iter()
+-            .map(|v| ZChar(*v).to_char(&self.unicode_table()))
++            .map(|v| ZChar(*v).to_char(self.unicode_table()))
+             .collect()
+     }
+
+@@ -581,10 +594,37 @@ impl<ZUI> Zmachine<ZUI> {
              let entry = self.read_zstring(addr);
 
              self.dictionary.insert(entry, addr);
@@ -194,7 +393,7 @@ index 45e4856..21f7b63 100644
          let length = if self.version <= 3 { 6 } else { 9 };
          let mut short = word.to_string();
          short.truncate(length);
-@@ -653,7 +693,7 @@
+@@ -653,7 +693,7 @@ impl<ZUI> Zmachine<ZUI> {
      // Object name is found at the start the object's property table:
      //   text-length   text of short name of object
      //   ---byte----   --some even number of bytes--
@@ -203,7 +402,23 @@ index 45e4856..21f7b63 100644
          let addr = self.get_object_prop_table_addr(object);
          let text_length = self.memory.read_byte(addr);
 
-@@ -1179,7 +1219,7 @@
+@@ -842,13 +882,8 @@ impl<ZUI> Zmachine<ZUI> {
+     }
+
+     fn find_object(&self, name: &str) -> Option<u16> {
+-        for i in 1..self.get_total_object_count() + 1 {
+-            if self.get_object_name(i).to_lowercase() == name.to_lowercase() {
+-                return Some(i);
+-            }
+-        }
+-
+-        None
++        let key = name.to_lowercase();
++        (1..=self.get_total_object_count()).find(|&i| self.get_object_name(i).to_lowercase() == key)
+     }
+
+     pub fn find_yourself(&self) -> Option<u16> {
+@@ -1179,7 +1214,7 @@ impl<ZUI: UI> Zmachine<ZUI> {
          }
      }
 
@@ -212,7 +427,16 @@ index 45e4856..21f7b63 100644
          let mut read = self.memory.get_reader(addr);
          let first = read.byte();
 
-@@ -1344,6 +1384,17 @@
+@@ -1194,7 +1229,7 @@ impl<ZUI: UI> Zmachine<ZUI> {
+             Opcode::try_from(num).expect("Opcode not found!")
+         }
+         fn array_vec(slice: &[Operand]) -> ArrayVec<Operand, 8> {
+-            slice.into_iter().copied().collect()
++            slice.iter().copied().collect()
+         }
+
+         #[allow(unreachable_patterns)]
+@@ -1344,6 +1379,17 @@ impl<ZUI: UI> Zmachine<ZUI> {
 
          // ~mutably~ gets the arguments (might pop stack)
          let args = self.get_arguments(instr.operands.as_slice());
@@ -230,7 +454,7 @@ index 45e4856..21f7b63 100644
 
          // Match instructions that return values for storing or branching (or both)
          // `result` is an option. either a matched instruction or none (no match)
-@@ -1486,11 +1537,22 @@
+@@ -1486,14 +1532,25 @@ impl<ZUI: UI> Zmachine<ZUI> {
      // Web UI only
      #[allow(dead_code)]
      pub fn step(&mut self) -> Step {
@@ -252,8 +476,12 @@ index 45e4856..21f7b63 100644
 +            if stop(&instr) { return None; }
 
              if self.options.log_instructions {
-                 eprintln!("{}", &instr);
-@@ -1504,32 +1566,35 @@
+-                eprintln!("{}", &instr);
++                eprintln!("{}", instr);
+             }
+
+             match instr.opcode {
+@@ -1504,32 +1561,35 @@ impl<ZUI: UI> Zmachine<ZUI> {
 
                      self.paused_instr = Some(instr);
 
@@ -296,7 +524,25 @@ index 45e4856..21f7b63 100644
                  }
              }
          }
-@@ -2014,6 +2079,9 @@
+@@ -1612,7 +1672,7 @@ impl<ZUI: UI> Zmachine<ZUI> {
+                     // the same logic as self.unicode_table(), but inlined for lifetimey reasons
+                     let table = match self.unicode_table.as_ref() {
+                         None => DEFAULT_UNICODE_TABLE,
+-                        Some(table) => &*table,
++                        Some(table) => table,
+                     };
+
+                     if let Some(zch) = ZChar::from_char(c, table) {
+@@ -1629,7 +1689,7 @@ impl<ZUI: UI> Zmachine<ZUI> {
+ impl<ZUI: UI> Zmachine<ZUI> {
+     // OP2_1
+     fn do_je(&self, a: u16, values: &[u16]) -> u16 {
+-        if values.iter().any(|x| a == *x) {
++        if values.contains(&a) {
+             1
+         } else {
+             0
+@@ -2014,6 +2074,9 @@ impl<ZUI: UI> Zmachine<ZUI> {
 
          self.pc = first_instr;
          self.frames.push(frame);
@@ -306,7 +552,16 @@ index 45e4856..21f7b63 100644
      }
 
      // VAR_225
-@@ -2080,15 +2148,33 @@
+@@ -2040,7 +2103,7 @@ impl<ZUI: UI> Zmachine<ZUI> {
+         let parse_addr = parse_addr as usize;
+
+         // versions 1-4 have to store an extra 0, so the max length is 1 less
+-        let mut max_length = self.memory.read_byte(text_addr as usize);
++        let mut max_length = self.memory.read_byte(text_addr);
+         if self.version <= 4 {
+             max_length -= 1;
+         }
+@@ -2080,15 +2143,33 @@ impl<ZUI: UI> Zmachine<ZUI> {
 
      // VAR_231
      fn do_random(&mut self, range: u16) -> u16 {
@@ -342,10 +597,27 @@ index 45e4856..21f7b63 100644
          }
      }
 
-@@ -2405,3 +2491,143 @@
-         }
-     }
- }
+@@ -2243,7 +2324,7 @@ impl<ZUI: UI> Zmachine<ZUI> {
+     fn do_copy_table(&mut self, first: u16, second: u16, size: u16) {
+         let size = size as i16;
+         let force_forward = size < 0;
+-        let count = size.abs() as usize;
++        let count = size.unsigned_abs() as usize;
+         let first = first as usize;
+         let second = second as usize;
+
+@@ -2398,10 +2479,148 @@ impl<ZUI: UI> Zmachine<ZUI> {
+     fn get_object_number(&self, input: &str) -> u16 {
+         if let Ok(num) = input.parse() {
+             num
+-        } else if let Some(num) = self.find_object(input) {
+-            num
+         } else {
+-            0
++            self.find_object(input).unwrap_or_default()
++        }
++    }
++}
 +
 +#[derive(Clone, Debug)]
 +struct RandomState(rand::XorShiftRng);
@@ -408,8 +680,8 @@ index 45e4856..21f7b63 100644
 +    pub fn debug_events(&self, mut visit: impl FnMut(bool, usize, usize)) {
 +        if let Some(log) = &self.memory.events {
 +            for (write, addr, len) in log.borrow_mut().drain(..) { visit(write, addr, len); }
-+        }
-+    }
+         }
+     }
 +
 +    pub fn debug_checkpoint(&self) -> Prompt {
 +        Prompt {
@@ -485,4 +757,4 @@ index 45e4856..21f7b63 100644
 +        let events = self.memory.events.take().unwrap().into_inner();
 +        (self.memory.slice(0, self.static_start), events)
 +    }
-+}
+ }

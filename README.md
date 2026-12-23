@@ -12,7 +12,7 @@ Rust solver for trusted V3 Z-machine stories. It forks an instrumented interpret
 
 ## Run
 
-Use Linux with stable Rust, Git, curl and Inform 6. Fixtures download into ignored storage. Full tests also require Z3 and dfrotz 2.54. The experiment scripts use Bash, Perl and jq.
+Use Linux with stable Rust, Git, curl, a C compiler for bundled SQLite and Inform 6. Cargo runs `prepare.sh` for the pinned interpreter. Fixtures download into ignored storage. Full tests also require Z3 and dfrotz 2.54. The experiment scripts use Bash, Perl and jq.
 
 ```sh
 ./prepare.sh

@@ -8,6 +8,7 @@ FROM tools AS dependencies
 WORKDIR /solver
 COPY prepare.sh vm.patch ./
 RUN ./prepare.sh
+COPY vm/ vm/
 COPY Cargo.toml Cargo.lock ./
 RUN mkdir src && touch src/main.rs && cargo fetch --locked
 
