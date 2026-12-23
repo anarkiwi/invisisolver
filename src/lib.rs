@@ -232,6 +232,26 @@ struct Generator {
 }
 
 impl Generator {
+    fn from_story(story: &[u8], live: &Vm, generator: Option<&str>) -> Result<Self> {
+        let actors = (generator == Some("--actors"))
+            .then(|| actors::Actors::parse(story, live))
+            .transpose()?;
+        let grammar = matches!(generator, Some("--explore" | "--zil"))
+            .then(|| grammar::Grammar::parse(story, live.entries()))
+            .transpose()?;
+        let expedition = if generator == Some("--explore") {
+            Some(causal::player(story, live)?.ok_or_else(|| anyhow::anyhow!("no player object"))?)
+        } else {
+            None
+        };
+        Ok(Self {
+            actors,
+            grammar,
+            expedition,
+            prompt_words: Default::default(),
+            actions: Vec::new(),
+        })
+    }
     fn commands(&self, state: &State) -> Vec<String> {
         let mut actions = self
             .grammar
@@ -693,23 +713,13 @@ fn solve_measured(
         Outcome::Next(p) if trace => Some(deps::Dependencies::new(&p.memory)),
         _ => None,
     };
-    let actors = (generator == Some("--actors"))
-        .then(|| actors::Actors::parse(story, &live))
-        .transpose()?;
-    let grammar = matches!(generator, Some("--explore" | "--zil"))
-        .then(|| grammar::Grammar::parse(story, live.entries()))
-        .transpose()?;
-    let expedition = if generator == Some("--explore") {
-        Some(causal::player(story, &live)?.ok_or_else(|| anyhow::anyhow!("no player object"))?)
-    } else {
-        None
-    };
+    let mut vocabulary = Generator::from_story(story, &live, generator)?;
     let relations = if let Goal::In(spec) = &goal {
         Some(relations::Relations::parse(
             spec,
             story,
             &live,
-            actors.is_some(),
+            vocabulary.actors.is_some(),
         )?)
     } else {
         None
@@ -745,17 +755,13 @@ fn solve_measured(
     } else {
         BTreeMap::new()
     };
+    vocabulary.actions = actions;
+    vocabulary.prompt_words = prompt_words;
     let mut search = Search {
         offsets,
         state_limit,
         causal: None,
-        generator: Generator {
-            prompt_words,
-            actors,
-            actions,
-            expedition,
-            grammar,
-        },
+        generator: vocabulary,
         relations,
         treasures,
         mode,
@@ -899,7 +905,10 @@ pub fn cli() -> Result<()> {
 
 fn solver_cli(args: &[String]) -> Result<()> {
     if let [file, flag, rest @ ..] = args
-        && matches!(flag.as_str(), "--goal-oracles" | "--check-goals")
+        && matches!(
+            flag.as_str(),
+            "--goal-oracles" | "--check-goals" | "--audit-transition"
+        )
     {
         return oracle::fixtures::run(&fs::read(file)?, flag, rest);
     }

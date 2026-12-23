@@ -413,3 +413,50 @@ fn assistance_uses_live_prompts() -> Result<()> {
     assert!(evaluate(&case, "dependencies").is_err());
     Ok(())
 }
+
+#[test]
+#[ignore = "requires fixtures"]
+fn audit_checkpoint_transitions() -> Result<()> {
+    let audit =
+        |solution: &str, from: &str, to: &str, generator: &str, budget: &str| -> Result<Value> {
+            Ok(serde_json::from_str(&cli(
+                "zork1",
+                &[
+                    "--audit-transition",
+                    solution,
+                    from,
+                    to,
+                    generator,
+                    "1",
+                    budget,
+                ],
+            )?)?)
+        };
+    let mail = "tests/oracles/planning/mail.solution";
+    let close = audit(mail, "leaflet", "restored", "zil", "1000")?;
+    assert_eq!(close["planner"]["length"], 1);
+    assert_eq!(close["composed_length"], 1);
+    assert!(close["steps"][0]["immediate"].as_u64().unwrap() > 0);
+    let garlic = "tests/oracles/planning/garlic.solution";
+    let bounded = audit(garlic, "kitchen", "garlic", "explore", "1")?;
+    assert_eq!(bounded["planner"]["stop"], "budget");
+    assert_eq!(bounded["composed_length"], 2);
+    assert_eq!(bounded["steps"][0]["immediate"], 0);
+    assert!(bounded["steps"][0]["preserving"].as_u64().unwrap() > 0);
+    let alt = audit(mail, "access", "leaflet", "explore", "1000")?;
+    assert_eq!(alt["steps"][0]["literal"], false);
+    assert_eq!(alt["composed_length"], 1);
+    let missing = audit(mail, "leaflet", "restored", "explore", "1000")?;
+    assert_eq!(missing["steps"][0]["immediate"], 0);
+    assert_eq!(missing["planner"]["stop"], "depth");
+    assert!(missing["composed_length"].is_null());
+    for (before, after, gen_name) in [
+        ("leaflet", "unknown", "explore"),
+        ("restored", "leaflet", "explore"),
+        ("leaflet", "restored", "actors"),
+        ("leaflet", "restored", "invalid"),
+    ] {
+        assert!(audit(mail, before, after, gen_name, "1000").is_err());
+    }
+    Ok(())
+}

@@ -1,3 +1,4 @@
+mod audit;
 pub(crate) mod planner;
 use crate::{Goal, Outcome, State, Vm, World, advance_output, machine, relations::Relations};
 use anyhow::{Context, Result, bail, ensure};
@@ -285,6 +286,9 @@ pub fn run(story: &[u8], flag: &str, args: &[String]) -> Result<()> {
         "expected trusted V3 story"
     );
     let story_sha256 = format!("{:x}", Sha256::digest(story));
+    if flag == "--audit-transition" {
+        return audit::run(story, args);
+    }
     if flag == "--check-goals" {
         let [path, candidate] = args else {
             bail!("expected FIXTURE COMMANDS")

@@ -105,3 +105,50 @@ With the checked-in assistance suite and a cumulative 1,000-state limit per case
 | Suspended, each of three seeds | 2/11 | 2/11 | Get the fuse to Iris |
 
 No arm finished a longer task. The two assisted arms each produced a verified 17-command prefix on every Suspended seed. All three seeds concern one story. The actor generator lacks the demonstrated variable-code input form. Reaching the ending by that route would require additional command generation even with perfect ordering. The study leaves open whether a different schedule or larger budget would reach the missed checkpoints.
+
+## Diagnose a missed transition
+
+Use a verified, annotated solution to isolate two named checkpoints. For example, compare the same mailbox transition under the two action generators.
+
+```sh
+for generator in explore zil; do
+    RAYON_NUM_THREADS=2 target/release/invisisolver target/zork1.z3 \
+        --audit-transition tests/oracles/planning/mail.solution \
+        leaflet restored "$generator" 1 1000
+done
+```
+
+The last two numbers are the seed and retained-state limit. The harness `bash tests/transitions.sh target/transitions` runs the frozen comparisons after `bash tests/walkthroughs.sh` and `bash tests/assistance.sh`. Choose a new ignored directory. Each report contains counts and turn numbers. The private inputs include the walkthroughs and resolved variables.
+
+The evaluator checks the predecessor predicate and verifies that the target first holds within the segment on its final command. It then gives the subgoal planner the predecessor prompt, target predicate and original move allowance. The planner gets no intervening commands. A successful route must replay from boot and each action must belong to the generator at its own live prompt.
+
+The separate vocabulary audit uses the demonstration as a diagnostic oracle. For each demonstrated prompt it enumerates the current generator and counts:
+
+* `generated` is the size of the command list. `literal` records exact presence of the demonstrated input.
+* `immediate` counts commands that reach the target in one move.
+* `preserving` counts commands that reach it immediately or with the original remaining suffix. A zero rules out every single substitution at this prompt with that continuation. Changing several steps could still work.
+
+For `composed_length`, the audit starts at the predecessor and repeatedly takes the first generated action that preserves the remaining demonstration, preferring an exact match. It regenerates actions after each step. A numeric length certifies a replayed route entirely in the vocabulary. A null result is inconclusive because this pass commits to its choices. Only a planner success counts as independent search. When the audit certifies a route and bounded search misses, investigate search or pruning. When the final prompt has no immediate hit, investigate command coverage at that prompt.
+
+### Cellar horizon reproducer
+
+After preparing the private walkthroughs, run both searches from the same lantern checkpoint. This control varies only the allowed moves. The second audit requires a lit lantern at the destination.
+
+```sh
+umask 077
+export RAYON_NUM_THREADS=2
+solver=target/release/invisisolver
+head -n 6 target/oracle/painting >target/oracle/lantern.prefix
+for depth in 3 4; do
+    "$solver" target/zork1.z3 room=Cellar "$depth" 1 --graph --frotz \
+        --states=1000 --explore --subgoals --from=target/oracle/lantern.prefix
+done
+sed '/^@milestone cellar /s/room=Cellar$/state=on(brass lantern);at(Cellar)/' \
+    target/oracle/painting.annotated >target/oracle/lit.annotated
+"$solver" target/zork1.z3 --audit-transition target/oracle/lit.annotated \
+    lantern cellar explore 1 1000
+```
+
+In the development comparison the three-move run entered the cellar in darkness. Both searches fell back to unrestricted generated commands. At depth three the fallback treats nonwinning third moves as horizon edges. At depth four it tries to retain the next layer and exceeds the state limit before finishing the third layer. The separate lit-cellar audit verified a four-move route within the vocabulary even though search exhausted its state budget.
+
+On the Planetfall escape segment, the fixed continuation failed for every generated replacement of the action leaving the webbing. On Suspended, the actor generator had no winning command at the final prompt on any of three seeds. These results identify gaps along the demonstrated solutions. They leave open other routes.

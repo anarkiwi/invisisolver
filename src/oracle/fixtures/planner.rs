@@ -83,6 +83,16 @@ struct Case {
     setup: Vec<String>,
 }
 
+pub(super) fn flags(generator: &str, policy: &str, states: usize) -> Vec<String> {
+    vec![
+        "--graph".into(),
+        "--frotz".into(),
+        format!("--states={}", states),
+        format!("--{}", generator),
+        format!("--{policy}"),
+    ]
+}
+
 impl Case {
     fn search(
         &self,
@@ -93,19 +103,12 @@ impl Case {
         (depth, states): (usize, usize),
         work: &mut graph::Work,
     ) -> Result<Vec<String>> {
-        let flags = vec![
-            "--graph".into(),
-            "--frotz".into(),
-            format!("--states={}", states),
-            format!("--{}", self.generator),
-            format!("--{policy}"),
-        ];
         solve_measured(
             story,
             Goal::parse(goal)?,
             depth,
             self.seed,
-            flags,
+            flags(&self.generator, policy, states),
             Some(start),
             work,
         )
