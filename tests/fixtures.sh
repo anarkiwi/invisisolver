@@ -16,6 +16,7 @@ if [ ! -f target/planetfall.z3 ]; then
     curl -fsSL https://raw.githubusercontent.com/historicalsource/planetfall/7e7af123451789d7d1e59a057e299d6ceed43df8/planetfall.zip -o target/planetfall.z3
 fi
 echo '94add8ed336846aad0130cd3db08a83f6e38f0a2180412b25432b6cfb8ccf80e  target/planetfall.z3' | sha256sum -c -
+bash -ec "source tests/planetfall-fixture.sh"
 if [ ! -f target/zork3.z3 ]; then
     curl -fsSL https://raw.githubusercontent.com/historicalsource/zork3/3ec9ed412b5f3cafe65d83c727d07db1fe4a86a8/zork3.zip -o target/zork3.z3
 fi

@@ -14,6 +14,7 @@ mod ir;
 mod lift;
 mod novelty;
 mod oracle;
+mod planetfall;
 mod policy;
 pub mod probe;
 mod provenance;
@@ -902,6 +903,7 @@ pub fn cli() -> Result<()> {
     if let [file, flag, rest @ ..] = args.as_slice() {
         let tool: fn(&[u8], &[String]) -> Result<()> = match flag.as_str() {
             "--debug" => debug::run,
+            "--planetfall" => planetfall::run,
             "--ir" => ir::run,
             "--disasm" => dis::run,
             "--probe" => probe::run,

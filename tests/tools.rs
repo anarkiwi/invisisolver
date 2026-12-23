@@ -650,3 +650,37 @@ fn temporal_planning() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+#[ignore = "requires fixtures"]
+fn planetfall_walkthrough() -> Result<()> {
+    let guide = "target/oracle/planetfall.step1";
+    let run = |story, seed| cli(story, &["--planetfall", guide, seed]);
+    assert!(run("planetfall", "0").is_err());
+    assert!(run("zork1", "1").is_err());
+    assert!(cli("planetfall", &["--planetfall", "target/planetfall.z3"]).is_err());
+    for (seed, colors) in [
+        ("1", json!(["gray", "brown"])),
+        ("3", json!(["brown", "blue", "red"])),
+        ("41", json!(["gray", "blue"])),
+    ] {
+        let result: Value = serde_json::from_str(&run("planetfall", seed)?)?;
+        assert_eq!(result["colors"], colors);
+        assert_eq!(result["score"], 80);
+        assert_eq!(result["repairs"], json!([true, true, true]));
+        let commands = result["commands"].as_array().unwrap();
+        let mut file = tempfile::NamedTempFile::new()?;
+        for cmd in commands {
+            use std::io::Write;
+            writeln!(file, "{}", cmd.as_str().unwrap())?;
+        }
+        let output = Command::new("/usr/games/dfrotz")
+            .args(["-m", "-p", "-s", seed, "target/planetfall.z3"])
+            .stdin(file.reopen()?)
+            .output()?;
+        let text = String::from_utf8(output.stdout)?;
+        assert!(output.status.success() && text.contains("promotion to Lieutenant First Class."));
+        assert!(text.contains("Your score would be 80 (out of 80 points)"));
+    }
+    Ok(())
+}

@@ -1,20 +1,11 @@
 #!/bin/bash
 set -euo pipefail
-umask 077
-mkdir -p target/oracle target/ablation
-source_file=target/oracle/planetfall.step1
-story=target/planetfall.z3
+source tests/planetfall-fixture.sh
+mkdir -p target/ablation
 output=target/ablation/planetfall
 start=$(date +%s%N)
 commands=$(mktemp "$output.XXXXXXXX")
 trap 'rm -f "$commands"' EXIT
-if [[ ! -s $source_file ]]; then
-    curl -fsSL https://www.ifarchive.org/if-archive/infocom/hints/solutions/planetfall.step1 -o "$source_file"
-fi
-sha256sum -c - <<HASHES
-d5ba45dda8f167875abfdc86955efdbcf1d14df46088582962d1d8b66b01a23d  $source_file
-94add8ed336846aad0130cd3db08a83f6e38f0a2180412b25432b6cfb8ccf80e  $story
-HASHES
 awk '
     function repeat(cmd, count) {while (count-- > 0) print cmd}
     function emit(section, color,    i, cmd) {
@@ -56,9 +47,7 @@ awk '
     }
 ' "$source_file" >"$commands"
 echo "f37540a345441532734c80469d6097edfb46215b3dafece83fa67e323515de9d  $commands" | sha256sum -c -
-/usr/games/dfrotz -m -p -s 1 "$story" <"$commands" >"$output.log"
-grep -Fq 'your promotion to Lieutenant First Class.' "$output.log"
-grep -Fq 'Your score would be 80 (out of 80 points)' "$output.log"
+verify_planetfall 1 "$commands" "$output.log"
 mv "$commands" "$output.win"
 awk -v elapsed="$(($(date +%s%N)-start))" 'END {
     printf "Planetfall seed 1, %d/%d commands verified, %.2f/s\n", NR, NR, NR*1e9/elapsed
