@@ -320,6 +320,7 @@ fn analyze(
 pub fn run(story: &[u8], args: &[String]) -> Result<()> {
     let mut roots = BTreeSet::new();
     let mut path = None;
+    let mut forks = None;
     let mut seed = 1;
     let mut handlers = false;
     let mut view = View::Full;
@@ -343,6 +344,8 @@ pub fn run(story: &[u8], args: &[String]) -> Result<()> {
             roots.insert(usize::from_str_radix(hex.trim_start_matches("0x"), 16)?);
         } else if let Some(p) = arg.strip_prefix("--trace=") {
             ensure!(path.replace(p).is_none(), "one trace file");
+        } else if let Some(p) = arg.strip_prefix("--forks=") {
+            ensure!(forks.replace(p).is_none(), "one fork file");
         } else if let Some(value) = arg.strip_prefix("--seed=") {
             seed = value.parse()?;
         } else if arg == "--handlers" {
@@ -354,6 +357,10 @@ pub fn run(story: &[u8], args: &[String]) -> Result<()> {
     ensure!(
         view != View::Dot || (!roots.is_empty() && !handlers && path.is_none()),
         "DOT requires explicit routines only"
+    );
+    ensure!(
+        forks.is_none() || view == View::Trace,
+        "--forks requires --trace-only"
     );
     ensure!(
         view != View::Trace || (path.is_some() && roots.is_empty() && !handlers),
@@ -376,13 +383,17 @@ pub fn run(story: &[u8], args: &[String]) -> Result<()> {
     }
     let mut observed = BTreeMap::new();
     if let Some(path) = path {
-        let commands = fs::read_to_string(path)?
-            .lines()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(String::from)
-            .collect::<Vec<_>>();
-        let trace = trace::collect(story, seed, &commands)?;
+        let read = |file: &str| -> Result<Vec<String>> {
+            Ok(fs::read_to_string(file)?
+                .lines()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(String::from)
+                .collect())
+        };
+        let commands = read(path)?;
+        let alternatives = forks.map(read).transpose()?;
+        let trace = trace::collect(story, seed, &commands, alternatives.as_deref())?;
         report["trace"] = trace.report;
         if view == View::Trace {
             println!("{report}");

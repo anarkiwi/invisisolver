@@ -349,21 +349,23 @@ impl Turn {
     }
 }
 
-pub(super) fn collect(story: &[u8], seed: u32, commands: &[String]) -> Result<Trace> {
-    ensure!(story.len() >= 64 && story[0] == 3, "expected V3 story");
-    let mut vm = machine(story, seed);
-    frotz::configure(&mut vm, seed);
-    let mut calls = BTreeMap::<usize, BTreeSet<usize>>::new();
-    let mut timers = BTreeMap::<(usize, usize, u8), BTreeSet<usize>>::new();
-    let mut turns = Vec::new();
-    let mut checks = Checks::default();
-    let mut instructions = 0usize;
-    let start = Instant::now();
-    let dynamic = usize::from(word(story, 14));
-    for (turn, command) in std::iter::once(None)
-        .chain(commands.iter().map(Some))
-        .enumerate()
-    {
+#[derive(Default)]
+struct Recorder {
+    calls: super::Calls,
+    timers: BTreeMap<(usize, usize, u8), BTreeSet<usize>>,
+    turns: Vec<Value>,
+    checks: Checks,
+    instructions: usize,
+}
+
+impl Recorder {
+    fn record(
+        &mut self,
+        vm: &mut Vm,
+        turn: usize,
+        command: Option<&String>,
+        dynamic: usize,
+    ) -> Result<bool> {
         let before = vm.debug_memory()[..dynamic].to_vec();
         vm.choices = Some(Choices {
             profile: true,
@@ -376,29 +378,29 @@ pub(super) fn collect(story: &[u8], seed: u32, commands: &[String]) -> Result<Tr
         let mut count = 0;
         let stop = vm.run_observed(
             |cpu| {
-                events.finish_write(cpu.debug_memory(), &mut checks, turn);
+                events.finish_write(cpu.debug_memory(), &mut self.checks, turn);
                 count += 1;
                 if count > 1_000_000 {
                     return true;
                 }
-                events.observe(cpu, cpu.decode_instruction(cpu.debug_pc()), &mut checks);
+                events.observe(
+                    cpu,
+                    cpu.decode_instruction(cpu.debug_pc()),
+                    &mut self.checks,
+                );
                 false
             },
             |_| false,
         )?;
         ensure!(stop.is_some(), "instruction budget exceeded on turn {turn}");
-        ensure!(
-            turn == commands.len() || stop == Some(Step::ReadLine),
-            "story ended at turn {turn}"
-        );
         for (pc, target) in vm.choices.take().unwrap().calls {
-            calls.entry(pc).or_default().insert(target);
+            self.calls.entry(pc).or_default().insert(target);
         }
         for counter in &events.counters {
             if let Some(site) = counter.callback
                 && !counter.tests.is_empty()
             {
-                timers
+                self.timers
                     .entry((site.call_pc, site.routine, counter.global))
                     .or_default()
                     .insert(turn);
@@ -412,18 +414,74 @@ pub(super) fn collect(story: &[u8], seed: u32, commands: &[String]) -> Result<Tr
                 (a != b).then(|| json!({"global":slot,"before":a,"after":b}))
             })
             .collect::<Vec<_>>();
-        turns.push(
+        self.turns.push(
             json!({"turn":turn,"command":command,"objects":delta::changes(&before,after)?,
             "globals":globals,"counters":events.counters,"writes":events.writes,"instructions":count}),
         );
         vm.ui.0.clear();
-        instructions += count;
+        self.instructions += count;
+        Ok(stop == Some(Step::ReadLine))
+    }
+}
+
+pub(super) fn collect(
+    story: &[u8],
+    seed: u32,
+    commands: &[String],
+    forks: Option<&[String]>,
+) -> Result<Trace> {
+    ensure!(story.len() >= 64 && story[0] == 3, "expected V3 story");
+    let new_vm = || {
+        let mut vm = machine(story, seed);
+        frotz::configure(&mut vm, seed);
+        vm
+    };
+    let mut branch = if let Some(alts) = forks {
+        ensure!(
+            alts.len() == commands.len(),
+            "expected one fork command per trace command"
+        );
+        Some((alts, new_vm(), Recorder::default()))
+    } else {
+        None
+    };
+    let mut vm = new_vm();
+    let mut main = Recorder::default();
+    let start = Instant::now();
+    let dynamic = usize::from(word(story, 14));
+    for (turn, command) in std::iter::once(None)
+        .chain(commands.iter().map(Some))
+        .enumerate()
+    {
+        if let Some((alts, fork, recorder)) = &mut branch
+            && command.is_some()
+        {
+            fork.resume_prompt(&vm.prompt());
+            let prompt = recorder.record(fork, turn, Some(&alts[turn - 1]), dynamic)?;
+            recorder.turns[turn - 1]["prompt"] = json!(prompt);
+        }
+        let prompt = main.record(&mut vm, turn, command, dynamic)?;
+        ensure!(
+            turn == commands.len() || prompt,
+            "story ended at turn {turn}"
+        );
+        let instructions = main.instructions
+            + branch
+                .as_ref()
+                .map_or(0, |(_, _, recorder)| recorder.instructions);
         eprintln!(
             "trace turn={turn}/{} instructions={instructions} {:.0} instructions/s",
             commands.len(),
             instructions as f64 / start.elapsed().as_secs_f64()
         );
     }
+    let Recorder {
+        calls,
+        timers,
+        turns,
+        checks,
+        ..
+    } = main;
     let timers = timers
         .into_iter()
         .map(|((pc, routine, slot), turns)| {
@@ -441,7 +499,11 @@ pub(super) fn collect(story: &[u8], seed: u32, commands: &[String]) -> Result<Tr
             )
         })
         .collect();
-    let report = json!({"scope":"observed_transitions","seed":seed,"turns":turns,"timer_candidates":timers,"checks":checks,"indirect_calls":indirect});
+    let mut report = json!({"scope":"observed_transitions","seed":seed,"turns":turns,"timer_candidates":timers,"checks":checks,"indirect_calls":indirect});
+    if let Some((_, _, recorder)) = branch {
+        report["forks"] = Value::Array(recorder.turns);
+        report["fork_checks"] = json!(recorder.checks);
+    }
     Ok(Trace { calls, report })
 }
 
@@ -456,7 +518,7 @@ mod tests {
         commands.extend(vec!["wait".to_string(); 7]);
         commands.extend(["w".to_string(), "get into webbing".to_string()]);
         commands.extend(vec!["wait".to_string(); 9]);
-        let trace = collect(&story, 1, &commands)?;
+        let trace = collect(&story, 1, &commands, None)?;
         let report = &trace.report;
         assert_eq!(report["checks"]["mismatches"], json!([]));
         assert!(report["checks"]["verified"]["insert_obj"].as_u64().unwrap() > 0);
@@ -515,7 +577,7 @@ mod tests {
         story[helper..helper + 16].copy_from_slice(&[
             0, 0x0e, 102, 52, 0x99, 102, 0x0e, 102, 240, 0x0b, 102, 29, 0x0b, 102, 29, 0xb0,
         ]);
-        let trace = collect(&story, 1, &[])?;
+        let trace = collect(&story, 1, &[], None)?;
         let turn = &trace.report["turns"][0];
         assert_eq!(trace.report["checks"]["mismatches"], json!([]));
         let writes = turn["writes"].as_array().unwrap();
@@ -564,14 +626,32 @@ mod tests {
     }
 
     #[test]
+    fn isolated_fork_metadata() -> Result<()> {
+        let story = std::fs::read("target/planetfall.z3")?;
+        let commands = vec!["wait".to_owned(); 8];
+        let probes = vec!["get card".to_owned(); 8];
+        assert!(collect(&story, 1, &commands, Some(&probes[..7])).is_err());
+        let baseline = collect(&story, 1, &commands, None)?;
+        let mut paired = collect(&story, 1, &commands, Some(&probes))?;
+        let fields = paired.report.as_object_mut().unwrap();
+        let checks = fields.remove("fork_checks").unwrap();
+        assert_eq!(checks["mismatches"], json!([]));
+        assert!(checks["verified"]["insert_obj"].as_u64().unwrap() >= 8);
+        fields.remove("forks").unwrap();
+        assert_eq!(baseline.calls, paired.calls);
+        assert_eq!(baseline.report, paired.report);
+        Ok(())
+    }
+
+    #[test]
     fn counter_expiry() -> Result<()> {
         let story = std::fs::read("target/counter.z3")?;
         let commands = vec!["wait".to_owned(); 9];
-        let trace = collect(&story, 1, &commands[..8])?;
+        let trace = collect(&story, 1, &commands[..8], None)?;
         let checks = &trace.report["checks"];
         assert_eq!(checks["verified"]["inc_chk"], 8);
         assert_eq!(checks["mismatches"], json!([]));
-        assert!(collect(&story, 1, &commands).is_err());
+        assert!(collect(&story, 1, &commands, None).is_err());
         Ok(())
     }
 }

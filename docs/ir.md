@@ -27,6 +27,8 @@ Use `--trace-only` with `--trace=FILE` to check a schedule, inspect object chang
 jq '.trace | {seed, turns: (.turns | length), mismatches: .checks.mismatches}' target/prompts.json
 ```
 
+With `--trace-only`, pass `--forks=FILE` with one nonempty alternate per main command. The VM runs each alternate on a separate machine restored to the corresponding pre-command prompt. The `trace.forks` array omits boot and marks whether each outcome reached a new prompt. Fork checks are separate from mainline coverage and timers. The [transition fidelity benchmark](fidelity.md) uses this mode.
+
 ## Inspecting a specific effect
 
 ```sh

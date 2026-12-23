@@ -13,8 +13,8 @@ from tools.routes import append_move, route, topology
 from tools.world import inventory
 
 
-def replay_trace(solver, story, seed, commands):
-    """Check the native prompt sequence including boot without lifting routines."""
+def trace_report(solver, story, seed, commands, forks_path=None):
+    """Verify the mainline trace while optionally recording isolated probes."""
     with NamedTemporaryFile(dir=story.parent, mode="w", encoding="utf8") as stream:
         stream.writelines(f"{cmd}\n" for cmd in commands)
         stream.flush()
@@ -27,6 +27,7 @@ def replay_trace(solver, story, seed, commands):
                     "--trace-only",
                     f"--seed={seed}",
                     f"--trace={stream.name}",
+                    *([f"--forks={forks_path}"] if forks_path is not None else []),
                 ],
                 stderr=subprocess.PIPE,
             )
@@ -41,7 +42,12 @@ def replay_trace(solver, story, seed, commands):
         or any(t["command"] != cmd.strip() for t, cmd in zip(turns[1:], commands))
     ):
         raise ValueError("unverified prompt trace")
-    return turns
+    return trace
+
+
+def replay_trace(solver, story, seed, commands):
+    """Check the native prompt sequence including boot without lifting routines."""
+    return trace_report(solver, story, seed, commands)["turns"]
 
 
 def changes(turn):

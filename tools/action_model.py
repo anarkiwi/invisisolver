@@ -75,10 +75,17 @@ def compile_model(story, solver):
         "exchanges": action_sites.exchanges(ir, callbacks),
         "exits": exits,
         "events": ir["event_rules"],
+        "registered": sorted(
+            owner
+            for owner, labels in roots.items()
+            if any(label.startswith("callback:") for label in labels)
+        ),
     }
 
 
-def _ground(site, roles):
+def ground(site, roles):
+    """Bind a parameterized object update and its extracted guards."""
+
     def resolve(term):
         return roles.get(term) if isinstance(term, str) else term
 
@@ -117,11 +124,12 @@ def _arrival(schema, roles):
     }
 
 
-def _writes(schema, roles):
+def writes_for(schema, roles):
+    """Instantiate the grammar handler or exit for an action binding."""
     direction = roles["direction"]
     if direction is None:
         sites = schema["handlers"].get(str(roles["routine"]), ())
-        return [w for site in sites if (w := _ground(site, roles))]
+        return [w for site in sites if (w := ground(site, roles))]
     room, actor = roles["room"], roles["actor"]
     key = f"property:{room}:{direction}"
     row = schema["exits"].get(key, {})
@@ -148,11 +156,11 @@ def predict(compiled, command, locations):
             actor = next(iter(context), None)
         room = context.get(actor)
         roles = dict(parse, actor=actor, room=room)
-        writes = _writes(schema, roles)
+        writes = writes_for(schema, roles)
         overrides = []
         for owner in schema["callbacks"].get(str(roles["direct"]), ()):
             for site in schema["handlers"][str(owner)]:
-                if (w := _ground(site, roles)) and w["effect"][0] == roles["direct"]:
+                if (w := ground(site, roles)) and w["effect"][0] == roles["direct"]:
                     overrides.append(w)
         yield dict(
             roles, writes=writes, arrival=_arrival(schema, roles), overrides=overrides
