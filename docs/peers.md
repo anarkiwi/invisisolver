@@ -1,12 +1,5 @@
 # Paired solver experiments
 
-| Peer snapshot | What to borrow |
-| --- | --- |
-| gr-tactira `3159a3d0`, `docs/boxer-iter.md`, `scripts/boxer-iter` | One invocation produces a scorecard against a baseline. Fixed regression subsets support quick iteration. A saved plan allows rerunning individual phases. |
-| iqmodels `20ce350a`, `docs/ops/model-improvement.md` | Score the answer the classifier serves. Keep raw predictions to explain misses. Group related examples by source and inspect regressions per slice. |
-| gravity-inversion `0d236ee`, `docs/liftstudy.md`, `tools/liftstudy.py` | Freeze player families and evaluation scope. Reject unmatched runs, retain paired failures and identify which coordinate blocked a candidate. Confirm the winner on a separate fold before changing production. |
-
-## Applying the pattern
 
 1. Freeze the story bytes, seed, goal, ordered commands and search bounds. Change one pruning rule. Compare the same cases in the same evaluator. For a fixed deterministic suite, exact differences suffice. Seeds of one story share its puzzles and provide limited evidence of generalization.
 2. Count a solution only after fresh replay. Keep route length and search work separate. A lost solution blocks promotion even if another case starts passing. An exhausted search establishes only a miss under the recorded policy and bounds.
