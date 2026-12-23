@@ -69,3 +69,12 @@ cargo build --locked --release --features prompt-words
 RAYON_NUM_THREADS=2 target/release/invisisolver target/zork1.z3 \
   --victory 'Inside the Barrow' 50000 >target/prompt-victory.json
 ```
+
+Run the independent replay regression with two workers.
+
+```sh
+RAYON_NUM_THREADS=2 cargo test --release --locked --features prompt-words \
+  frotz::tests::victory_prefix -- --ignored
+```
+
+The test starts from a fresh VM and searches for the ending. It sends the best route to dfrotz, checks the reported score and inspects the trophy case for the platinum bar. A successful test establishes a partial route. Only `search.won` establishes victory.
