@@ -1141,6 +1141,35 @@ mod tests {
     }
 
     #[test]
+    fn cached_instructions_respect_breakpoints_and_memory_traces() -> Result<()> {
+        let mut story = puzzle();
+        let pc = usize::from(u16::from_be_bytes([story[6], story[7]]));
+        story[pc..pc + 3].copy_from_slice(&[0xb4, 0xb4, 0xba]);
+        let mut vm = machine(&story, 1);
+        let mut start = vm.debug_checkpoint();
+        assert_eq!(vm.step()?, Step::Done);
+        vm.debug_restore(&start, false);
+        assert_eq!(vm.run_until(|i| i.addr == pc + 1)?, None);
+        assert_eq!(vm.debug_pc(), pc + 1);
+        vm.debug_restore(&start, false);
+        vm.start_trace();
+        assert_eq!(vm.step()?, Step::Done);
+        let (_, events) = vm.finish_trace();
+        for addr in pc..pc + 3 {
+            assert!(events.contains(&(false, addr, 1)));
+        }
+        start.pc = start.memory.len() - 2;
+        start.memory[start.pc..].copy_from_slice(&[0xb4, 0xba]);
+        vm.debug_restore(&start, false);
+        assert_eq!(vm.step()?, Step::Done);
+        start.memory[start.pc] = 0xba;
+        vm.debug_restore(&start, false);
+        assert_eq!(vm.step()?, Step::Done);
+        assert_eq!(vm.debug_pc(), start.pc);
+        Ok(())
+    }
+
+    #[test]
     fn breakpoint_and_bounds() {
         let story = puzzle();
         let initial = u16::from_be_bytes([story[6], story[7]]);

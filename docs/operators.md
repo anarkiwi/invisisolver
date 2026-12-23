@@ -23,7 +23,7 @@ Append game names to the first script to run a subset. The summary for each game
 3. **Repair.** On a miss, pass only the remaining rules, initial parents and static exits to the inference function. Order actor parent writes against that actor's location guards. Account for the final destination of a timed trip. If exactly one location change is missing and a direct exit exists, insert a movement rule and reduce the resulting precedence graph. The native VM checks the proposed transition. Dispatch for addressed robot orders remains unsupported.
 4. **Verification.** Run each distinct candidate schedule from boot. Check the ending and score or rank independently in dfrotz. Suspended retains the panel's physical repair objective. Its symbolic reset handler uses the candidate's own prompt. The reset commands lie outside the withheld inventory.
 
-The optional `trial_limit` field in the native regression request bounds total VM trials over all discrepancy passes. Here it equals the intact model's work for the same seed. A `trial limit` stop leaves further schedules unexplored. A `no schedule` stop exhausts this model and planner. Neither establishes that the game itself is unsolvable.
+The optional `trial_limit` field in the native regression request bounds total attempted commands over all discrepancy passes, including [cached transitions](regression.md#vm-reuse-and-search-budgets). Here it equals the intact model's work for the same seed. A `trial limit` stop leaves further schedules unexplored. A `no schedule` stop exhausts this model and planner. Neither establishes that the game itself is unsolvable.
 
 ## Read a loss
 

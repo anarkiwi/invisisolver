@@ -13,7 +13,7 @@ use outcomes::Alternative;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap, hash_map::Entry};
 use std::time::Instant;
 
 #[derive(Serialize, Deserialize, Debug)]
@@ -59,6 +59,7 @@ struct Request {
     #[serde(flatten)]
     model: Model,
     trial_limit: Option<usize>,
+    transition_cache_bytes: Option<usize>,
 }
 
 fn locations(actors: &Actors, s: &State, cmd: &str) -> Vec<(u8, u8)> {
@@ -366,6 +367,7 @@ pub(super) fn solve(
     let Request {
         mut model,
         trial_limit,
+        transition_cache_bytes,
     } = serde_json::from_str(script)?;
     ensure!(
         model.seed == seed && model.story == refine::identity(story),
@@ -387,7 +389,7 @@ pub(super) fn solve(
     }
     let initial = target.check(advance(vm, &target.goal, false)?);
     if initial == Outcome::Hit {
-        return Ok(json!({"commands":[],"trials":0}));
+        return Ok(json!({"commands":[],"trials":0,"cache_hits":0,"vm_calls":0}));
     }
     let Outcome::Next(state) = initial else {
         anyhow::bail!("missing prompt")
@@ -403,6 +405,7 @@ pub(super) fn solve(
         done: vec![false; rules.len()],
         path: vec![],
         trials: 0,
+        memo: Transitions::new(&state, transition_cache_bytes.unwrap_or(32 << 20)),
         trial_limit,
         deepest: 0,
         blocked: BTreeSet::new(),
@@ -421,6 +424,7 @@ pub(super) fn solve(
     }
     Ok(
         json!({"commands":planner.path,"trials":planner.trials,"seed":seed,
+        "vm_calls":planner.trials-planner.memo.hits,"cache_hits":planner.memo.hits,
         "roots":roots,"relevant":planner.order,"rules":rules.len()}),
     )
 }
@@ -442,7 +446,51 @@ impl Trip {
     }
 }
 
+// A guarded command also depends on its rule's outcome predicates.
+struct Transitions<'a> {
+    table: HashMap<(State, &'a str, Option<usize>), Outcome>,
+    limit: usize,
+    hits: usize,
+}
+
+impl<'a> Transitions<'a> {
+    fn new(state: &State, bytes: usize) -> Self {
+        Self {
+            table: HashMap::new(),
+            limit: bytes / (2 * state.memory.len()),
+            hits: 0,
+        }
+    }
+
+    fn run(
+        &mut self,
+        state: &State,
+        cmd: &'a str,
+        guard: Option<usize>,
+        execute: impl FnOnce() -> Result<Outcome>,
+    ) -> Result<Outcome> {
+        if self.limit == 0 {
+            return execute();
+        }
+        let room = self.table.len() < self.limit;
+        match self.table.entry((state.clone(), cmd, guard)) {
+            Entry::Occupied(e) => {
+                self.hits += 1;
+                Ok(e.get().clone())
+            }
+            Entry::Vacant(e) => {
+                let out = execute()?;
+                if room {
+                    e.insert(out.clone());
+                }
+                Ok(out)
+            }
+        }
+    }
+}
+
 struct Planner<'a> {
+    memo: Transitions<'a>,
     rules: &'a [Rule],
     target: &'a Target,
     order: Vec<usize>,
@@ -458,6 +506,11 @@ struct Planner<'a> {
 
 impl Planner<'_> {
     fn stopped(&self, reason: &'static str) -> anyhow::Error {
+        eprintln!(
+            "vm_calls {} cache_hits {}",
+            self.trials - self.memo.hits,
+            self.memo.hits
+        );
         if !self.blocked.is_empty() {
             eprintln!("blocked {}", json!(self.blocked));
         }
@@ -517,14 +570,15 @@ impl Planner<'_> {
                     self.trials as f64 / self.start.elapsed().as_secs_f64()
                 )
             }
-            let out = if let Some(i) = id
-                && !self.rules[i].outcomes.is_empty()
-            {
-                outcomes::probe(vm, s, &self.rules[i], &self.target.goal)?
-            } else {
-                play(vm, s, cmd, &self.target.goal, false)?
-            };
-            let out = self.target.check(out);
+            let guard = id.filter(|&i| !self.rules[i].outcomes.is_empty());
+            let out = self.memo.run(s, cmd, guard, || {
+                let out = if let Some(i) = guard {
+                    outcomes::probe(vm, s, &self.rules[i], &self.target.goal)?
+                } else {
+                    play(vm, s, cmd, &self.target.goal, false)?
+                };
+                Ok(self.target.check(out))
+            })?;
 
             if out == Outcome::Hit {
                 self.path.push(cmd);
@@ -619,6 +673,76 @@ mod tests {
         assert_eq!(solve("in=Poet:Central Chamber")?["commands"], json!([]));
         assert!(solve("in=camera:Poet").is_err());
         assert!(solve("Some other ending").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn transition_reuse_preserves_discrepancy_and_budget() -> Result<()> {
+        let story = std::fs::read("target/zork1.z3")?;
+        let goal = "Closed.";
+        let rules = ["north", "open mailbox", "close mailbox", "close mailbox"]
+            .into_iter()
+            .enumerate()
+            .map(|(i, cmd)| {
+                json!({"id":i,"cmd":cmd,"changes":[],"goal":i>=2,"duration":1,
+                "locations":if i<2 {vec![[44,64]]} else {vec![]},
+                "requires":i.checked_sub(2).into_iter().collect::<Vec<_>>() })
+            })
+            .collect::<Vec<_>>();
+        let model = json!({"story":refine::identity(&story),"seed":1,"goal":goal,"rules":rules});
+        let solve = |m: &Value| report(&story, goal, &m.to_string(), 1, Mode::Regress);
+        let cached = solve(&model)?;
+        assert_eq!(cached["commands"], json!(["open mailbox", "close mailbox"]));
+        assert!(cached["cache_hits"].as_u64().unwrap() > 0);
+        let trials = cached["trials"].as_u64().unwrap();
+        assert_eq!(
+            cached["vm_calls"].as_u64().unwrap() + cached["cache_hits"].as_u64().unwrap(),
+            trials
+        );
+        for bytes in [
+            0,
+            2 * usize::from(u16::from_be_bytes([story[14], story[15]])),
+            32 << 20,
+        ] {
+            let mut request = model.clone();
+            request["transition_cache_bytes"] = json!(bytes);
+            let result = solve(&request)?;
+            assert_eq!(result["trials"], trials);
+            assert_eq!(result["commands"], cached["commands"]);
+            assert_eq!(result["cache_hits"] == 0, bytes == 0);
+            request["trial_limit"] = json!(trials - 1);
+            assert_eq!(solve(&request).unwrap_err().to_string(), "trial limit");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn memo_distinguishes_guards_and_prompts() -> Result<()> {
+        let mut vm = crate::machine(&std::fs::read("target/puzzle.z3")?, 1);
+        let goal = crate::Goal::Pc(usize::MAX);
+        let Outcome::Next(root) = advance(&mut vm, &goal, false)? else {
+            panic!()
+        };
+        let Outcome::Next(next) = play(&mut vm, &root, "start", &goal, false)? else {
+            panic!()
+        };
+        let mut cache = Transitions::new(&root, usize::MAX);
+        for (state, guard) in [
+            (&root, None),
+            (&root, Some(0)),
+            (&root, Some(1)),
+            (&next, None),
+        ] {
+            assert_eq!(
+                cache.run(state, "look", guard, || Ok(Outcome::End))?,
+                Outcome::End
+            );
+        }
+        assert_eq!(cache.hits, 0);
+        assert_eq!(
+            cache.run(&root, "look", Some(1), || panic!())?,
+            Outcome::End
+        );
         Ok(())
     }
 
