@@ -17,16 +17,18 @@ The first policy is the baseline. Every other policy consumes one reserved attem
 ```sh
 study=$(jq -er .study target/dev.json)
 arm=$(jq -er .candidate target/dev/globals/comparison.json)
-stoneburner --db target/dev/study.sqlite explain "$study" "$arm" --coordinate switches cost
+stoneburner --db target/dev/study.sqlite explain "$study" "$arm" --coordinate switches solved
 jq '.arms, .conflicts, .frontier, .verdict_frontier' target/navigation.json
 ```
 
-* `cost` minimizes replayed input count per case. A bounded miss costs depth plus one. The witness includes the route, final response and stop reason for each side.
-* `executed` records actual probes including the final parallel batch. It is diagnostic. Ordered probes up to the first hit appear as `turns` in its witness.
-* `--protect-work` adds a required `work` metric. Successful searches pay executed probes. Misses pay the entire case budget, so stopping earlier on an unsolved case earns no credit. This allows a faster equal-length solution to qualify and blocks extra work on an already solved case.
+* `solved` compares replay-verified success on every case. Its witness includes the route, final response and stop reason for each side.
+* `length` minimizes the number of inputs when both policies solve the case.
+* `executed` counts probes including the final parallel batch. It is diagnostic by default. Add `--protect-work` to require no increase on cases both policies solve. Ordered probes up to the first hit appear as `turns` in its witness.
+
+When either side misses, Stoneburner records neutral length and work verdicts without deltas. The numeric frontier excludes such incomplete vectors. Use `verdict_frontier` to compare gains, ties and losses across all cases. Raw measurements retain actual probe counts and use zero for absent route lengths.
 
 Stoneburner verifies exact integer effects and the shared baseline measurements. The solver checks replay in a fresh VM. The runner validates the case inventory, story identity, policy, seed, command vocabulary, goal output and bounds. A failed solver process records an invalid attempt and stops the run.
 
-A nomination needs a gain with no required losses. The numeric frontier compares magnitudes and the verdict frontier compares gain, tie and loss. On the development fixtures, globals recovers both timed goals. Exhaustive search spends extra probes on the signal case. On the navigation fixtures, both alternatives spend extra probes on the Zork I house case. Inspect these separately before choosing a policy.
+A nomination needs a gain with no required losses. On the development fixtures, globals recovers both timed goals. Exhaustive search spends extra probes on the signal case. On the navigation fixtures, both alternatives spend extra probes on the Zork I house case. Inspect these separately before choosing a policy.
 
-These suites are development evidence. The runner never accepts an incumbent or consumes a sealed confirmation. Use [Stoneburner’s confirmation workflow](https://github.com/anarkiwi/stoneburner/blob/8623c8eb866f0922bd1f2a769e2b05856273ecbd/docs/usage.md#confirmation) with independent puzzles for promotion.
+These suites are development evidence. The runner never accepts an incumbent or consumes a sealed confirmation. Use [Stoneburner’s confirmation workflow](https://github.com/anarkiwi/stoneburner/blob/54a5f05fa2d07974878644cf7e3028956c8d617b/docs/usage.md#confirmation) with independent puzzles for promotion.

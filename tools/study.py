@@ -20,17 +20,24 @@ def freeze(args):
         raise ValueError("expected distinct named cases")
     if len(set(args.policies)) != len(args.policies):
         raise ValueError("expected distinct policies")
-    roles = {"cost": "required", "executed": "diagnostic"}
-    if args.protect_work:
-        roles["work"] = "required"
+    roles = {
+        "solved": "required",
+        "length": "required",
+        "executed": "required" if args.protect_work else "diagnostic",
+    }
     return {
         "project": "invisisolver",
         "scope": "development",
         "budget": len(args.policies) - 1,
         "protocol": {
             "evaluator": digest(args.solver.read_bytes()),
-            "adapter": "verified-length-or-depth-plus-one/v1",
-            "stoneburner_exact_v1": dict.fromkeys(roles, "min"),
+            "adapter": "replayed-route/v1",
+            "stoneburner_exact_v1": {
+                "solved": "max",
+                "length": "min",
+                "executed": "min",
+            },
+            "stoneburner_paired_v1": {"length": "solved", "executed": "solved"},
         },
         "units": sorted(set(stories.values())),
         "stories": stories,
@@ -46,7 +53,7 @@ def freeze(args):
 
 
 def score(case, story, policy, arm):
-    """Check a native replay result and charge a bounded miss beyond the depth."""
+    """Check a native replay result and return per-case measurements."""
     if (arm["story_sha256"], arm["seed"], arm["policy"]) != (
         story,
         case["seed"],
@@ -57,7 +64,7 @@ def score(case, story, policy, arm):
     if length is None:
         if arm["stop"] not in {"frontier", "depth", "budget"} or arm["results"]:
             raise ValueError("inconsistent miss")
-        return case["depth"] + 1
+        return {"solved": 0, "length": 0, "executed": arm["executed"]}
     (hit,) = arm["results"]
     if (
         arm["stop"] != "goal"
@@ -67,7 +74,7 @@ def score(case, story, policy, arm):
         or not set(hit["commands"]).issubset(case["commands"])
     ):
         raise ValueError("inconsistent replay")
-    return length
+    return {"solved": 1, "length": length, "executed": arm["executed"]}
 
 
 def export(directory, plan, policies, report):
@@ -81,34 +88,17 @@ def export(directory, plan, policies, report):
         if case != row["case"]:
             raise ValueError(f"case mismatch for {name}")
         arms = ("leader", "candidate")
-        measurements[name] = {
-            "cost": [
-                score(case, plan["stories"][name], policy, row[side])
-                for side, policy in zip(arms, policies, strict=True)
-            ],
-            "executed": [row[side]["executed"] for side in arms],
-        }
-        if "work" in plan["protocol"]["stoneburner_exact_v1"]:
-            measurements[name]["work"] = [
-                (
-                    row[side]["executed"]
-                    if row[side]["verified_length"] is not None
-                    else case["budget"]
-                )
-                for side in arms
-            ]
-            pointers[name, "work"] = [
-                f"/native/cases/{index}/case/budget",
-                *(
-                    f"/native/cases/{index}/{side}/{field}"
-                    for side in arms
-                    for field in ("stop", "executed")
-                ),
-            ]
+        paired = [
+            score(case, plan["stories"][name], policy, row[side])
+            for side, policy in zip(arms, policies, strict=True)
+        ]
+        measurements[name] = {}
         for key, fields in (
-            ("cost", ("stop", "verified_length", "results")),
-            ("executed", ("turns", "executed")),
+            ("solved", ("stop", "results")),
+            ("length", ("verified_length", "results")),
+            ("executed", ("stop", "turns", "executed")),
         ):
+            measurements[name][key] = [arm[key] for arm in paired]
             pointers[name, key] = [
                 f"/native/cases/{index}/{side}/{field}"
                 for side in arms
@@ -147,8 +137,11 @@ def run(args):
                 report = decode(
                     subprocess.check_output([args.solver, "--study", suite, *policies])
                 )
+                if digest(args.solver.read_bytes()) != build:
+                    raise ValueError("solver executable changed during study")
                 export(out / candidate, plan, policies, report)
             except (
+                OSError,
                 subprocess.CalledProcessError,
                 ValueError,
                 KeyError,
