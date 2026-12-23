@@ -70,8 +70,13 @@ mod tests {
     #[ignore = "release CI with dfrotz"]
     fn victory_prefix() -> anyhow::Result<()> {
         let file = "target/zork1.z3";
+        let budget = if cfg!(feature = "prompt-words") {
+            5000
+        } else {
+            1024
+        };
         let result =
-            crate::victory::report(&std::fs::read(file)?, "Inside the Barrow", Some(1024))?;
+            crate::victory::report(&std::fs::read(file)?, "Inside the Barrow", Some(budget))?;
         let search = &result["search"];
         let score = search["score"].as_u64().unwrap();
         assert!(score >= 35);
@@ -81,7 +86,13 @@ mod tests {
             .iter()
             .map(|cmd| cmd.as_str().unwrap().to_owned())
             .collect();
-        let output = replay(file, path, "score");
+        let output = replay(file, path, "score\nlook in case");
+        if cfg!(feature = "prompt-words") {
+            let (_, contents) = output
+                .rsplit_once("Your collection of treasures consists of:")
+                .unwrap();
+            assert!(contents.contains("A platinum bar"));
+        }
         assert!(output.contains(&format!("Your score is {score} (total of 350 points)")));
         assert!(!output.contains("You have died"));
         Ok(())
