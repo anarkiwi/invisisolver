@@ -49,3 +49,50 @@ Start a new interpreter at the pinned seed. Test locations and object guards bef
 The rank-one plan used 2,558 trial inputs during search. Its execution differed from the training schedule at 39 input positions. Five waits were generated. dfrotz verified rank one with 8,000 current casualties. The joint location goal used an opening move absent from training.
 
 The victory graph retained all 52 demonstrated non-wait operators and excluded 17 additional initial probes. Its 72 edges are hypotheses from one context. Delays, parser effects and RNG consumption can produce spurious dependencies. Rules are single-use per instance, and the travel model assumes a simple uninterrupted path. Search can be exponential. This prototype cannot solve an unfamiliar binary without learned operators, establish minimality, or prove an unsolved goal impossible.
+
+## Hand-pruned IR experiment
+
+For Suspended release 8, install the Python dependencies from `requirements.txt`
+and use the same story, release binary, jq and dfrotz as above.
+
+```sh
+RAYON_NUM_THREADS=2 tests/suspended-ir.sh
+```
+
+The script learns from the seed-one [selection](selection.md) fixture. It
+removes the terminal rule and every circle command, renumbers the remaining
+operators and writes the result to private storage. Run the planner separately
+with only the stripped operators and story available.
+
+```sh
+python -m tools.suspended target/oracle/physical.json --seed 42 >target/plan.json
+jq -r '.commands[]' target/plan.json | /usr/games/dfrotz -m -p -s 42 target/suspended.z3
+```
+
+The hand-selected slice follows the ZIL routine `CIRCLE-FCN` in `objects.zil`.
+The tool lifts the matching Z-code at byte 54412. Z3 searches for a path to
+either code flag write and checks counterexamples to each proposed repair
+guard. The fuse must be in the machine and both wire globals must identify
+the working replacements. The tool translates those globals into parent
+goals using the reverse half of each learned cable exchange. It explicitly
+adds the camera acquisition that causes the game to select the code.
+
+The existing regression planner schedules these goals in a fresh interpreter.
+The experiment rebinds the physical rules to the requested seed and checks
+their effects during execution. It retains the training seed in the report.
+The rule set still supplies the repair vocabulary, travel, timing and
+dependencies. Training order matters because the fuse starts installed and
+can be removed while pursuing another goal.
+
+The tool reconstructs the relevant globals, parent and circle attributes
+from prompt deltas and assumes the circle table is constant. It binds two
+symbolic direct objects to the table domain, unrolls the eight-entry scan,
+and passes the first successful selection's memory to the second. The target
+is the call to `END-GAME` at byte 54670. This assumes no intervening change
+to the selected fields and uses a fixed Iris command template. The independent
+dfrotz replay checks completion and rank, including effects outside the slice.
+
+The local replay check produced 55 scheduled commands and two synthesized
+presses on seeds 1, 2, 3 and 42. Each run finished at rank one in 64 cycles
+with a distinct pair. This tests transfer of the reset decision within one
+release. It leaves discovery of the repair actions and the slice itself open.
