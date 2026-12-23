@@ -606,7 +606,7 @@ index bd3e271..ea33511 100644
          let first = first as usize;
          let second = second as usize;
 
-@@ -2398,10 +2479,148 @@ impl<ZUI: UI> Zmachine<ZUI> {
+@@ -2398,10 +2479,159 @@ impl<ZUI: UI> Zmachine<ZUI> {
      fn get_object_number(&self, input: &str) -> u16 {
          if let Ok(num) = input.parse() {
              num
@@ -715,7 +715,18 @@ index bd3e271..ea33511 100644
 +    }
 +}
 +
++#[derive(Eq, PartialEq, Hash)]
++pub struct ProjectedPrompt(Prompt);
++
 +impl Prompt {
++    pub fn projected_key(&self, memory: Vec<u8>) -> ProjectedPrompt {
++        ProjectedPrompt(Prompt {
++            memory, pc: self.pc, frames: self.frames.clone(), rng: self.rng.clone(),
++            seed: self.seed, disable_output: self.disable_output,
++            memory_output: self.memory_output.clone(), style: self.style, font: self.font,
++        })
++    }
++
 +    pub fn same_world(&self, other: &Self) -> bool {
 +        self.pc == other.pc
 +            && self.memory == other.memory

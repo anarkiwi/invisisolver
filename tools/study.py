@@ -20,8 +20,15 @@ def freeze(args):
     stories = {case["name"]: digest(Path(case["story"]).read_bytes()) for case in cases}
     if not cases or len(cases) != len(stories):
         raise ValueError("expected distinct named cases")
-    if len(set(args.policies)) != len(args.policies):
-        raise ValueError("expected distinct policies")
+    build = digest(args.solver.read_bytes())
+    reference = (
+        digest(args.baseline_solver.read_bytes()) if args.baseline_solver else build
+    )
+    candidates = args.policies[1:]
+    if len(set(candidates)) != len(candidates) or (
+        build == reference and args.policies[0] in candidates
+    ):
+        raise ValueError("expected distinct build and policy pairs")
     roles = {
         "solved": "required",
         "length": "required",
@@ -32,8 +39,9 @@ def freeze(args):
         "scope": "confirmation" if args.confirm_from else "development",
         "budget": len(args.policies) - 1,
         "protocol": {
-            "evaluator": digest(args.solver.read_bytes()),
-            "adapter": "replayed-route/v2",
+            "evaluator": build,
+            "baseline": reference,
+            "adapter": "single-policy/v3",
             "pystoneburner": version("pystoneburner"),
             "stoneburner_censored_v1": True,
             "stoneburner_exact_v1": {
@@ -81,6 +89,13 @@ def score(case, story, policy, arm):
     return {"solved": 1, "length": length, "executed": arm["executed"]}
 
 
+def identities(plan, policies):
+    """Bind both strategies to the binaries that executed them."""
+    baseline, candidate = policies
+    protocol = plan["protocol"]
+    return f"{protocol['baseline']}/{baseline}", f"{protocol['evaluator']}/{candidate}"
+
+
 def export(directory, plan, policies, report):
     """Attach only the relevant native witnesses to each exact comparison."""
     measurements = {}
@@ -108,11 +123,10 @@ def export(directory, plan, policies, report):
                 for side in arms
                 for field in fields
             ]
-    build = plan["protocol"]["evaluator"]
     exact_bundle(
         directory,
         plan,
-        *(f"{build}/{policy}" for policy in policies),
+        *identities(plan, policies),
         measurements,
         [{"key": "replay", "verdict": "pass"}],
         report,
@@ -120,19 +134,41 @@ def export(directory, plan, policies, report):
     )
 
 
+def measure(binary, expected, suite, policy):
+    """Collect one independently replayed policy without native scoring."""
+    rows = decode(subprocess.check_output([binary, "--evaluate", suite, policy]))[
+        "cases"
+    ]
+    if digest(binary.read_bytes()) != expected:
+        raise ValueError("solver executable changed during study")
+    return rows
+
+
 def evaluate(args, plan, candidate, record):
-    """Record a comparison or an invalid attempt through the reserved ledger operation."""
-    build = plan["protocol"]["evaluator"]
+    """Pair measurements by frozen case before handing them to Stoneburner."""
     policies = (plan["policies"][0], candidate)
     directory = args.output / candidate
+    suite = args.output / "suite.json"
+    protocol = plan["protocol"]
     try:
-        report = decode(
-            subprocess.check_output(
-                [args.solver, "--study", args.output / "suite.json", *policies]
-            )
+        leader = measure(
+            args.baseline_solver or args.solver,
+            protocol["baseline"],
+            suite,
+            policies[0],
         )
-        if digest(args.solver.read_bytes()) != build:
-            raise ValueError("solver executable changed during study")
+        trial = measure(args.solver, protocol["evaluator"], suite, candidate)
+        report = {"cases": []}
+        for left, right in zip(leader, trial, strict=True):
+            if left["case"] != right["case"]:
+                raise ValueError("mismatched policy cases")
+            report["cases"].append(
+                {
+                    "case": left["case"],
+                    "leader": left["result"],
+                    "candidate": right["result"],
+                }
+            )
         export(directory, plan, policies, report)
     except (
         OSError,
@@ -144,7 +180,7 @@ def evaluate(args, plan, candidate, record):
         bundle(
             directory,
             plan,
-            *(f"{build}/{policy}" for policy in policies),
+            *identities(plan, policies),
             [],
             [],
             {"error": str(error)},
@@ -199,8 +235,7 @@ def run(args):
         manifest.write_bytes(encode(plan))
         suite.write_bytes(encode(plan["cases"]))
     ledger = Ledger(database)
-    build = plan["protocol"]["evaluator"]
-    baseline = f"{build}/{args.policies[0]}"
+    baseline, challenger = identities(plan, args.policies[:2])
     with closing(ledger.db):
         if args.resume or args.confirm_from:
             study = digest((root / "plan.json").read_bytes())
@@ -211,7 +246,7 @@ def run(args):
             study = ledger.register(manifest, baseline)
         if args.confirm_from:
             candidate = args.policies[1]
-            ledger.lock(study, f"{build}/{candidate}", args.primary, manifest)
+            ledger.lock(study, challenger, args.primary, manifest)
             return evaluate(args, plan, candidate, ledger.confirm)
         return develop(args, plan, ledger, study)
 
@@ -221,9 +256,18 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
     parser.add_argument("suite", type=Path)
-    parser.add_argument("policies", nargs="+", choices=("edges", "globals", "all"))
+    parser.add_argument(
+        "policies",
+        nargs="+",
+        choices=("exact", "world", "world-globals", "edges", "globals", "all"),
+    )
     parser.add_argument(
         "--solver", type=Path, default=Path("target/release/invisisolver")
+    )
+    parser.add_argument(
+        "--baseline-solver",
+        type=Path,
+        help="evaluate the first policy on this reference build",
     )
     parser.add_argument("--protect-work", action="store_true")
     parser.add_argument("--limit", type=int, help="maximum new development attempts")

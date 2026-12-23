@@ -27,7 +27,7 @@ use encrusted_heart::{
     instruction::Opcode,
     options::Options,
     traits::{TextStyle, UI},
-    zmachine::{Prompt, Step, Zmachine},
+    zmachine::{ProjectedPrompt, Prompt, Step, Zmachine},
 };
 use novelty::{Novelty, World};
 use rayon::prelude::*;
@@ -122,6 +122,10 @@ enum Outcome {
 }
 
 fn advance(vm: &mut Vm, goal: &Goal, trace: bool) -> Result<Outcome> {
+    Ok(advance_output(vm, goal, trace)?.0)
+}
+
+fn advance_output(vm: &mut Vm, goal: &Goal, trace: bool) -> Result<(Outcome, String)> {
     let mut count = 0;
     let mut hit = false;
     let step = vm.run_until(|i| {
@@ -138,17 +142,17 @@ fn advance(vm: &mut Vm, goal: &Goal, trace: bool) -> Result<Outcome> {
     }
     ensure!(hit || step.is_some(), "instruction budget exceeded");
     if hit || matches!(goal, Goal::Text(s) if text.contains(s)) {
-        Ok(Outcome::Hit)
+        Ok((Outcome::Hit, text))
     } else if step == Some(Step::ReadLine) {
         if matches!(goal, Goal::Room(name) if vm.get_current_room().1==*name) {
-            return Ok(Outcome::Hit);
+            return Ok((Outcome::Hit, text));
         }
         if trace {
             eprintln!("status={:?}", vm.get_status());
         }
-        Ok(Outcome::Next(Arc::new(vm.prompt())))
+        Ok((Outcome::Next(Arc::new(vm.prompt())), text))
     } else {
-        Ok(Outcome::End)
+        Ok((Outcome::End, text))
     }
 }
 
@@ -166,14 +170,25 @@ struct Node {
 #[derive(Hash, PartialEq, Eq)]
 enum Key {
     Exact(State),
+    Projected(Box<ProjectedPrompt>),
     World(u16, Vec<u8>),
 }
 
-fn key(state: &State, world: bool, offsets: &oracle::refine::Projection) -> Result<Key> {
-    if !world {
+fn key(state: &State, mode: Mode, offsets: &oracle::refine::Projection) -> Result<Key> {
+    if !matches!(mode, Mode::World | Mode::WorldGlobals) {
         return Ok(Key::Exact(state.clone()));
     }
     let view = World::read(&state.memory)?;
+    if mode == Mode::WorldGlobals {
+        let base = u16::from_be_bytes([state.memory[12], state.memory[13]]) as usize;
+        let globals = state
+            .memory
+            .get(base..base + 240 * 2)
+            .ok_or_else(|| anyhow::anyhow!("invalid V3 globals table"))?;
+        return Ok(Key::Projected(Box::new(
+            state.projected_key([view.objects, globals].concat()),
+        )));
+    }
     let mut bytes = view.objects.to_vec();
     for &addr in offsets.get(&view.room).into_iter().flatten() {
         bytes.push(
@@ -190,6 +205,7 @@ fn key(state: &State, world: bool, offsets: &oracle::refine::Projection) -> Resu
 enum Mode {
     Exact,
     World,
+    WorldGlobals,
     WidthOne,
     WidthTwo,
     Iterated,
@@ -273,7 +289,7 @@ impl Search {
             std::slice::from_ref(&initial)
         };
         for &mode in modes {
-            if let Some(route) = self.pass(start.clone(), depth, mode, &mut learned, None)? {
+            if let Some(route) = self.pass(start.clone(), depth, mode, &mut learned, None, None)? {
                 return Ok(route);
             }
         }
@@ -287,6 +303,7 @@ impl Search {
         mode: Mode,
         learned: &mut std::collections::BTreeSet<String>,
         mut objective: Option<&mut victory::Objective>,
+        mut work: Option<&mut study::Work>,
     ) -> Result<Option<Vec<String>>> {
         let reduced = if self.mode == Mode::Iterated && mode == Mode::WidthTwo {
             learned.extend(self.generator.actions.iter().cloned());
@@ -317,8 +334,8 @@ impl Search {
         } else {
             None
         };
-        let world = mode == Mode::World;
-        let mut seen = HashSet::from([key(&start, world, &self.offsets)?]);
+
+        let mut seen = HashSet::from([key(&start, mode, &self.offsets)?]);
         let mut nodes = vec![Node {
             state: start.clone(),
             parent: None,
@@ -345,7 +362,13 @@ impl Search {
                 actions.into_iter().map(move |command| (id, command))
             });
             loop {
-                let batch: Vec<_> = edges.by_ref().take(workers * 64).collect();
+                let size = work
+                    .as_ref()
+                    .map_or(workers * 64, |w| (w.budget - tried).min(probe::BATCH));
+                if size == 0 {
+                    return Ok(None);
+                }
+                let batch: Vec<_> = edges.by_ref().take(size).collect();
                 if batch.is_empty() {
                     break;
                 }
@@ -364,6 +387,11 @@ impl Search {
                     })
                     .collect::<Vec<_>>();
                 tried += n;
+                if let Some(w) = work.as_deref_mut() {
+                    w.executed = tried;
+                    w.turns = tried;
+                    w.depth = level;
+                }
                 eprintln!(
                     "depth={level}/{depth} frontier={}/{} states={} total={tried} {:.0} moves/s",
                     batch[n - 1].0 + 1,
@@ -371,7 +399,10 @@ impl Search {
                     nodes.len(),
                     tried as f64 / begin.elapsed().as_secs_f64()
                 );
-                for ((index, action), result) in batch.into_iter().zip(chunks.into_iter().flatten())
+                for (i, ((index, action), result)) in batch
+                    .into_iter()
+                    .zip(chunks.into_iter().flatten())
+                    .enumerate()
                 {
                     let mut parent = parents[index];
                     let result = result?;
@@ -382,6 +413,9 @@ impl Search {
                     if matches!(result, Outcome::Hit)
                         || matches!(&result,Outcome::Next(s) if self.complete(&progress,s))
                     {
+                        if let Some(w) = work {
+                            w.turns = tried - n + i + 1;
+                        }
                         let mut path = vec![action];
                         while let Some((prev, a)) = &nodes[parent].parent {
                             path.push(a.clone());
@@ -422,7 +456,7 @@ impl Search {
                                 })
                                 .or_insert_with(|| Novelty::new(mode == Mode::WidthTwo))
                                 .admit(initial, &World::read(&state.memory)?),
-                            None => seen.insert(key(&state, world, &self.offsets)?),
+                            None => seen.insert(key(&state, mode, &self.offsets)?),
                         };
                         if fresh {
                             let room = if self.generator.expedition.is_some() {
@@ -542,6 +576,7 @@ fn solve(
                 mode = Mode::World;
             }
             "--world" => mode = Mode::World,
+            "--world-globals" => mode = Mode::WorldGlobals,
             "--iw" => mode = Mode::Iterated,
             "--iw1" => mode = Mode::WidthOne,
             "--iw2" => mode = Mode::WidthTwo,
@@ -739,7 +774,7 @@ fn solve(
 fn run(args: &[String]) -> Result<Vec<String>> {
     ensure!(
         args.len() >= 3,
-        "usage: invisisolver STORY GOAL DEPTH [SEED [--world[=FILE]|--iw|--iw1|--iw2|--graph|--strong] [--compact|--symbolic|--causal] [--states=N] [--from=FILE] [--facts=FILE] [--zil|--explore|--actors] [--deps] [--frotz] [COMMAND ...]]"
+        "usage: invisisolver STORY GOAL DEPTH [SEED [--world[=FILE]|--world-globals|--iw|--iw1|--iw2|--graph|--strong] [--compact|--symbolic|--causal] [--states=N] [--from=FILE] [--facts=FILE] [--zil|--explore|--actors] [--deps] [--frotz] [COMMAND ...]]"
     );
     solve(
         &fs::read(&args[0])?,
@@ -752,10 +787,10 @@ fn run(args: &[String]) -> Result<Vec<String>> {
 
 pub fn cli() -> Result<()> {
     let args = env::args().skip(1).collect::<Vec<_>>();
-    if let [flag, manifest, leader, candidate] = args.as_slice()
-        && flag == "--study"
+    if let [flag, manifest, policy] = args.as_slice()
+        && flag == "--evaluate"
     {
-        return study::run(manifest, leader, candidate);
+        return study::run(manifest, policy);
     }
     if let [file, flag, rest @ ..] = args.as_slice() {
         let tool: fn(&[u8], &[String]) -> Result<()> = match flag.as_str() {
@@ -933,12 +968,12 @@ mod tests {
         };
         assert_eq!(next, repeated);
         assert!(
-            key(&root, false, &BTreeMap::new()).unwrap()
-                != key(&next, false, &BTreeMap::new()).unwrap()
+            key(&root, Mode::Exact, &BTreeMap::new()).unwrap()
+                != key(&next, Mode::Exact, &BTreeMap::new()).unwrap()
         );
         assert!(
-            key(&root, true, &BTreeMap::new()).unwrap()
-                == key(&next, true, &BTreeMap::new()).unwrap()
+            key(&root, Mode::World, &BTreeMap::new()).unwrap()
+                == key(&next, Mode::World, &BTreeMap::new()).unwrap()
         );
     }
 

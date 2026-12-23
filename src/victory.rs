@@ -418,6 +418,7 @@ fn attempt(story: &[u8], ending: &str, limit: usize, rules: Rules) -> Result<Val
         Mode::WidthOne,
         &mut BTreeSet::new(),
         Some(&mut objective),
+        None,
     )?;
     let won = solution.is_some();
     let path = solution.unwrap_or(objective.path);

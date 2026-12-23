@@ -135,11 +135,11 @@ fn trace_cost_preserves_instruction_count() -> Result<()> {
 
 #[test]
 #[ignore = "requires fixtures"]
-fn paired_study() -> Result<()> {
-    let study = |threads: &str, suite: &str, leader: &str, candidate: &str| -> Result<Value> {
+fn single_policy_evaluation() -> Result<()> {
+    let evaluate = |threads: &str, suite: &str, policy: &str| -> Result<Value> {
         let out = Command::new(env!("CARGO_BIN_EXE_invisisolver"))
             .env("RAYON_NUM_THREADS", threads)
-            .args(["--study", suite, leader, candidate])
+            .args(["--evaluate", suite, policy])
             .output()?;
         ensure!(
             out.status.success(),
@@ -149,36 +149,53 @@ fn paired_study() -> Result<()> {
         Ok(serde_json::from_slice(&out.stdout)?)
     };
     let suite = "tests/study.json";
-    let report = study("1", suite, "edges", "globals")?;
-    assert_eq!(report, study("3", suite, "edges", "globals")?);
-    assert_eq!(report["advance"], true);
-    assert_eq!(report["gains"], 2);
+    let report = evaluate("1", suite, "globals")?;
+    assert_eq!(report, evaluate("3", suite, "globals")?);
+    let projected = evaluate("1", suite, "world-globals")?;
+    assert_eq!(projected, evaluate("3", suite, "world-globals")?);
+    for (i, story) in ["timed", "counter", "puzzle"].iter().enumerate() {
+        let row = &projected["cases"][i];
+        let mut args = vec![
+            row["case"]["goal"].as_str().unwrap().to_owned(),
+            row["case"]["depth"].to_string(),
+            row["case"]["seed"].to_string(),
+            "--world-globals".to_owned(),
+        ];
+        args.extend(serde_json::from_value::<Vec<String>>(
+            row["case"]["commands"].clone(),
+        )?);
+        let actual = cli(story, &args.iter().map(String::as_str).collect::<Vec<_>>())?;
+        let route: Vec<String> =
+            serde_json::from_value(row["result"]["results"][0]["commands"].clone())?;
+        assert!(actual.ends_with(&format!("goal reached: {}\n", route.join(" / "))));
+    }
     let rows = &report["cases"];
-    assert_eq!(rows[0]["candidate"]["verified_length"], 6);
-    assert_eq!(rows[1]["candidate"]["verified_length"], 8);
-    assert_eq!(rows[2]["leader"]["verified_length"], 2);
-    assert_eq!(rows[2]["verdict"], "equal");
-    let reverse = study("2", suite, "globals", "edges")?;
-    assert_eq!(reverse["regressions"], 2);
-    assert_eq!(reverse["advance"], false);
+    for (i, length) in [6, 8, 2].into_iter().enumerate() {
+        assert_eq!(rows[i]["result"]["verified_length"], length);
+    }
+    let edges = evaluate("2", suite, "edges")?;
+    assert_eq!(edges["cases"][0]["result"]["stop"], "frontier");
+    assert_eq!(edges["cases"][1]["result"]["results"], json!([]));
+    assert_eq!(edges["cases"][2]["result"]["verified_length"], 2);
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("bounded.json");
     let mut case = rows[0]["case"].clone();
     case["budget"] = json!(4);
     fs::write(&path, json!([case]).to_string())?;
     let path = path.to_str().unwrap();
-    let bounded = study("2", path, "all", "globals")?;
-    assert_eq!(bounded["cases"][0]["verdict"], "both_missed");
-    assert_eq!(bounded["cases"][0]["candidate"]["turns"], 4);
-    assert_eq!(bounded["cases"][0]["candidate"]["stop"], "budget");
-    let stories = study("2", "tests/study-stories.json", "edges", "globals")?;
-    for (i, length) in [2, 4].into_iter().enumerate() {
-        let row = &stories["cases"][i];
-        assert_eq!(row["verdict"], "equal");
-        assert_eq!(row["candidate"]["verified_length"], length);
+    for policy in ["all", "globals", "exact", "world", "world-globals"] {
+        let bounded = evaluate("2", path, policy)?;
+        let result = &bounded["cases"][0]["result"];
+        assert_eq!(result["turns"], 4);
+        assert_eq!(result["stop"], "budget");
+        assert!(result["verified_length"].is_null());
     }
-    assert!(study("1", path, "invalid", "globals").is_err());
+    let stories = evaluate("2", "tests/study-stories.json", "globals")?;
+    for (i, length) in [2, 4].into_iter().enumerate() {
+        assert_eq!(stories["cases"][i]["result"]["verified_length"], length);
+    }
+    assert!(evaluate("1", path, "invalid").is_err());
     fs::write(path, json!([case, case]).to_string())?;
-    assert!(study("1", path, "edges", "globals").is_err());
+    assert!(evaluate("1", path, "edges").is_err());
     Ok(())
 }
