@@ -94,6 +94,8 @@ The static vocabulary check found a shared binding on 271 of 312 parsable Planet
 
 ### Planetfall clock diagnostic
 
+See [equality saturation and VM time](saturation.md) for the follow-up experiment with inferred timer rows and the full command set.
+
 Of 3,714,040 bidirectional probes, 3,670,158 returned to an existing projected state. To isolate the effect of projection, restrict the forward arm to waiting and query the opening hatch. This diagnostic uses knowledge of the opening sequence and is excluded from the ledger.
 
 ```sh

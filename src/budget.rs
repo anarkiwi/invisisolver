@@ -1,4 +1,5 @@
 //! Time-bounded exploration of V3 prompts with a relaxed backward frontier.
+mod temporal;
 use crate::{Goal, Outcome, State, World, advance, machine, play};
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
@@ -6,7 +7,7 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::{
     cmp::Reverse,
-    collections::{BTreeMap, BinaryHeap, HashSet, VecDeque},
+    collections::{BTreeMap, BinaryHeap, HashMap, HashSet, VecDeque},
     fs,
     time::{Duration, Instant},
 };
@@ -70,6 +71,7 @@ impl Test {
 
 #[derive(Deserialize, Default)]
 struct Rule {
+    exit: Option<String>,
     guards: Vec<Test>,
     effects: BTreeMap<String, u64>,
     #[serde(default)]
@@ -113,6 +115,8 @@ struct Model {
     fields: BTreeMap<String, Field>,
     rules: Vec<Rule>,
     commands: Vec<Command>,
+    #[serde(default)]
+    timers: Vec<temporal::Timer>,
 }
 
 struct Guide {
@@ -271,13 +275,13 @@ fn peak() -> Result<usize> {
 
 struct Node {
     prompt: Option<State>,
-    parent: Option<(usize, usize)>,
+    parent: Option<(usize, usize, usize)>,
     depth: usize,
 }
 fn path(nodes: &[Node], mut index: usize, commands: &[Command]) -> Vec<String> {
     let mut result = Vec::new();
-    while let Some((parent, cmd)) = nodes[index].parent {
-        result.push(commands[cmd].text.clone());
+    while let Some((parent, cmd, count)) = nodes[index].parent {
+        result.extend(std::iter::repeat_n(commands[cmd].text.clone(), count));
         index = parent;
     }
     result.reverse();
@@ -296,7 +300,7 @@ pub(crate) fn run(story: &[u8], args: &[String]) -> Result<()> {
     );
     let start = Instant::now();
     let deadline = start + Duration::from_secs(seconds.into());
-    let model: Model = serde_json::from_slice(&fs::read(input)?)?;
+    let mut model: Model = serde_json::from_slice(&fs::read(input)?)?;
     ensure!(
         format!("{:x}", Sha256::digest(story)) == model.story_sha256,
         "story mismatch"
@@ -337,6 +341,10 @@ pub(crate) fn run(story: &[u8], args: &[String]) -> Result<()> {
             .all(|k| model.fields.contains_key(k)),
         "unmapped field"
     );
+    let clock = temporal::Clock::compile(std::mem::take(&mut model.timers), root.memory.len())?;
+    let wait = model.commands.iter().position(|c| c.text == "wait");
+    let mut stats = temporal::Stats::default();
+    let mut prior = None;
     let guide = model.compile(arm == "bidirectional");
     let key = |s: &State, w: &World, truth: &[bool]| {
         let mut bytes = Vec::with_capacity(
@@ -352,13 +360,16 @@ pub(crate) fn run(story: &[u8], args: &[String]) -> Result<()> {
         bytes.extend(guide.projection.iter().map(|&i| s.memory[i]));
         bytes
     };
-    let mut seen = HashSet::from([key(&root, &origin, &guide.evaluate(&root.memory))]);
+    let mut seen = HashMap::from([(
+        key(&root, &origin, &guide.evaluate(&root.memory)),
+        HashSet::from([clock.key(&root.memory)]),
+    )]);
     let mut nodes = vec![Node {
         prompt: Some(root.clone()),
         depth: 0,
         parent: None,
     }];
-    let mut pending = BinaryHeap::from([((0, 0, 0), false, Reverse(0), Reverse(0))]);
+    let mut pending = BinaryHeap::from([(false, (0, 0, 0), false, Reverse(0), Reverse(0))]);
     let mut novel = crate::novelty::Novelty::new(false);
     novel.admit(&origin, &origin);
     let mut best = (guide.rank(&guide.evaluate(&root.memory)), 0, Reverse(0));
@@ -372,13 +383,21 @@ pub(crate) fn run(story: &[u8], args: &[String]) -> Result<()> {
     let mut predicted = 0usize;
     let mut solution = None;
     let mut next_log = start;
-    'search: while let Some((_, _, _, Reverse(idx))) = pending.pop() {
+    'search: while let Some((_, _, _, _, Reverse(idx))) = pending.pop() {
         let node = &mut nodes[idx];
         let state = node.prompt.take().unwrap();
-        let level = node.depth + 1;
+        let base = node.depth;
         let truth = guide.evaluate(&state.memory);
         expanded += 1;
-        for id in guide.schedule(&model.commands, &state.memory, &truth) {
+        let boundary = wait.zip(clock.next(&state.memory));
+        let mut order = guide.schedule(&model.commands, &state.memory, &truth);
+        if let Some((id, (n, _))) = boundary {
+            if n == 1 {
+                order.retain(|&i| i != id);
+            }
+            order.insert(0, id);
+        }
+        for (position, id) in order.into_iter().enumerate() {
             let now = Instant::now();
             if now >= deadline {
                 break 'search;
@@ -394,29 +413,115 @@ pub(crate) fn run(story: &[u8], args: &[String]) -> Result<()> {
                 next_log = now + Duration::from_secs(15);
             }
             let cmd = &model.commands[id];
-            probes += 1;
-            let next = match play(&mut vm, &state, &cmd.text, &goal, false)? {
-                Outcome::Next(s) => s,
-                Outcome::Hit => {
-                    let mut trace = path(&nodes, idx, &model.commands);
-                    trace.push(cmd.text.clone());
-                    solution = Some(trace);
-                    depth = depth.max(level);
+            let mut previous = state.clone();
+            let mut fired = None;
+            let mut repeats = 0;
+            let plan = boundary.filter(|_| position == 0);
+            let (duration, callback) = plan.map_or((1, 0), |(_, b)| b);
+            let routine = usize::from(callback) * 2;
+            let entry = story
+                .get(routine)
+                .map(|&n| routine + 1 + 2 * usize::from(n));
+            stats.macros += usize::from(duration > 1);
+            let next = loop {
+                if Instant::now() >= deadline {
                     break 'search;
                 }
-                Outcome::End => continue,
+                probes += 1;
+                repeats += 1;
+                let result = if plan.is_some() {
+                    stats.wait_probes += 1;
+                    vm.resume_prompt(&previous);
+                    vm.handle_input(cmd.text.clone());
+                    crate::observe_output(&mut vm, &goal, false, |pc| {
+                        if Some(pc) == entry {
+                            fired = Some(callback)
+                        }
+                    })?
+                    .0
+                } else {
+                    play(&mut vm, &previous, &cmd.text, &goal, false)?
+                };
+                match result {
+                    Outcome::Next(s) => {
+                        if plan.is_none() {
+                            break Some(s);
+                        }
+                        if fired.is_some()
+                            || repeats == duration
+                            || !clock.consistent(&previous.memory, &s.memory)
+                        {
+                            stats.divergences +=
+                                usize::from(fired.is_none() || repeats != duration);
+                            stats.boundaries += usize::from(fired.is_some());
+                            break Some(s);
+                        }
+                        previous = s;
+                    }
+                    Outcome::Hit => {
+                        let mut trace = path(&nodes, idx, &model.commands);
+                        trace.extend(std::iter::repeat_n(cmd.text.clone(), repeats));
+                        solution = Some(trace);
+                        depth = depth.max(base + repeats);
+                        break 'search;
+                    }
+                    Outcome::End => break None,
+                }
             };
+            let Some(next) = next else { continue };
+            let level = base + repeats;
             let world = World::read(&next.memory)?;
             let next_truth = guide.evaluate(&next.memory);
-            if !seen.insert(key(&next, &world, &next_truth)) {
+            let variants = seen.entry(key(&next, &world, &next_truth)).or_default();
+            if !variants.insert(clock.key(&next.memory)) {
                 hits += 1;
                 continue;
+            }
+            stats.temporal_splits += usize::from(variants.len() > 1);
+            let event = fired.is_some_and(|cb| stats.callbacks.insert(cb));
+            if fired.is_some() && stats.first_event.is_empty() {
+                stats.first_event_changes =
+                    temporal::changes(&model.fields, &previous.memory, &next.memory);
+                if !stats.first_event_changes.is_empty() {
+                    stats.source = Some(nodes.len());
+                    prior = Some(previous.clone());
+                    stats.first_event = path(&nodes, idx, &model.commands);
+                    stats
+                        .first_event
+                        .extend(std::iter::repeat_n(cmd.text.clone(), repeats));
+                }
+            }
+            if stats.source == Some(idx)
+                && stats.first_move.is_empty()
+                && World::read(&state.memory)?.room != world.room
+                && cmd.rules.iter().any(|&i| {
+                    let rule = &model.rules[i];
+                    rule.exit.is_some()
+                        && rule.effects.get("global:0") == Some(&u64::from(world.room))
+                        && guide.guards[i].iter().all(|&g| truth[g])
+                })
+            {
+                if Instant::now() >= deadline {
+                    break 'search;
+                }
+                probes += 1;
+                if let Outcome::Next(control) = play(
+                    &mut vm,
+                    prior.as_ref().context("missing event predecessor")?,
+                    &cmd.text,
+                    &goal,
+                    false,
+                )? && World::read(&control.memory)?.room == World::read(&state.memory)?.room
+                {
+                    stats.first_move = stats.first_event.clone();
+                    stats.first_move.push(cmd.text.clone());
+                }
             }
             let prediction = cmd
                 .rules
                 .iter()
                 .copied()
-                .filter(|&i| guide.guards[i].iter().all(|&g| truth[g]));
+                .filter(|&i| repeats == 1 && guide.guards[i].iter().all(|&g| truth[g]));
             for i in prediction {
                 let r = &model.rules[i];
                 if r.effects.is_empty() && r.deltas.is_empty() {
@@ -451,11 +556,11 @@ pub(crate) fn run(story: &[u8], args: &[String]) -> Result<()> {
                 best = candidate;
                 selected = next.clone();
             }
-            pending.push((rank, fresh, Reverse(level), Reverse(nodes.len())));
+            pending.push((event, rank, fresh, Reverse(level), Reverse(nodes.len())));
             nodes.push(Node {
                 prompt: Some(next),
                 depth: level,
-                parent: Some((idx, id)),
+                parent: Some((idx, id, repeats)),
             });
             depth = depth.max(level);
         }
@@ -501,7 +606,11 @@ pub(crate) fn run(story: &[u8], args: &[String]) -> Result<()> {
             "matched":matched,
             "remaining":pending.len(),
             "max_goals":best.0.0,
-            "goal_count":model.goal.len()
+            "goal_count":model.goal.len(),
+            "eclasses":clock.eclasses,"enodes":clock.enodes,"iterations":clock.iterations,"timer_rows":clock.len(),
+            "macros":stats.macros,"wait_probes":stats.wait_probes,"boundaries":stats.boundaries,
+            "temporal_splits":stats.temporal_splits,"divergences":stats.divergences,
+            "first_event":stats.first_event,"first_event_changes":stats.first_event_changes,"first_move":stats.first_move
         })
     );
     Ok(())
@@ -514,6 +623,7 @@ mod tests {
     #[test]
     fn simultaneous_regression() {
         let rule = Rule {
+            exit: None,
             guards: vec![Test("switch".into(), Values::Set(vec![0]), false)],
             effects: BTreeMap::from([("done".into(), 1)]),
             deltas: BTreeMap::from([("ticks".into(), 1)]),

@@ -5,33 +5,34 @@ from tools.symbolic import structure
 from tools.transitions import reads
 
 
-def _definition(fn, atom):
+def definition(fn, atom):
+    """Resolve a local SSA expression if the operand references one."""
     return fn["defs"].get(str(atom.get("ref")), {})
 
 
-def _countdowns(fn):
+def countdowns(fn):
     """Find in-place subtractions of a literal or variable tick from a table word."""
     for store in fn["effects"]:
         if store["op"] != "store_word":
             continue
         base, column, value = store["args"]
-        update = _definition(fn, value)
+        update = definition(fn, value)
         if update.get("op") == "sub":
-            read = _definition(fn, update["args"][0])
+            read = definition(fn, update["args"][0])
             if read.get("op") == "word_at" and read["args"] == [base, column]:
-                yield base, column
+                yield base, column, value, update["args"]
 
 
 def _dispatches(fn, tables):
     for call in fn["effects"]:
         if call["op"] != "call" or len(call["args"]) != 1:
             continue
-        load = _definition(fn, call["args"][0])
+        load = definition(fn, call["args"][0])
         if load.get("op") != "word_at":
             continue
         base, column = load["args"]
         if any(tables.get(k) for k in table_keys(fn, load["args"])) and any(
-            row == base and timer != column for row, timer in _countdowns(fn)
+            row == base and timer != column for row, timer, *_ in countdowns(fn)
         ):
             return True
     return False

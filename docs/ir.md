@@ -52,6 +52,8 @@ Planetfall callback. Its move requires a counter test and a containment test.
 `--dot` graphs the selected routine headers, with labeled conditional edges,
 definitions, effects and exits. Rendering the DOT text requires Graphviz.
 
+`--equations` shows [helper argument substitution and equality saturation](saturation.md) for pure entry-block operations. Each record includes the call site, callee, instruction, original expression and extracted form.
+
 ## Reading the report
 
 JSON addresses are decimal byte offsets. A constant in the first operand of

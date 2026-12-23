@@ -184,9 +184,12 @@ def measure(args, game, arm):
     }
 
 
-def plan_for(args):
+def plan_for(args, sources=None, extra=()):
     """Bind the replay executable, native runs, study manifest and oracle bytes."""
-    files = [args.solver, args.vm, args.study / "manifest.json", Path(__file__)]
+    if sources is None:
+        sources = {arm: (args.study, arm) for arm in ARMS}
+    files = [args.solver, args.vm, Path(__file__), *extra]
+    files.extend(root / "manifest.json" for root, _ in sources.values())
     stories = {}
     for game in GAMES:
         stories[game] = repair_study.digest(args.target / f"{game}.z3")
@@ -196,7 +199,7 @@ def plan_for(args):
                 args.target / f"fidelity-{game}.json",
             ]
         )
-        files.extend(args.study / arm / f"{game}.json" for arm in ARMS)
+        files.extend(root / arm / f"{game}.json" for root, arm in sources.values())
     plan = exact_plan(
         GAMES,
         METRICS,
@@ -212,7 +215,7 @@ def plan_for(args):
         budget=1,
         units=sorted(stories.values()),
         gates=["replay"],
-        policies=list(ARMS),
+        policies=list(sources),
         stories=stories,
     )
     plan["protocol"].update(
@@ -222,25 +225,23 @@ def plan_for(args):
     return plan
 
 
-def score(args):
+def score_pair(out, plan, evaluate):
     """Record paired measurements once and reopen matching completed evidence."""
-    out = args.study / "scoring"
     out.mkdir(mode=0o700, exist_ok=True)
     path = out / "plan.json"
-    plan = plan_for(args)
     if path.exists() and path.read_bytes() != encode(plan):
         raise ValueError("changed scoring inputs")
     path.write_bytes(encode(plan))
-    base, arm = ARMS
+    base, arm = plan["policies"]
     with Ledger(out / "study.sqlite") as ledger:
         study = ledger.register(path, base)
         if ledger.resume(study).remaining:
             before, after = [
                 {
-                    game: measure(args, game, policy)
+                    game: evaluate(game, policy)
                     for game in tqdm(GAMES, desc=policy, unit="game")
                 }
-                for policy in ARMS
+                for policy in plan["policies"]
             ]
             lease = ledger.ask(study, [{"arm": arm, "source": "explore"}])
             exact_bundle(
@@ -266,16 +267,30 @@ def score(args):
         return result
 
 
-def main(argv=None):
-    """Print the ledger verdict and replay-based progress."""
-    parser = argparse.ArgumentParser(description=__doc__)
+def score(args):
+    """Compare forward search with backward guidance in one native study."""
+    return score_pair(
+        args.study / "scoring",
+        plan_for(args),
+        lambda game, arm: measure(args, game, arm),
+    )
+
+
+def parser_for(description):
+    """Use the same release and interpreter options for all timed comparisons."""
+    parser = argparse.ArgumentParser(description=description)
     parser.add_argument("study", type=Path)
     parser.add_argument("--target", type=Path, default=Path("target"))
     parser.add_argument(
         "--solver", type=Path, default=Path("target/release/invisisolver")
     )
     parser.add_argument("--vm", type=Path, default=Path("/usr/games/dfrotz"))
-    print(json.dumps(score(parser.parse_args(argv))))
+    return parser
+
+
+def main(argv=None):
+    """Print the ledger verdict and replay-based progress."""
+    print(json.dumps(score(parser_for(__doc__).parse_args(argv))))
 
 
 if __name__ == "__main__":

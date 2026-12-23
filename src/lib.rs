@@ -128,9 +128,19 @@ fn advance(vm: &mut Vm, goal: &Goal, trace: bool) -> Result<Outcome> {
 }
 
 fn advance_output(vm: &mut Vm, goal: &Goal, trace: bool) -> Result<(Outcome, String)> {
+    observe_output(vm, goal, trace, |_| {})
+}
+
+fn observe_output(
+    vm: &mut Vm,
+    goal: &Goal,
+    trace: bool,
+    mut observe: impl FnMut(usize),
+) -> Result<(Outcome, String)> {
     let mut count = 0;
     let mut hit = false;
     let step = vm.run_until(|i| {
+        observe(i.addr);
         count += 1;
         hit = matches!(goal, Goal::Pc(pc) if i.addr == *pc);
         if trace && (hit || matches!(i.opcode, Opcode::VAR_231 | Opcode::VAR_228)) {

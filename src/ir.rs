@@ -7,6 +7,7 @@ mod report;
 pub(crate) use query::{Analysis, Destination, destinations};
 mod ssa;
 mod trace;
+pub(crate) mod words;
 
 use crate::{Vm, machine, novelty::World, syntax};
 use anyhow::{Result, ensure};
@@ -263,6 +264,7 @@ fn summarize(
 enum View {
     Full,
     Paths,
+    Equations,
     Trace,
     Stats,
     Explain(usize),
@@ -279,6 +281,7 @@ fn analyze(
 ) -> Result<Value> {
     let (functions, opaque) = program(vm, story, roots, observed, Some(view))?;
     match view {
+        View::Equations => return words::report(&functions),
         View::Paths => {
             return Ok(
                 json!({"functions":functions,"opaque":opaque,"objects":object_names(vm,story)?}),
@@ -339,13 +342,14 @@ pub fn run(story: &[u8], args: &[String]) -> Result<()> {
     for arg in args {
         if matches!(
             arg.as_str(),
-            "--stats" | "--dot" | "--trace-only" | "--paths"
+            "--stats" | "--dot" | "--trace-only" | "--paths" | "--equations"
         ) || arg.starts_with("--explain=")
         {
             ensure!(view == View::Full, "choose only one IR view");
             view = match arg.as_str() {
                 "--stats" => View::Stats,
                 "--paths" => View::Paths,
+                "--equations" => View::Equations,
                 "--trace-only" => View::Trace,
                 "--dot" => View::Dot,
                 _ => View::Explain(usize::from_str_radix(
