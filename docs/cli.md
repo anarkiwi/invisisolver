@@ -20,7 +20,7 @@ invisisolver STORY --check-goals FIXTURE_JSON COMMAND_FILE
 invisisolver STORY --oracle GOAL COMMAND_FILE [SEED]
 invisisolver STORY --refine=PROBE GOAL COMMAND_FILE [SEED]
 invisisolver STORY --victory ENDING [STATE_BUDGET]
-invisisolver STORY --ir [--handlers] [--routine=HEX ...] [--trace=FILE] [--seed=N]
+invisisolver STORY --ir [--handlers] [--routine=HEX ...] [--trace=FILE] [--seed=N] [--stats|--explain=HEX|--dot]
 invisisolver STORY --analyze [--from=FILE] [--seeds=1,2,...] [--frotz] [COMMAND ...]
 invisisolver STORY GOAL DEPTH [SEED [--world[=FILE]|--world-globals|--iw|--iw1|--iw2|--graph|--strong] [--compact|--symbolic|--causal|--subgoals|--semantic] [--states=N] [--from=FILE] [--facts=FILE] [--zil|--explore|--actors] [--prompt-words=ENDING] [--deps] [--frotz] [COMMAND ...]]
 ```

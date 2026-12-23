@@ -1,4 +1,8 @@
 //! V3 handler semantics. All routine and instruction addresses are byte offsets.
+mod memory;
+mod query;
+mod report;
+pub(crate) use query::{Analysis, Destination, destinations};
 mod ssa;
 mod trace;
 
@@ -18,6 +22,9 @@ use std::{
 struct Summary {
     calls: BTreeMap<usize, BTreeSet<usize>>,
     effects: BTreeSet<usize>,
+    globals: BTreeSet<u8>,
+    moves: BTreeSet<usize>,
+    indirect: BTreeSet<usize>,
     unknown: BTreeSet<usize>,
     returns: BTreeSet<Atom>,
 }
@@ -34,6 +41,7 @@ fn summary(f: &Function, observed: &BTreeMap<usize, BTreeSet<usize>>) -> Summary
                         .collect()
                 } else {
                     result.unknown.insert(expr.pc);
+                    result.indirect.insert(expr.pc);
                     observed.get(&expr.pc).cloned().unwrap_or_default()
                 };
                 result.calls.insert(expr.pc, targets);
@@ -44,6 +52,15 @@ fn summary(f: &Function, observed: &BTreeMap<usize, BTreeSet<usize>>) -> Summary
             Op::Output => {}
             _ => {
                 result.effects.insert(expr.pc);
+                match expr.op {
+                    Op::Move | Op::Remove => {
+                        result.moves.insert(expr.pc);
+                    }
+                    Op::StoreGlobal(slot) => {
+                        result.globals.insert(slot);
+                    }
+                    _ => {}
+                }
             }
         }
     }
@@ -190,8 +207,11 @@ fn program(
     Ok((functions, opaque))
 }
 
-fn analyze(vm: &Vm, story: &[u8], roots: &[usize], observed: &Calls) -> Result<Value> {
-    let (functions, opaque) = program(vm, story, roots, observed, true)?;
+fn summarize(
+    functions: &Program,
+    opaque: &BTreeMap<usize, String>,
+    observed: &Calls,
+) -> BTreeMap<usize, Summary> {
     let mut summaries: BTreeMap<_, _> = functions
         .iter()
         .map(|(&base, f)| (base, summary(f, observed)))
@@ -216,26 +236,70 @@ fn analyze(vm: &Vm, story: &[u8], roots: &[usize], observed: &Calls) -> Result<V
         let Some(parents) = callers.get(&callee) else {
             continue;
         };
-        let (effects, unknown) = (
+        let (effects, unknown, globals, moves) = (
             summaries[&callee].effects.clone(),
             summaries[&callee].unknown.clone(),
+            summaries[&callee].globals.clone(),
+            summaries[&callee].moves.clone(),
         );
         for caller in parents {
             let s = summaries.get_mut(caller).unwrap();
             let size = s.effects.len() + s.unknown.len();
             s.effects.extend(&effects);
             s.unknown.extend(&unknown);
+            s.globals.extend(&globals);
+            s.moves.extend(&moves);
             if size < s.effects.len() + s.unknown.len() {
                 queue.insert(*caller);
             }
         }
     }
+    summaries
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum View {
+    Full,
+    Stats,
+    Explain(usize),
+    Dot,
+}
+
+fn analyze(
+    vm: &Vm,
+    story: &[u8],
+    roots: &[usize],
+    observed: &Calls,
+    view: View,
+    trace: &Value,
+) -> Result<Value> {
+    let (functions, opaque) = program(vm, story, roots, observed, true)?;
+    match view {
+        View::Explain(pc) => {
+            return Ok(json!({"explanation":report::explain(&functions,pc,trace)?}));
+        }
+        View::Dot => return Ok(Value::String(report::dot(&functions, roots)?)),
+        _ => {}
+    }
+    let summaries = summarize(&functions, &opaque, observed);
+    let stats = report::coverage(&functions, opaque.len(), &summaries, trace);
+    if view == View::Stats {
+        return Ok(json!({"stats":stats,"opaque":opaque}));
+    }
+    let memory = functions
+        .iter()
+        .map(|(&base, f)| (base, memory::analyze(f)))
+        .collect::<BTreeMap<_, _>>();
     let operators: BTreeMap<_, _> = roots
         .iter()
-        .map(|&r| (r, writers(&functions, r).into_iter().collect::<Vec<_>>()))
+        .map(|&r| {
+            (
+                r,
+                writers(&functions, r, true).into_iter().collect::<Vec<_>>(),
+            )
+        })
         .collect();
-    let mut result =
-        json!({"operators":operators,"functions":functions,"summaries":summaries,"opaque":opaque});
+    let mut result = json!({"stats":stats,"memory":memory,"operators":operators,"functions":functions,"summaries":summaries,"opaque":opaque});
     if let Ok(world) = World::read(story) {
         result["objects"] = json!(
             (1..=world.objects.len() / 9)
@@ -251,7 +315,20 @@ pub fn run(story: &[u8], args: &[String]) -> Result<()> {
     let mut path = None;
     let mut seed = 1;
     let mut handlers = false;
+    let mut view = View::Full;
     for arg in args {
+        if arg == "--stats" || arg == "--dot" || arg.starts_with("--explain=") {
+            ensure!(view == View::Full, "choose only one IR view");
+            view = match arg.as_str() {
+                "--stats" => View::Stats,
+                "--dot" => View::Dot,
+                _ => View::Explain(usize::from_str_radix(
+                    arg[10..].trim_start_matches("0x"),
+                    16,
+                )?),
+            };
+            continue;
+        }
         if let Some(hex) = arg.strip_prefix("--routine=") {
             roots.insert(usize::from_str_radix(hex.trim_start_matches("0x"), 16)?);
         } else if let Some(p) = arg.strip_prefix("--trace=") {
@@ -264,6 +341,10 @@ pub fn run(story: &[u8], args: &[String]) -> Result<()> {
             anyhow::bail!("unknown IR option {arg}")
         }
     }
+    ensure!(
+        view != View::Dot || (!roots.is_empty() && !handlers && path.is_none()),
+        "DOT requires explicit routines only"
+    );
     let vm = machine(story, seed);
     let mut report = json!({"version":1,"story_sha256":format!("{:x}",Sha256::digest(story))});
     if handlers || roots.is_empty() && path.is_none() {
@@ -275,7 +356,9 @@ pub fn run(story: &[u8], args: &[String]) -> Result<()> {
                 .copied()
                 .filter(|&r| r != 0),
         );
-        report["grammar"] = syntax::report(&t, vm.entries().len());
+        if view == View::Full {
+            report["grammar"] = syntax::report(&t, vm.entries().len());
+        }
     }
     let mut observed = BTreeMap::new();
     if let Some(path) = path {
@@ -296,7 +379,16 @@ pub fn run(story: &[u8], args: &[String]) -> Result<()> {
         story,
         &roots.into_iter().collect::<Vec<_>>(),
         &observed,
+        view,
+        &report["trace"],
     )?;
+    if let Value::String(dot) = ir {
+        print!("{dot}");
+        return Ok(());
+    }
+    if view != View::Full {
+        report.as_object_mut().unwrap().remove("trace");
+    }
     report
         .as_object_mut()
         .unwrap()
@@ -320,7 +412,21 @@ fn bit(value: Atom) -> Option<u32> {
     }
 }
 
-fn writers(functions: &Program, base: usize) -> BTreeSet<Writer> {
+fn attributes(f: &Function, pc: usize) -> impl Iterator<Item = (Atom, Atom, bool)> + '_ {
+    f.guards
+        .get(&pc)
+        .into_iter()
+        .flatten()
+        .filter_map(|&(test, truth)| {
+            let Atom::Ref(id) = f.tests.get(&test)?.value else {
+                return None;
+            };
+            let expr = &f.defs[&id];
+            (expr.op == Op::Attribute).then(|| (expr.args[0], expr.args[1], truth))
+        })
+}
+
+fn writers(functions: &Program, base: usize, transitive: bool) -> BTreeSet<Writer> {
     let mut rules = BTreeSet::new();
     let mut pending = vec![(base, Vec::new(), Vec::new())];
     let mut seen = BTreeSet::new();
@@ -337,15 +443,9 @@ fn writers(functions: &Program, base: usize) -> BTreeSet<Writer> {
                 continue;
             }
             let mut conditions = path.clone();
-            for &(pc, truth) in f.guards.get(&e.pc).into_iter().flatten() {
-                if let Some(ssa::Test {
-                    value: Atom::Ref(id),
-                    ..
-                }) = f.tests.get(&pc)
-                    && let test = &f.defs[id]
-                    && test.op == Op::Attribute
-                    && let Atom::Global { slot, .. } = resolve(&test.args[0])
-                    && let Some(mask) = bit(resolve(&test.args[1]))
+            for (object, attr, truth) in attributes(f, e.pc) {
+                if let Atom::Global { slot, .. } = resolve(&object)
+                    && let Some(mask) = bit(resolve(&attr))
                 {
                     conditions.push((slot, mask, truth));
                 }
@@ -353,7 +453,7 @@ fn writers(functions: &Program, base: usize) -> BTreeSet<Writer> {
             conditions.sort_unstable();
             conditions.dedup();
             if e.op == Op::Call {
-                if let Atom::Word(target) = resolve(&e.args[0]) {
+                if transitive && let Atom::Word(target) = resolve(&e.args[0]) {
                     let params = e.args[1..].iter().map(resolve).collect();
                     pending.push((usize::from(target) * 2, params, conditions));
                 }
@@ -376,19 +476,6 @@ fn writers(functions: &Program, base: usize) -> BTreeSet<Writer> {
     rules
 }
 
-pub(crate) fn operators(
-    vm: &Vm,
-    story: &[u8],
-    roots: &[usize],
-) -> Result<BTreeMap<usize, Vec<Writer>>> {
-    let (functions, _) = program(vm, story, roots, &Calls::new(), false)?;
-    Ok(roots
-        .iter()
-        .filter(|r| functions.contains_key(r))
-        .map(|&r| (r, writers(&functions, r).into_iter().collect::<Vec<_>>()))
-        .collect())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -406,7 +493,7 @@ mod tests {
         let vm = machine(&story, 1);
         let (functions, opaque) = program(&vm, &story, &[base], &Calls::new(), false)?;
         assert!(opaque.is_empty(), "{opaque:?}");
-        let rules = writers(&functions, base);
+        let rules = writers(&functions, base, true);
         assert_eq!(
             rules,
             BTreeSet::from([Writer {
@@ -421,11 +508,32 @@ mod tests {
             root.exits.values().last(),
             Some(Edge::Return(Atom::Global { slot: 0, .. }))
         ));
-        let report = analyze(&vm, &story, &[base], &Calls::new())?;
+        let report = analyze(
+            &vm,
+            &story,
+            &[base],
+            &Calls::new(),
+            View::Full,
+            &Value::Null,
+        )?;
         assert_eq!(
             report["summaries"][base.to_string()]["effects"],
             json!([helper + 5])
         );
+        Ok(())
+    }
+
+    #[test]
+    fn fold_global_and_prune_dead_path() -> Result<()> {
+        let mut story = fs::read("target/timed.z3")?;
+        let base = story.len();
+        story.extend([0, 0x0d, 16, 0, 0xa0, 16, 0xc6, 0x0d, 17, 99, 0xb1, 0xb0]);
+        let vm = machine(&story, 1);
+        let f = Function::lift(&vm, &story, base)?;
+        assert!(f.tests.is_empty());
+        let s = summary(&f, &Calls::new());
+        assert_eq!(s.globals, BTreeSet::from([0]));
+        assert_eq!(s.returns, BTreeSet::from([Atom::Word(1)]));
         Ok(())
     }
 

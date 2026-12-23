@@ -1,49 +1,8 @@
 //! Backward relevance over the current VM object tree and guarded ZIL effects.
 use super::{Plan, Vm, parent, syntax};
-use crate::{
-    dis::{Routine, literal},
-    relations::Attribute,
-};
+use crate::{ir, relations::Attribute};
 use anyhow::Result;
-use encrusted_heart::instruction::{Opcode::*, Operand::Variable};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
-
-pub(super) fn destinations(
-    story: &[u8],
-    vm: &Vm,
-    base: usize,
-    count: usize,
-) -> Vec<(u8, Vec<Attribute>)> {
-    let mut paths = Vec::new();
-    let high = usize::from(u16::from_be_bytes([story[4], story[5]]));
-    if base < high || story.get(base).is_none_or(|&locals| locals > 15) {
-        return paths;
-    }
-    let routine = Routine::decode(vm, story, base, &mut Vec::new());
-    for ins in routine.code.values() {
-        if let (OP1_139, [dest]) = (ins.opcode, ins.operands.as_slice())
-            && let Some(to) = literal(dest).and_then(|v| u8::try_from(v).ok())
-        {
-            let mut conditions = Vec::new();
-            for (test, set) in routine.guards(ins.addr) {
-                if let (OP2_10, [obj, attr]) = (test.opcode, test.operands.as_slice())
-                    && let Some(id) = literal(obj).and_then(|v| u8::try_from(v).ok())
-                    && id > 0
-                    && usize::from(id) < count
-                    && let Some(bit) = literal(attr).filter(|&a| a < 32)
-                {
-                    conditions.push(Attribute {
-                        id,
-                        mask: 1 << (31 - bit),
-                        set,
-                    });
-                }
-            }
-            paths.push((to, conditions));
-        }
-    }
-    paths
-}
 
 type Bit = (u32, bool);
 
@@ -60,11 +19,16 @@ pub(super) struct Operators {
 
 pub(crate) fn open_mask(story: &[u8], vm: &Vm) -> Result<Option<u32>> {
     let tables = syntax::parse(story, vm.entries())?;
-    Ok(Operators::read(story, vm, &tables, false).open)
+    let analysis = ir::Analysis::new(vm, story, &tables.actions)?;
+    Ok(Operators::read(&analysis, &tables, false).open)
 }
 
 impl Operators {
-    pub(super) fn read(story: &[u8], vm: &Vm, tables: &syntax::Tables<'_>, semantic: bool) -> Self {
+    pub(super) fn read(
+        analysis: &ir::Analysis,
+        tables: &syntax::Tables<'_>,
+        semantic: bool,
+    ) -> Self {
         let mut forms = BTreeMap::<usize, BTreeSet<_>>::new();
         for &(verb, row) in &tables.rows {
             if row[0] == 1
@@ -79,17 +43,8 @@ impl Operators {
         let mut effects = BTreeMap::<(u8, Bit), Vec<Writer>>::new();
         let mut opens = BTreeSet::new();
         let mut closes = BTreeSet::new();
-        let lifted = semantic
-            .then(|| {
-                crate::ir::operators(vm, story, &forms.keys().copied().collect::<Vec<_>>()).ok()
-            })
-            .flatten()
-            .unwrap_or_default();
         for (base, forms) in forms {
-            let rules = lifted
-                .get(&base)
-                .cloned()
-                .unwrap_or_else(|| direct_writers(vm, story, base));
+            let rules = analysis.writers(base, semantic);
             for &crate::ir::Writer {
                 slot,
                 mask,
@@ -317,40 +272,6 @@ impl Plan {
     }
 }
 
-fn direct_writers(vm: &Vm, story: &[u8], base: usize) -> Vec<crate::ir::Writer> {
-    let mut rules = Vec::new();
-    let routine = Routine::decode(vm, story, base, &mut Vec::new());
-    for ins in routine.code.values() {
-        let (OP2_11 | OP2_12, [Variable(slot @ 16..), arg]) = (ins.opcode, ins.operands.as_slice())
-        else {
-            continue;
-        };
-        let Some(attr) = literal(arg).filter(|&a| a < 32) else {
-            continue;
-        };
-        let mask = 1 << (31 - attr);
-        let set = ins.opcode == OP2_11;
-        let guards = routine
-            .guards(ins.addr)
-            .into_iter()
-            .filter_map(|(test, value)| {
-                let (OP2_10, [Variable(v), bit]) = (test.opcode, test.operands.as_slice()) else {
-                    return None;
-                };
-                let bit = literal(bit)?;
-                (*v == *slot && bit < 32).then(|| (1 << (31 - bit), value))
-            })
-            .collect::<Vec<_>>();
-        rules.push(crate::ir::Writer {
-            slot: *slot - 16,
-            mask,
-            set,
-            guards,
-        });
-    }
-    rules
-}
-
 #[cfg(test)]
 mod tests {
     use crate::{Goal, solve};
@@ -389,13 +310,13 @@ mod tests {
                     .then_some(tables.actions[row[7] as usize])
             })
             .collect::<Vec<_>>();
-        let writers = crate::ir::operators(&vm, &story, &handlers)?;
+        let analysis = crate::ir::Analysis::new(&vm, &story, &handlers)?;
         let mask = super::open_mask(&story, &vm)?.unwrap();
         for set in [false, true] {
             assert!(
-                writers
-                    .values()
-                    .flatten()
+                handlers
+                    .iter()
+                    .flat_map(|&r| analysis.writers(r, true))
                     .any(|w| w.mask == mask && w.set == set)
             );
         }
@@ -464,7 +385,7 @@ mod tests {
                 tables.directions.get(&key)?;
                 Some(2 * usize::from(u16::from_be_bytes([a, b])))
             })
-            .flat_map(|base| super::destinations(&story, &vm, base, count));
+            .flat_map(|base| crate::ir::destinations(&story, &vm, base, count));
         assert!(
             paths
                 .into_iter()

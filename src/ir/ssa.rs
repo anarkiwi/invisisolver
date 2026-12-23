@@ -484,6 +484,17 @@ impl Function {
 
     pub(super) fn simplify(&mut self, mut aliases: BTreeMap<Value, Value>) {
         loop {
+            self.substitute(aliases);
+            let pruned = self.prune();
+            aliases = super::memory::constants(self);
+            if !pruned && aliases.is_empty() {
+                break;
+            }
+        }
+    }
+
+    fn substitute(&mut self, mut aliases: BTreeMap<Value, Value>) {
+        loop {
             let before = aliases.len();
             for (&id, expr) in &mut self.defs {
                 if aliases.contains_key(&Ref(id)) {
@@ -531,6 +542,68 @@ impl Function {
             }
         }
         self.defs.retain(|id, _| live.contains(id));
+    }
+
+    fn prune(&mut self) -> bool {
+        if !self.tests.values().any(|t| matches!(t.value, Word(_))) {
+            return false;
+        }
+        let mut pending = vec![self.entry];
+        let mut reachable = BTreeSet::new();
+        let mut edges = BTreeSet::new();
+        while let Some(block) = pending.pop() {
+            if !reachable.insert(block) {
+                continue;
+            }
+            let pc = *self.blocks[&block].last().unwrap();
+            if let Some(Test {
+                value: Word(value),
+                nonzero,
+                ..
+            }) = self.tests.get(&pc)
+                && (*value != 0) == *nonzero
+            {
+                let taken = self.tests.remove(&pc).unwrap().taken;
+                self.exits.insert(block, taken);
+            } else if self
+                .tests
+                .get(&pc)
+                .is_some_and(|t| matches!(t.value, Word(_)))
+            {
+                self.tests.remove(&pc);
+            }
+            for edge in
+                std::iter::once(&self.exits[&block]).chain(self.tests.get(&pc).map(|t| &t.taken))
+            {
+                if let Edge::Pc(to) = edge {
+                    pending.push(*to);
+                    edges.insert((pc, *to));
+                }
+            }
+        }
+        self.blocks.retain(|b, _| reachable.contains(b));
+        self.exits.retain(|b, _| reachable.contains(b));
+        let pcs: BTreeSet<_> = self.blocks.values().flatten().copied().collect();
+        self.tests.retain(|pc, _| pcs.contains(pc));
+        self.effects.retain(|e| pcs.contains(&e.pc));
+        self.guards.retain(|pc, guards| {
+            guards.retain(|(test, _)| self.tests.contains_key(test));
+            pcs.contains(pc) && !guards.is_empty()
+        });
+        for expr in self.defs.values_mut() {
+            if let Phi(pred) = &mut expr.op {
+                let mut args = std::mem::take(&mut expr.args).into_iter();
+                pred.retain(|&from| {
+                    let value = args.next().unwrap();
+                    let keep = from < self.entry || edges.contains(&(from, expr.pc));
+                    if keep {
+                        expr.args.push(value)
+                    }
+                    keep
+                });
+            }
+        }
+        true
     }
 }
 

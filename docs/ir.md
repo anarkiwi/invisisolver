@@ -18,6 +18,29 @@ Add `--handlers` to include the grammar with explicit roots or a trace.
 Turn zero runs through boot. Replay stops on early termination or a million
 instructions within one turn.
 
+## Inspecting a specific effect
+
+```sh
+"$z" target/planetfall.z3 --ir --handlers --stats
+"$z" target/planetfall.z3 --ir --routine=7b24 --explain=7e68
+"$z" target/planetfall.z3 --ir --routine=7b24 --dot | dot -Tsvg >target/callback.svg
+```
+
+Choose one view. `--stats` counts lifted and opaque routines, surviving
+instructions, effects, unresolved sites and summaries affected by them.
+With a trace it also counts matched writes, unchecked instructions, mismatches
+and observed timer candidates. Counts depend on the selected roots and seed.
+A matching write validates only the checked bytes.
+
+`--explain=HEX` selects an effect by instruction PC. Each containing routine
+lists the effect, its guards, the value definitions and call results they
+depend on. Add a trace to include a count of matching writes at that PC.
+An absent count gives no evidence of execution. The example selects a
+Planetfall callback. Its move requires a counter test and a containment test.
+
+`--dot` graphs the selected routine headers, with labeled conditional edges,
+definitions, effects and exits. Rendering the DOT text requires Graphviz.
+
 ## Reading the report
 
 JSON addresses are decimal byte offsets. A constant in the first operand of
@@ -40,6 +63,22 @@ Inspect `opaque` for failed routines and `unknown` in each summary for incomplet
 effects. Indirect calls remain open even when a replay supplies known targets.
 The analysis does not reconstruct arbitrary memory aliases or computed jumps.
 
+## Memory and control flow
+
+`memory` indexes routines by header. Version zero means memory on entry.
+A write points to its input version and to an effect by index. Each phi input
+pairs a predecessor's last PC with the incoming version. A null predecessor
+represents entry into a loop header. Reads list their input version and
+the nearest potentially aliasing writes along each path in `clobbers`.
+
+The alias model distinguishes globals, attributes, object links, properties
+and byte ranges. Unknown table addresses may overlap any field. Calls, input,
+output and opaque instructions act as barriers. A global read folds only if
+all reaching writes store the same constant to that slot. Folding removes
+infeasible constant branch edges, unreachable blocks and obsolete phi inputs.
+The report contains surviving expressions. Other predicates can still be
+correlated in ways this analysis misses.
+
 ## Events and planning
 
 A timer candidate connects an observed indirect call to a global increment or
@@ -59,11 +98,12 @@ writes, attribute bits and object parents. It does not validate every object
 link, control path or propagated summary. Inspect unsupported opcode counts
 alongside mismatches.
 
-Experimental `--graph --semantic` and `--strong --semantic` use the lifted
-attribute writers for subgoal regression. The planner follows statically
-resolved calls with argument bindings and collects same-slot attribute guards.
-It assumes the direct object slot is stable across the relevant tests and writes.
-It falls back to direct opcode scanning for unavailable handlers. These rules
-guide search and the VM executes commands. The planner does not read traces
-or oracle solutions. It does not yet generate waiting plans from timer candidates.
-Use `subgoals semantic --protect-work` with a Stoneburner planning suite.
+The causal planner uses IR summaries for object moves. Both subgoal policies
+query IR for computed exits and attribute writers. `--subgoals` uses writers
+in the action itself. Experimental `--semantic` also follows statically
+resolved calls with argument bindings. Both collect same-slot attribute
+guards and assume the direct object slot remains stable. Opaque routines
+supply no rules. The VM executes proposed commands. The planner reads
+neither replay evidence nor oracle solutions and cannot yet generate
+waiting plans from timer candidates. See [planning studies](planning.md)
+for paired evaluation.

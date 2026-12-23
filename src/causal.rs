@@ -1,6 +1,6 @@
 //! Regress containment and location goals through ZIL movement and placement rules.
 use crate::{
-    Goal, Search, State, Vm, entry, grammar::properties, lift, novelty::World, parent, syntax,
+    Goal, Search, State, Vm, entry, grammar::properties, ir, novelty::World, parent, syntax,
 };
 use anyhow::Result;
 use serde_json::{Value, json};
@@ -21,11 +21,11 @@ struct Producer {
     action: u8,
     arity: u8,
     direct: u8,
-    destination: lift::Destination,
+    destination: ir::Destination,
     template: String,
 }
 
-fn producers(tables: &syntax::Tables<'_>, analysis: &lift::Analysis) -> Vec<Producer> {
+fn producers(tables: &syntax::Tables<'_>, analysis: &ir::Analysis) -> Vec<Producer> {
     let mut result = Vec::new();
     for &(verb, row) in &tables.rows {
         let action = row[7];
@@ -44,23 +44,27 @@ fn producers(tables: &syntax::Tables<'_>, analysis: &lift::Analysis) -> Vec<Prod
     result
 }
 
-pub fn player(story: &[u8], vm: &Vm) -> Result<Option<u8>> {
-    let tables = syntax::parse(story, vm.entries())?;
-    let pickups = tables
+fn pickup_handlers(tables: &syntax::Tables<'_>) -> Vec<usize> {
+    tables
         .rows
         .iter()
         .filter(|(verb, row)| row[0] == 1 && row[1] == 0 && tables.verbs[verb].contains(&"get"))
         .map(|(_, row)| tables.actions[row[7] as usize])
-        .collect::<Vec<_>>();
-    let lifted = lift::analyze(vm, story, &pickups);
+        .collect()
+}
+
+pub fn player(story: &[u8], vm: &Vm) -> Result<Option<u8>> {
+    let tables = syntax::parse(story, vm.entries())?;
+    let pickups = pickup_handlers(&tables);
+    let lifted = ir::Analysis::new(vm, story, &pickups)?;
     let count = World::read(story)?.objects.len() / 9;
     let destinations = pickups
         .into_iter()
         .flat_map(|pc| lifted.insertions(pc))
         .filter_map(|(_, dest)| match dest {
-            lift::Destination::Object(id) => Some(id),
-            lift::Destination::Global(0) => None,
-            lift::Destination::Global(slot) => {
+            ir::Destination::Object(id) => Some(id),
+            ir::Destination::Global(0) => None,
+            ir::Destination::Global(slot) => {
                 let at = vm.globals_base() + 2 * usize::from(slot);
                 let bytes = vm.debug_memory().get(at..at + 2)?;
                 u8::try_from(u16::from_be_bytes([bytes[0], bytes[1]])).ok()
@@ -74,24 +78,24 @@ pub fn player(story: &[u8], vm: &Vm) -> Result<Option<u8>> {
     Ok(vm.find_yourself().map(|v| v as u8))
 }
 
-pub fn handlers(story: &[u8], vm: &Vm, tables: &syntax::Tables<'_>) -> Value {
-    let analysis = lift::analyze(vm, story, &tables.actions);
+pub fn handlers(story: &[u8], vm: &Vm, tables: &syntax::Tables<'_>) -> Result<Value> {
+    let analysis = ir::Analysis::new(vm, story, &tables.actions)?;
     let mut report = syntax::report(tables, vm.entries().len());
-    report["lifted"] = analysis.report();
+    report["lifted"] = crate::lift::report(vm, story, &tables.actions, &analysis);
     let insertions = producers(tables, &analysis)
         .into_iter()
         .map(|p| {
             let mut fact =
                 json!({"action":p.action,"source_global":p.direct,"template":p.template});
             match p.destination {
-                lift::Destination::Global(i) => fact["destination_global"] = json!(i),
-                lift::Destination::Object(id) => fact["destination_object"] = json!(id),
+                ir::Destination::Global(i) => fact["destination_global"] = json!(i),
+                ir::Destination::Object(id) => fact["destination_object"] = json!(id),
             }
             fact
         })
         .collect();
     report["insertions"] = Value::Array(insertions);
-    report
+    Ok(report)
 }
 
 mod subgoals;
@@ -195,7 +199,7 @@ impl Plan {
                 };
                 if subgoals && let [hi, lo, 0] = *data {
                     let base = 2 * usize::from(u16::from_be_bytes([hi, lo]));
-                    for (to, guards) in subgoals::destinations(story, vm, base, n) {
+                    for (to, guards) in ir::destinations(story, vm, base, n) {
                         if room(to) {
                             edges.push(Exit {
                                 to,
@@ -243,10 +247,19 @@ impl Plan {
         }
         let mut take = Vec::new();
         let mut put = Vec::new();
-        if targets.iter().any(|(child, _)| !actors.contains_key(child)) {
-            let analysis = lift::analyze(vm, story, &tables.actions);
-            let effects = producers(&tables, &analysis);
-            for one in effects.iter().filter(|e| e.arity == 1) {
+        let needs_moves = targets.iter().any(|(child, _)| !actors.contains_key(child));
+        let analysis = (needs_moves || subgoals)
+            .then(|| ir::Analysis::new(vm, story, &tables.actions))
+            .transpose()?;
+        if needs_moves && let Some(analysis) = &analysis {
+            let effects = producers(&tables, analysis);
+            let pickups = pickup_handlers(&tables)
+                .into_iter()
+                .flat_map(|base| analysis.insertions(base))
+                .collect::<Vec<_>>();
+            for one in effects.iter().filter(|e| {
+                e.arity == 1 && (pickups.is_empty() || pickups.contains(&(e.direct, e.destination)))
+            }) {
                 for two in effects.iter().filter(|e| {
                     e.direct == one.direct && e.destination != one.destination && e.arity == 2
                 }) {
@@ -270,7 +283,10 @@ impl Plan {
             (row[0] == 0 && tables.verbs[&verb].contains(&"wait"))
                 .then(|| tables.verbs[&verb][0].to_owned())
         });
-        let operators = subgoals.then(|| subgoals::Operators::read(story, vm, &tables, semantic));
+        let operators = analysis
+            .as_ref()
+            .filter(|_| subgoals)
+            .map(|a| subgoals::Operators::read(a, &tables, semantic));
         Ok(Some(Self {
             operators,
             joint: search.relations.is_some(),

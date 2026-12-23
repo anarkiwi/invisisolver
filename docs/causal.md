@@ -14,7 +14,7 @@ $solver target/suspended.z3 'in=tres:Poet;quart:Sensa' 6 1 --strong --causal --a
 
 ## Recovering commands that could change a goal
 
-Starting at each action routine, the analyzer visits branch targets and follows direct V3 calls. It records argument bindings, initial locals, return destinations and continuations. A work queue propagates possible writes and unresolved effects back to callers until no summary grows. This handles recursion without unrolling the stack.
+Starting at each action routine, the [IR analyzer](ir.md) visits branch targets and follows direct V3 calls. It records argument bindings, initial locals, return destinations and continuations. A work queue propagates possible writes and unresolved effects back to callers until no summary grows. This handles recursion without unrolling the stack.
 
 The JSON report includes these fields.
 
@@ -22,7 +22,7 @@ The JSON report includes these fields.
 * `insertions` joins grammar rows to reachable `insert_obj` instructions whose source references a global and whose destination is a global or literal object. The pickup form uses globals 72 and 130 in Zork I, and 127 and 114 in Suspended. These are extracted from the two fixture releases. No global number is supplied to the planner.
 * `objects` gives initial object IDs, names, parents and raw property bytes for direction codes. The planner uses the live first prompt for its map.
 
-A one-object form moving the same source global as a two-object form, with a different destination global, suggests a pickup and placement pair. These are possible effects. An individual handler may branch away from the insertion, or another routine may intercept the command.
+A one-object form moving the same source global as a two-object form, with a different destination global, suggests a pickup and placement pair. When the grammar identifies pickup handlers, the planner also requires the one-object movement to match a source and destination from those handlers. This excludes unrelated moves of the actor. These are possible effects. An individual handler may branch away from the insertion, or another routine may intercept the command.
 
 ## Building and checking a proposal
 

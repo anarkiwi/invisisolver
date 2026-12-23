@@ -532,3 +532,30 @@ fn semantic_report() -> Result<()> {
     assert!(cli("planetfall", &["--ir", "--routine=0"]).is_err());
     Ok(())
 }
+
+#[test]
+#[ignore = "requires fixtures"]
+fn semantic_views() -> Result<()> {
+    let flags = ["--ir", "--routine=7b24", "--explain=0x7e68"];
+    let report: Value = serde_json::from_str(&cli("planetfall", &flags)?)?;
+    let row = &report["explanation"]["routines"]["31524"];
+    assert_eq!(row["effects"][0]["op"], "move");
+    let guard = row["guards"].as_array().unwrap().last().unwrap();
+    assert_eq!(
+        row["defs"][guard["value"]["ref"].to_string()]["op"],
+        "inside"
+    );
+    let dot = cli("planetfall", &["--ir", "--routine=7b24", "--dot"])?;
+    assert!(dot.contains("shape=oval") && dot.contains("0x7e68 Move") && dot.contains("nonzero"));
+    let stats: Value =
+        serde_json::from_str(&cli("planetfall", &["--ir", "--handlers", "--stats"])?)?;
+    assert!(stats["stats"]["lifted"].as_u64().unwrap() > 0 && stats.get("functions").is_none());
+    for args in [
+        ["--ir", "--dot", "--handlers"],
+        ["--ir", "--stats", "--dot"],
+        ["--ir", "--routine=7b24", "--explain=0"],
+    ] {
+        assert!(cli("planetfall", &args).is_err());
+    }
+    Ok(())
+}

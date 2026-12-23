@@ -15,7 +15,7 @@ $solver target/timed.z3 VICTORY 6 123456 --strong --symbolic --facts=target/turn
 
 ## Inspecting a handler
 
-The [grammar report](extraction.md) links templates to action IDs. For action ID `a`, start at `lifted.entries[a]` and look up each byte PC in `lifted.transitions`. An instruction shared by several paths appears once. Each transition describes one instruction on entry to it.
+The [grammar report](extraction.md) links templates to action IDs. For action ID `a`, start at `lifted.entries[a]` and look up each byte PC in `lifted.transitions`. An instruction shared by several paths appears once. Each transition describes one instruction on entry to it. This compatibility view stops at boundaries. The planner and summaries use the [SSA representation](ir.md), which follows control flow through output.
 
 * Operands refer to zero-based global and local slots, stack depths from the top, or constant words. Consume `pop` stack entries after evaluating operands. Indirect variables use the resolved variable number.
 * Expressions use the V3 opcode and argument list. Apply `assign` or `effect` before taking the outgoing edge. A checked counter uses wrapping `add16` followed by a signed comparison of the new value.

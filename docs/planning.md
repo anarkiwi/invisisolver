@@ -9,7 +9,19 @@ python tools/study.py target/planning tests/study-planning.json causal subgoals 
 jq '.arms, .planner' target/planning.json
 ```
 
-Use `symbolic`, `causal` or `subgoals`. The reference comes first. Run both [literal suites](stoneburner.md) separately for policy changes. Use a fresh directory for each changed plan. The planner adapter supports the existing revision, resume, repair and confirmation options. Keep ledgers, human solutions and replay evidence private.
+Use `symbolic`, `causal`, `subgoals` or `semantic`. The reference comes first. Run both [literal suites](stoneburner.md) separately for policy changes. Use a fresh directory for each changed plan. The planner adapter supports the existing revision, resume, repair and confirmation options. Keep ledgers, human solutions and replay evidence private.
+
+Add `--ir-coverage` to a planner comparison to attach [IR diagnostics](ir.md)
+to `native.ir_coverage` in the candidate's evidence. Each replay includes boot,
+the case setup and the candidate's verified commands. On a miss it covers
+only boot and setup. A story digest, turn count or predicted write mismatch
+invalidates the comparison. Coverage counts do not rank policies. The flag
+is frozen for resume.
+
+```sh
+python tools/study.py target/ir-study tests/study-planning.json subgoals semantic --protect-work --ir-coverage
+jq '.native.ir_coverage' target/ir-study/semantic/evidence.json
+```
 
 ## Compile an evaluation fixture
 

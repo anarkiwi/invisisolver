@@ -11,6 +11,7 @@ from functools import partial
 from importlib.metadata import version
 from pathlib import Path
 from statistics import fmean
+from tempfile import NamedTemporaryFile
 
 from stoneburner import Repairs, bundle, exact_bundle
 from stoneburner.contract import decode, digest, encode
@@ -98,6 +99,10 @@ def study_protocol(args, cases, build, reference):
         "pystoneburner": version("pystoneburner"),
         "stoneburner_exact_v1": {"solved": "max", **diagnostics},
     }
+    if getattr(args, "ir_coverage", False):
+        if adapter != "planner/v1":
+            raise ValueError("IR coverage requires a planner comparison")
+        rules["ir_coverage"] = "setup-and-solution/v1"
     if victory or planner:
         rules["rayon_threads"] = 2
     if any(c.get("kind") != "local" for c in cases):
@@ -379,6 +384,39 @@ def measure(binary, expected, suite, policy, plan):
     return rows
 
 
+def ir_coverage(binary, plan, rows, directory):
+    """Replay candidate routes independently of ranking and bind stats to cases."""
+    coverage = {}
+    for row in tqdm(rows, desc="IR coverage", unit="case"):
+        case = row["case"]
+        commands = [*case.get("setup", []), *row["result"]["commands"]]
+        with NamedTemporaryFile(dir=directory) as script:
+            script.write("\n".join(commands).encode())
+            script.flush()
+            command = [
+                binary,
+                case["story"],
+                "--ir",
+                "--handlers",
+                "--stats",
+                f"--seed={case['seed']}",
+                f"--trace={script.name}",
+            ]
+            report = decode(subprocess.check_output(command))
+        stats = report["stats"]
+        replay = stats["replay"]
+        if (
+            report["story_sha256"] != plan["stories"][case["name"]]
+            or replay["turns"] != len(commands)
+            or replay["mismatches"]
+        ):
+            raise ValueError(f"IR replay failed for {case['name']}")
+        coverage[case["name"]] = stats
+    if digest(binary.read_bytes()) != plan["protocol"]["evaluator"]:
+        raise ValueError("solver changed during IR coverage")
+    return coverage
+
+
 def evaluate(args, plan, candidate, record, proposal=None):
     """Pair measurements by frozen case before handing them to Stoneburner."""
     policies = (plan["policies"][0], candidate)
@@ -405,6 +443,8 @@ def evaluate(args, plan, candidate, record, proposal=None):
                     "candidate": right["result"],
                 }
             )
+        if protocol.get("ir_coverage"):
+            report["ir_coverage"] = ir_coverage(args.solver, plan, trial, args.output)
         export(directory, plan, policies, report)
     except (
         OSError,
@@ -615,6 +655,11 @@ def main(argv=None):
         default=[],
         metavar=("PARENT", "CHILD"),
         help="reserve a later candidate to recover the parent's lost solves",
+    )
+    parser.add_argument(
+        "--ir-coverage",
+        action="store_true",
+        help="attach lifted handler and replay coverage to planner evidence",
     )
     parser.add_argument("--protect-work", action="store_true")
     parser.add_argument("--limit", type=int, help="maximum new development attempts")

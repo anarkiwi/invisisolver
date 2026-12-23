@@ -540,3 +540,16 @@ def test_assistance_dispatch(planner_suite, tmp_path):
                 "solved",
             ]
         )
+
+
+def test_ir_coverage(planner_suite, tmp_path):
+    """Replay setup plus the verified route, including bounded misses."""
+    out = tmp_path / "study"
+    study.main([str(out), str(planner_suite), "subgoals", "semantic", "--ir-coverage"])
+    evidence = json.loads((out / "semantic/evidence.json").read_bytes())
+    stats = evidence["native"]["ir_coverage"]
+    assert stats["leaflet-local"]["replay"]["turns"] == 2
+    assert stats["restored"]["replay"]["turns"] == 0
+    assert stats["leaflet"]["lifted"] > 0
+    assert stats["leaflet"]["replay"]["verified"] > 0
+    assert stats["leaflet"]["replay"]["mismatches"] == 0
