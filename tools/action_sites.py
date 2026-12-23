@@ -163,7 +163,9 @@ def handler_index(ir):
     functions = {int(k): v for k, v in ir["functions"].items()}
     templates = defaultdict(set)
     for form in ir["grammar"]["forms"]:
-        templates[form["routine"]].update(t["template"] for t in form["templates"])
+        templates[form["routine"]].update(
+            t["template"] for t in form["templates"] if t["template"]
+        )
     roles = _roles(functions, {k: v for k, v in templates.items() if k in functions})
     return functions, templates, roles
 

@@ -8,6 +8,20 @@ from pathlib import Path
 from tools import action_sites, dispatch, transitions, world
 
 
+def _inputs(fn, atom):
+    pending = [atom]
+    seen = set()
+    while pending:
+        arg = pending.pop()
+        if "input" in arg:
+            yield arg["input"]
+        if "ref" in arg and arg["ref"] not in seen:
+            seen.add(arg["ref"])
+            expr = fn["defs"][str(arg["ref"])]
+            if isinstance(expr["op"], dict) and "phi" in expr["op"]:
+                pending.extend(expr["args"])
+
+
 def parser_roles(functions, roles):
     """Recognize the dispatcher storing action, direct and indirect arguments."""
     slots = set()
@@ -16,7 +30,8 @@ def parser_roles(functions, roles):
         for effect in fn["effects"]:
             op = effect["op"]
             if isinstance(op, dict) and "store_global" in op:
-                stores[effect["args"][0].get("input")].add(op["store_global"])
+                for index in _inputs(fn, effect["args"][0]):
+                    stores[index].add(op["store_global"])
         if all(
             any(roles.get(s) == name for s in stores[n])
             for n, name in [(1, "direct"), (2, "indirect")]
@@ -215,21 +230,32 @@ class Slice:
         return defs
 
 
-def main(argv=None):
-    """Emit private JSON evidence from a story and a single known output PC."""
-    parser = argparse.ArgumentParser(description=__doc__)
+def arguments(description):
+    """Common V3 story, terminal instruction and solver parameters."""
+    parser = argparse.ArgumentParser(description=description)
     parser.add_argument("story", type=Path)
     parser.add_argument("output", type=lambda v: int(v, 0))
     parser.add_argument(
         "--solver", type=Path, default=Path("target/release/invisisolver")
     )
-    options = parser.parse_args(argv)
+    return parser
+
+
+def lift(options):
+    """Load the matching static model without any demonstration data."""
     data = options.story.read_bytes()
     fields = world.inventory(data)
     ir, roots = dispatch.expand(
         options.solver, options.story, data, fields, ["--handlers"]
     )
-    report = Slice(ir, roots, fields).trace(options.output)
+    return Slice(ir, roots, fields), ir
+
+
+def main(argv=None):
+    """Emit private JSON evidence from a story and a single known output PC."""
+    options = arguments(__doc__).parse_args(argv)
+    analysis, ir = lift(options)
+    report = analysis.trace(options.output)
     print(json.dumps(dict(report, story_sha256=ir["story_sha256"])))
 
 
