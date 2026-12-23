@@ -32,7 +32,7 @@ def _vocabulary(data, props):
 
 
 @lru_cache(maxsize=4)
-def _lexicon(data, labels):
+def object_vocabulary(data, labels):
     """Read object vocabulary once per story image."""
     props = defaultdict(dict)
     parents = {}
@@ -64,7 +64,7 @@ def _lexicon(data, labels):
     return parents, nouns, modifiers
 
 
-def _phrase(lexicon, obj, actor, room):
+def object_phrase(lexicon, obj, actor, room):
     """Prefer a local unambiguous noun, qualifying collisions with adjectives."""
     parents, nouns, modifiers = lexicon
 
@@ -189,8 +189,8 @@ def commands(story, ir, actor, room, effect):
     data = story.read_bytes()
     if sha256(data).hexdigest() != ir["story_sha256"]:
         raise ValueError("IR story mismatch")
-    lexicon = _lexicon(data, tuple(ir["objects"].items()))
-    obj = _phrase(lexicon, effect["object"], actor, room)
+    lexicon = object_vocabulary(data, tuple(ir["objects"].items()))
+    obj = object_phrase(lexicon, effect["object"], actor, room)
     if not obj:
         return
     name = ir["objects"][str(actor)].lower()
@@ -198,7 +198,7 @@ def commands(story, ir, actor, room, effect):
     for action in dict.fromkeys(_actions(ir, effect, actor, room)):
         command = action.replace("<direct>", obj)
         if "<indirect>" in command:
-            dest = _phrase(lexicon, effect["after"], actor, room)
+            dest = object_phrase(lexicon, effect["after"], actor, room)
             if not dest:
                 continue
             command = command.replace("<indirect>", dest)

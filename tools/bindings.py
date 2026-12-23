@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from hashlib import sha256
 
 from tools.exchange import spelling
-from tools.producers import _lexicon
+from tools.producers import object_vocabulary
 from tools.world import inventory
 from tools.zil import word
 
@@ -70,7 +70,7 @@ def compile_index(story, ir):
     if sha256(data).hexdigest() != ir["story_sha256"]:
         raise ValueError("IR story mismatch")
     grammar = ir["grammar"]
-    parents, names, adjectives = _lexicon(data, tuple(ir["objects"].items()))
+    parents, names, adjectives = object_vocabulary(data, tuple(ir["objects"].items()))
     nouns = defaultdict(list)
     for obj, words in names.items():
         for noun in words:

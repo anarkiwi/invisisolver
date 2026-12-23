@@ -158,14 +158,63 @@ def _sites(functions, root, roles):
             }
 
 
-def compile_sites(ir, callbacks=()):
-    """Index candidate writes by handler address without command traces."""
+def _index(ir):
     functions = {int(k): v for k, v in ir["functions"].items()}
     templates = defaultdict(set)
     for form in ir["grammar"]["forms"]:
         templates[form["routine"]].update(t["template"] for t in form["templates"])
     roles = _roles(functions, {k: v for k, v in templates.items() if k in functions})
+    return functions, templates, roles
+
+
+def compile_sites(ir, callbacks=()):
+    """Index candidate writes by handler address without command traces."""
+    functions, templates, roles = _index(ir)
     return {
         root: list(_sites(functions, root, roles)) if root in functions else []
         for root in templates.keys() | set(callbacks)
     }
+
+
+def _exchange_form(fn, form, roles):
+    """A paired move sends the indirect object to the direct object's old parent."""
+    moves = [e for e in fn["effects"] if e["op"] == "move"]
+    for put in moves:
+        item, dest = put["args"]
+        read = _definition(fn, dest)
+        if roles.get(_slot(item)) != "indirect" or read.get("op") != "parent":
+            continue
+        if roles.get(_slot(read["args"][0])) != "direct":
+            continue
+        if any(
+            read["pc"] < take["pc"] < put["pc"]
+            and [roles.get(_slot(arg)) for arg in take["args"]] == ["direct", "actor"]
+            for take in moves
+        ):
+            for template in form["templates"]:
+                if template["syntax"][6] == 2:
+                    yield template["template"]
+
+
+def exchanges(ir, callbacks):
+    """Index literal containment tests in callbacks of possible replacement parts."""
+    functions, _, roles = _index(ir)
+    forms = ir["grammar"]["forms"]
+    commands = sorted(
+        {
+            t
+            for f in forms
+            if f["arity"] == 2 and f["routine"] in functions
+            for t in _exchange_form(functions[f["routine"]], f, roles)
+        }
+    )
+    if not commands:
+        return []
+    pairs = []
+    for obj, owners in callbacks.items():
+        for owner in owners:
+            for expr in functions.get(owner, {}).get("defs", {}).values():
+                if expr["op"] == "inside" and all("word" in a for a in expr["args"]):
+                    old, parent = expr["args"]
+                    pairs.append([obj, old["word"], parent["word"], commands])
+    return pairs

@@ -71,6 +71,8 @@ def compile_model(story, solver):
         },
         "callbacks": {str(k): v for k, v in callbacks.items()},
         "forms": ir["grammar"]["forms"],
+        "objects": ir["objects"],
+        "exchanges": action_sites.exchanges(ir, callbacks),
         "exits": exits,
         "events": ir["event_rules"],
     }
