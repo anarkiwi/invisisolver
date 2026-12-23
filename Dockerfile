@@ -20,7 +20,7 @@ RUN cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings
 RUN cargo llvm-cov --release --locked --ignore-filename-regex '/\.deps/' --fail-under-lines 85.01 -- --include-ignored
 RUN cargo run --release --locked -- target/zork1.z3 "The Troll Room" 11 1 --iw --zil --deps
 
-FROM python:3.12-slim-bookworm AS study-dependencies
+FROM python:3.15-slim-bookworm AS study-dependencies
 WORKDIR /solver
 COPY requirements*.txt ./
 RUN pip install --no-cache-dir --only-binary=pystoneburner -r requirements-dev.txt && stoneburner --help
