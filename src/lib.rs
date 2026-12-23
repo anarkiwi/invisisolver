@@ -15,7 +15,6 @@ mod ir;
 mod lift;
 mod novelty;
 mod oracle;
-mod planetfall;
 mod policy;
 pub mod probe;
 mod provenance;
@@ -904,7 +903,6 @@ pub fn cli() -> Result<()> {
     if let [file, flag, rest @ ..] = args.as_slice() {
         let tool: fn(&[u8], &[String]) -> Result<()> = match flag.as_str() {
             "--debug" => debug::run,
-            "--planetfall" => planetfall::run,
             "--ir" => ir::run,
             "--disasm" => dis::run,
             "--probe" => probe::run,
@@ -928,7 +926,7 @@ fn solver_cli(args: &[String]) -> Result<()> {
     if let [file, flag, rest @ ..] = args
         && matches!(
             flag.as_str(),
-            "--zork1" | "--zork2" | "--zork3" | "--suspended"
+            "--zork1" | "--zork2" | "--zork3" | "--suspended" | "--planetfall"
         )
     {
         return guided::run(&fs::read(file)?, &flag[2..], rest);

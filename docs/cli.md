@@ -20,11 +20,11 @@ invisisolver STORY --check-goals FIXTURE_JSON COMMAND_FILE
 invisisolver STORY --oracle GOAL COMMAND_FILE [SEED]
 invisisolver STORY --refine=PROBE GOAL COMMAND_FILE [SEED]
 invisisolver STORY --budget-search MODEL_JSON forward|bidirectional SECONDS SEED
-invisisolver STORY --planetfall WALKTHROUGH [SEED]
-invisisolver STORY --suspended WALKTHROUGH [SEED]
-invisisolver STORY --zork1 JERICHO_FILE [SEED]
-invisisolver STORY --zork2 JERICHO_FILE [SEED]
-invisisolver STORY --zork3 JERICHO_FILE [SEED]
+invisisolver STORY --planetfall WALKTHROUGH [SEED] [--plan=FILE] [--show-plan]
+invisisolver STORY --suspended WALKTHROUGH [SEED] [--plan=FILE] [--show-plan]
+invisisolver STORY --zork1 JERICHO_FILE [SEED] [--plan=FILE] [--show-plan]
+invisisolver STORY --zork2 JERICHO_FILE [SEED] [--plan=FILE] [--show-plan]
+invisisolver STORY --zork3 JERICHO_FILE [SEED] [--plan=FILE] [--show-plan]
 invisisolver STORY --victory ENDING [STATE_BUDGET]
 invisisolver STORY --ir [--handlers] [--routine=HEX ...] [--trace=FILE] [--seed=N] [--trace-only [--forks=FILE] [--prompt-bytes]|--paths|--equations|--stats|--explain=HEX|--dot]
 invisisolver STORY --analyze [--from=FILE] [--seeds=1,2,...] [--frotz] [COMMAND ...]
@@ -32,6 +32,8 @@ invisisolver STORY GOAL DEPTH [SEED [--world[=FILE]|--world-globals|--iw|--iw1|-
 ```
 
 ## Demonstrations and fixtures
+
+- [Inspect and run a guided plan](plan-ir.md) with `--show-plan` and `--plan=FILE`.
 
 - [Reconstruct Suspended navigation](navigation.md) with `--navigate` and verify a compressed schedule.
 - [Plan a new action order](ordering.md) with `--order` from measured object transitions.

@@ -1,0 +1,15 @@
+{
+  "main": [
+    {"route":[0,56]},
+    {"capture":["reset","6 It says {}."]},
+    {"route":[56,65]},
+    {"command":"iris,examine front panel"},
+    {"command":"iris,examine first circle"},
+    {"command":"sensa,look"},
+    {"route":[65,66]},
+    {"command":"iris,press ${reset:0:3} circle"},
+    {"command":"iris,press ${reset:3:6} circle"},
+    {"require":[{"text":"your ranking was 1."},"missing rank one"]},
+    {"require":[{"text":"You successfully completed your task"},"missing completion"]}
+  ]
+}

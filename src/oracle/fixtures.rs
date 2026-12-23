@@ -75,7 +75,7 @@ pub(crate) fn capture(output: &str, pattern: &str) -> Result<String> {
     Ok(value.to_ascii_lowercase())
 }
 
-fn render(mut line: &str, vars: &HashMap<&str, String>) -> Result<String> {
+pub(crate) fn render(mut line: &str, vars: &HashMap<&str, String>) -> Result<String> {
     let mut result = String::new();
     while let Some((before, rest)) = line.split_once("${") {
         result.push_str(before);

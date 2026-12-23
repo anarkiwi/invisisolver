@@ -5,9 +5,7 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::{fs, time::Instant};
 
-mod zork1;
-mod zork2;
-mod zork3;
+mod plan;
 
 struct Game {
     vm: Vm,
@@ -46,13 +44,6 @@ impl Game {
         Ok(&self.text)
     }
 
-    fn walk(&mut self, commands: &[&str]) -> Result<()> {
-        for cmd in commands {
-            self.step(cmd)?;
-        }
-        Ok(())
-    }
-
     fn global(&self, slot: usize) -> u16 {
         let at = self.vm.globals_base() + slot * 2;
         let m = self.vm.debug_memory();
@@ -67,20 +58,26 @@ impl Game {
     fn win(&self) -> bool {
         self.hit
     }
-    fn checkpoint(&self) -> (State, usize) {
-        (std::sync::Arc::new(self.vm.prompt()), self.commands.len())
+    fn checkpoint(&self) -> (State, usize, String, bool, bool) {
+        (
+            std::sync::Arc::new(self.vm.prompt()),
+            self.commands.len(),
+            self.text.clone(),
+            self.ended,
+            self.hit,
+        )
     }
-    fn restore(&mut self, save: &(State, usize)) {
+    fn restore(&mut self, save: (State, usize, String, bool, bool)) {
         self.vm.resume_prompt(&save.0);
         self.commands.truncate(save.1);
-        self.text.clear();
-        self.ended = false;
-        self.hit = false;
+        self.text = save.2;
+        self.ended = save.3;
+        self.hit = save.4;
     }
 }
 
-fn suspended(g: &mut Game, guide: &str) -> Result<()> {
-    let mut code = None;
+fn robot_orders(guide: &str) -> Result<Vec<String>> {
+    let mut orders = Vec::new();
     let mut steps = guide.split('#').skip(1);
     for i in 1..=66 {
         let section = steps.next().context("missing robot order")?;
@@ -99,30 +96,9 @@ fn suspended(g: &mut Game, guide: &str) -> Result<()> {
             .join(" ")
             .to_ascii_lowercase();
         ensure!(!cmd.is_empty(), "empty order {i}");
-        if i == 66 {
-            for setup in [
-                "iris,examine front panel",
-                "iris,examine first circle",
-                "sensa,look",
-            ] {
-                g.step(setup)?;
-            }
-        }
-        let output = g.step(&cmd)?;
-        if cmd == "poet,aim tv1 at sign" {
-            code = Some(crate::oracle::fixtures::capture(output, "6 It says {}.")?);
-        }
+        orders.push(cmd);
     }
-    let code = code.context("missing camera observation")?;
-    for label in [&code[..3], &code[3..]] {
-        g.step(&format!("iris,press {label} circle"))?;
-    }
-    ensure!(
-        g.text.contains("your ranking was 1.")
-            && g.text.contains("You successfully completed your task"),
-        "missing rank-one completion"
-    );
-    Ok(())
+    Ok(orders)
 }
 
 fn route(guide: &str, name: &str) -> Result<String> {
@@ -137,36 +113,85 @@ fn route(guide: &str, name: &str) -> Result<String> {
     Ok(serde_json::from_str::<String>(json.trim_end_matches(','))?.to_ascii_lowercase())
 }
 
+fn sections(text: &str) -> Result<[Vec<String>; 8]> {
+    let mut blocks = Vec::new();
+    let mut actions = Vec::new();
+    for line in text
+        .lines()
+        .skip_while(|l| !l.starts_with("    w. get"))
+        .chain([""])
+    {
+        if let Some(line) = line
+            .strip_prefix("    ")
+            .filter(|l| l.starts_with(|c: char| c.is_ascii_lowercase()))
+        {
+            actions.extend(
+                line.split('.')
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(String::from),
+            );
+        } else if !actions.is_empty() {
+            blocks.push(std::mem::take(&mut actions));
+        }
+    }
+    blocks
+        .try_into()
+        .map_err(|_| anyhow::anyhow!("expected eight walkthrough sections"))
+}
+
 pub fn run(story: &[u8], name: &str, args: &[String]) -> Result<()> {
     let [path, rest @ ..] = args else {
         bail!("expected walkthrough [seed]")
     };
-    ensure!(rest.len() <= 1, "expected walkthrough [seed]");
-    let seed = rest
-        .first()
-        .map(|s| s.parse::<u32>())
+    let mut remaining = rest.iter().map(String::as_str).peekable();
+    let seed = remaining
+        .next_if(|x| !x.starts_with("--"))
+        .map(str::parse::<u32>)
         .transpose()?
         .unwrap_or(1);
-    let (digest, target, max) = match name {
+    let mut inspect = false;
+    let mut custom = None;
+    for option in remaining {
+        if option == "--show-plan" {
+            inspect = true;
+        } else if let Some(file) = option.strip_prefix("--plan=") {
+            ensure!(custom.is_none(), "duplicate plan");
+            custom = Some(fs::read_to_string(file)?);
+        } else {
+            bail!("unexpected argument {option}")
+        }
+    }
+    let (digest, target, max, source) = match name {
+        "planetfall" => (
+            "94add8ed336846aad0130cd3db08a83f6e38f0a2180412b25432b6cfb8ccf80e",
+            78302,
+            80,
+            include_str!("guided/planetfall.json"),
+        ),
         "suspended" => (
             "e499cef6be2af274937591bf05ba275f4b383fb35ee8f0e1e9f47b940275d655",
             0xbc0c,
             0,
+            include_str!("guided/suspended.json"),
         ),
         "zork1" => (
             "37084966477dff679282de42974b2077156b1bd68fad92a65d4ea94d8eb64d79",
             43093,
             350,
+            include_str!("guided/zork1.json"),
         ),
         "zork2" => (
             "3ae7d5558943e9721f3e4b273c8a7faec1a03a604e1ae4ee1cde472c21cb24ac",
             0xb539,
             400,
+            include_str!("guided/zork2.json"),
         ),
         "zork3" => (
             "b637a242865d059890184164ce8dec28554cc80901dcbf26c740b2d1ed0d4eb8",
             0xcf17,
             7,
+            include_str!("guided/zork3.json"),
         ),
         _ => bail!("unknown game"),
     };
@@ -175,7 +200,9 @@ pub fn run(story: &[u8], name: &str, args: &[String]) -> Result<()> {
         "expected pinned {name} and positive seed"
     );
     let guide = fs::read_to_string(path)?;
-    let hash = if name == "suspended" {
+    let hash = if name == "planetfall" {
+        "d5ba45dda8f167875abfdc86955efdbcf1d14df46088582962d1d8b66b01a23d"
+    } else if name == "suspended" {
         "e85ece91b430bba07c0a8af8689983f0c9e6d96a73beec9a303854e711947ccb"
     } else {
         "101418bedf6f493c21b7da6cc74d9e9b4889699b84dedd1211e23e3416a35acf"
@@ -184,6 +211,22 @@ pub fn run(story: &[u8], name: &str, args: &[String]) -> Result<()> {
         format!("{:x}", Sha256::digest(&guide)) == hash,
         "unexpected walkthrough"
     );
+    let commands = match name {
+        "planetfall" => sections(&guide)?
+            .into_iter()
+            .flatten()
+            .map(|s| s.replace("[COLOR]", "${COLOR}"))
+            .collect(),
+        "suspended" => robot_orders(&guide)?,
+        _ => route(&guide, name)?.split('/').map(String::from).collect(),
+    };
+    let source = custom.as_deref().unwrap_or(source);
+    let program: plan::Program = serde_json::from_str(source)?;
+    let stats = plan::Stats::check(&program, commands.len())?;
+    if inspect {
+        println!("{source}");
+        return Ok(());
+    }
     let start = Instant::now();
     let mut vm = machine(story, seed);
     frotz::configure(&mut vm, seed);
@@ -198,18 +241,20 @@ pub fn run(story: &[u8], name: &str, args: &[String]) -> Result<()> {
         probes: 0,
     };
     g.advance()?;
-    if name == "suspended" {
-        suspended(&mut g, &guide)?;
-    } else {
-        let path = route(&guide, name)?;
-        let commands: Vec<_> = path.split('/').collect();
-        match name {
-            "zork1" => zork1::solve(&mut g, &commands)?,
-            "zork2" => zork2::solve(&mut g, &commands)?,
-            "zork3" => zork3::solve(&mut g, &commands)?,
-            _ => bail!("missing policy"),
-        }
-    }
+    let mut runner = plan::Runner {
+        game: g,
+        program: &program,
+        guide: &commands,
+        stats,
+        env: Default::default(),
+    };
+    runner.execute(&program["main"])?;
+    let plan::Runner {
+        env,
+        stats,
+        game: g,
+        ..
+    } = runner;
     let score = (max > 0).then(|| g.global(1));
     ensure!(
         g.win() && score.is_none_or(|s| s == max),
@@ -218,6 +263,24 @@ pub fn run(story: &[u8], name: &str, args: &[String]) -> Result<()> {
         score,
         g.hit
     );
+    if name == "suspended" {
+        ensure!(
+            g.text.contains("your ranking was 1.")
+                && g.text.contains("You successfully completed your task"),
+            "rank one was not achieved"
+        );
+    }
+    let mut extra = json!({});
+    if name == "planetfall" {
+        ensure!(
+            g.text.contains("promotion to Lieutenant First Class")
+                && g.text.contains("80 (out of 80 points)"),
+            "missing promotion or perfect score"
+        );
+        extra["colors"] = json!(env.labels.get("COLOR"));
+        extra["repairs"] = json!([117, 55, 59].map(|slot| g.global(slot) != 0));
+        extra["milestones"] = json!(env.milestones);
+    }
     eprintln!(
         "{name} seed {}, {} commands, {} probes, {:.1}/s",
         seed,
@@ -225,13 +288,16 @@ pub fn run(story: &[u8], name: &str, args: &[String]) -> Result<()> {
         g.probes,
         g.probes as f64 / start.elapsed().as_secs_f64()
     );
-    println!(
-        "{}",
-        json!({
-            "game":name,"seed":seed,"solved":true,"score":score,
-            "rank":(max==0).then_some(1),"commands":g.commands,"probes":g.probes,
-            "story_sha256":digest,"guide_sha256":hash,"ending_pc":target
-        })
-    );
+    let mut report = json!({
+        "game":name,"seed":seed,"solved":true,"score":score,
+        "rank":(max==0).then_some(1),"commands":g.commands,"probes":g.probes,
+        "story_sha256":digest,"guide_sha256":hash,"ending_pc":target,
+        "plan_stats":stats,"plan_sha256":format!("{:x}",Sha256::digest(source))
+    });
+    report
+        .as_object_mut()
+        .unwrap()
+        .append(extra.as_object_mut().unwrap());
+    println!("{report}");
     Ok(())
 }

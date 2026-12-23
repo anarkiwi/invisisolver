@@ -1,0 +1,27 @@
+{
+  "main":[
+    {"route":[0,24]},
+    {"retry":[396,[{"call":"descent"}],[{"command":"hello"}]]}
+  ],
+  "descent":[
+    {"route":[24,28]},
+    {"require":[{"eq":[{"parent":150},0]},"troll still alive"]},
+    {"route":[28,257]},
+    {"require":[{"all":[{"eq":["room",75]},{"eq":["score",208]}]},"missing trophies at the house"]},
+    {"retry":[396,[{"call":"treasury"}],[{"command":"hello"}]]}
+  ],
+  "treasury":[
+    {"require":[{"parents":[[105,92,229],82]},"egg, painting or trunk missing"]},
+    {"route":[257,260]},
+    {"until":[{"any":[{"ne":["room",82]},{"ne":[{"parent":164},82]}]},393,[
+      {"route":[260,261]},
+      {"require":[{"not":{"any":[{"text":"You have died"},{"text":"don't have"},"ended"]}},"lost combat"]}
+    ]]},
+    {"require":[{"all":[{"eq":[{"parent":164},0]},{"eq":["room",82]}]},"thief escaped"]},
+    {"route":[266,268]},
+    {"route":[264,266]},
+    {"require":[{"parents":[[105,92],44]},"too injured to carry treasure"]},
+    {"route":[268,396]},
+    {"require":["won","missed barrow"]}
+  ]
+}

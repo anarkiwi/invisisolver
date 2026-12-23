@@ -1,0 +1,66 @@
+{
+  "main":[
+    {"call":"pod"},
+    {"call":"communications"},
+    {"call":"course_and_defense"},
+    {"call":"computer"},
+    {"call":"lift"}
+  ],
+  "pod":[
+    {"until":[{"attribute":[182,11]},1000,[{"command":"wait"}]]},
+    {"route":[0,2]},
+    {"require":[{"eq":[{"parent":52},230]},"outside safety webbing"]},
+    {"mark":"webbing"},
+    {"until":[{"eq":[{"global":216},15]},1000,[{"command":"wait"}]]},
+    {"mark":"landed"},
+    {"command":"wait"},
+    {"route":[15,103]},
+    {"require":[{"eq":["room",73]},"failed to reach communications"]}
+  ],
+  "coolant":[
+    {"bind":["before",{"global":187}]},
+    {"label":["COLOR",{"global":91},{"1":"red","2":"blue","3":"green","4":"yellow","5":"gray","6":"brown","7":"black"}]},
+    {"if":[{"eq":["room",73]},[{"route":[103,110]}],[]]},
+    {"route":[110,130]},
+    {"require":[{"eq":[{"add":[{"global":187},1]},{"var":"before"}]},"coolant delivery failed"]}
+  ],
+  "communications":[
+    {"repeat":[{"global":187},2,[{"call":"coolant"}]]},
+    {"route":[130,161]},
+    {"require":[{"eq":["room",70]},"failed to return from kitchen"]},
+    {"if":[{"eq":[{"global":117},0]},[{"call":"coolant"},{"route":[103,109]}],[{"command":"e"}]]},
+    {"require":[{"all":[{"ne":[{"global":117},0]},{"eq":["room",35]}]},"communications not restored"]},
+    {"mark":"communications"}
+  ],
+  "wait_for_floyd":[
+    {"until":[{"eq":[{"parent":31},"room"]},1000,[{"command":"wait"}]]}
+  ],
+  "course_and_defense":[
+    {"route":[161,220]},
+    {"require":[{"all":[{"ne":[{"global":55},0]},{"eq":["room",115]}]},"course control failed"]},
+    {"mark":"course control"},
+    {"call":"wait_for_floyd"},{"route":[220,221]},
+    {"call":"wait_for_floyd"},{"route":[221,222]},
+    {"require":[{"eq":[{"parent":46},52]},"missing board"]},
+    {"route":[222,234]},
+    {"require":[{"all":[{"ne":[{"global":59},0]},{"eq":["room",105]}]},"defense failed"]},
+    {"mark":"defense"},
+    {"until":[{"ne":[{"global":92},0]},1000,[{"command":"wait"}]]}
+  ],
+  "computer":[
+    {"route":[234,259]},
+    {"require":[{"eq":["room",137]},"computer entry failed"]},
+    {"until":[{"ne":[{"global":153},0]},1000,[{"route":[259,260]}]]},
+    {"mark":"speck removed"},
+    {"route":[260,262]},
+    {"until":[{"le":[9,{"global":102}]},1000,[{"route":[262,263]}]]}
+  ],
+  "lift":[
+    {"route":[263,283]},
+    {"require":[{"all":[{"ne":[{"global":117},0]},{"ne":[{"global":55},0]},{"ne":[{"global":59},0]},{"eq":["room",113]}]},"final lift unreachable"]},
+    {"until":[{"attribute":[119,11]},1000,[{"command":"wait"}]]},
+    {"route":[286,287]},
+    {"require":[{"all":[{"text":"promotion to Lieutenant First Class"},{"text":"80 (out of 80 points)"},{"eq":["score",80]}]},"promotion or perfect score missing"]},
+    {"mark":"promotion"}
+  ]
+}

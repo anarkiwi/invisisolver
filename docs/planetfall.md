@@ -1,6 +1,6 @@
 # Planetfall with a walkthrough
 
-The Rust solver uses release 37 and Paul D. Smith’s [Planetfall walkthrough](https://www.ifarchive.org/if-archive/infocom/hints/solutions/planetfall.step1). It parses the eight instruction sections, starts a fresh seeded interpreter and issues ordinary player commands. It reads live memory without editing it. The route, puzzle order, object names, shuttle schedule and many individual commands come from the guide. The game-specific logic in `src/planetfall.rs` supplies the decisions below. The generic search policies are unchanged.
+The Rust solver uses release 37 and Paul D. Smith’s [Planetfall walkthrough](https://www.ifarchive.org/if-archive/infocom/hints/solutions/planetfall.step1). It parses the eight instruction sections, starts a fresh seeded interpreter and issues ordinary player commands. It reads live memory without editing it. The route, puzzle order, object names, shuttle schedule and many individual commands come from the guide. The [Planetfall plan](../src/guided/planetfall.json) supplies the decisions below through the [shared planning IR](plan-ir.md). The generic search policies are unchanged.
 
 ## Run
 
@@ -31,7 +31,7 @@ The script writes a JSON witness, command file and transcript for each seed unde
 | Computer | Wait for Floyd to notice the light. Use the guide’s laboratory and teleportation route, then fire until the speck disappears. Switch settings and fire until the laser reaches the required heat. |
 | Ending | Check the three repairs and lift location. Wait for the door to open and verify both promotion and score. |
 
-The story and guide digests are pinned. A failed checkpoint returns an error. Event loops stop at a safety limit of 1,000 total commands. The [assisted IR panel](ir-panel.md) remains a separate experiment with its own fixed seed-1 fixture.
+The story and guide digests are pinned. A failed checkpoint returns an error. Event loops are bounded at 1,000 iterations each. The [assisted IR panel](ir-panel.md) remains a separate experiment with its own fixed seed-1 fixture.
 
 ## Development verification
 

@@ -2,6 +2,8 @@
 
 These Rust policies use the puzzle sequence from human walkthroughs. They read the seeded interpreter state and issue player commands. The Zork policies can restore earlier prompts to try alternative timings. A fresh dfrotz process needs only the successful commands and seed. The generic planner remains unchanged.
 
+The [shared planning IR](plan-ir.md) defines the executable policies for these four games and Planetfall. Use `--show-plan` to inspect one or `--plan=FILE` to run an edited copy.
+
 ## Run
 
 Follow the [build instructions](../README.md#build-and-run). Run `tests/guide-fixtures.sh` to refresh missing walkthroughs in an existing checkout. The script verifies SHA-256 digests for [Suspended](https://www.ifarchive.org/if-archive/infocom/hints/solutions/suspended.txt) and [Jericho’s game information](https://github.com/microsoft/jericho/blob/aa11f7724523e53a5f10adfd31089d8de8ff67d9/jericho/game_info.py). The Zork policies parse the walkthrough strings as data. No Python code from that file runs.

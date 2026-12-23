@@ -1,0 +1,97 @@
+{
+  "main": [
+    {"route": [0, 9]},
+    {"command": "drop bread"},
+    {"retry": [1000, [{"call": "lake"}], [
+      {"command": "ne"},
+      {"command": "sw"},
+      {"require": [{"ne": [{"global": 66}, 0]}, "aqueduct collapsed before crossing"]}
+    ]]},
+    {"route": [44, 56]},
+    {"require": [{"eq": [{"parent": 18}, 35]}, "failed to cross the aqueduct"]},
+    {"call": "old_man"},
+    {"route": [56, 72]},
+    {"call": "sailor"},
+    {"bind": ["ocean", "room"]},
+    {"retry": [1000, [{"call": "duel"}], [{"command": "wait"}]]},
+    {"route": [108, 129]},
+    {"call": "time_travel"},
+    {"route": [144, 257]},
+    {"require": [{"parents": [[59, 148, 90, 213, 111, 77, 13], 35]}, "missing equipment at Dungeon Master"]},
+    {"route": [257, 273]}
+  ],
+  "lake": [
+    {"route": [16, 22]},
+    {"command": "jump in lake"},
+    {"route": [23, 26]},
+    {"require": [{"eq": [{"parent": 90}, 35]}, "missing amulet"]},
+    {"route": [26, 29]},
+    {"until": [{"eq": [{"global": 181}, 2]}, 1000, [{"call": "wait"}]]},
+    {"route": [32, 35]},
+    {"until": [{"eq": [{"global": 181}, 3]}, 1000, [{"call": "wait"}]]},
+    {"route": [36, 40]},
+    {"command": "jump in lake"},
+    {"route": [41, 44]},
+    {"require": [{"all": [
+      {"parents": [[195, 90], 35]},
+      {"ne": [{"global": 66}, 0]}
+    ]}, "failed lake crossing"]}
+  ],
+  "old_man": [
+    {"command": "get bread"},
+    {"command": "ne"},
+    {"until": [{"eq": [{"parent": 97}, "room"]}, 1000, [
+      {"call": "deadline"},
+      {"command": "sw"},
+      {"command": "ne"}
+    ]]},
+    {"route": [13, 16]}
+  ],
+  "sailor": [
+    {"require": [{"eq": ["room", 181]}, "failed ocean approach"]},
+    {"until": [{"ne": [{"global": 164}, 0]}, 1000, [{"call": "wait"}]]},
+    {"route": [82, 84]},
+    {"require": [{"eq": [{"parent": 22}, 35]}, "missed the sailor"]}
+  ],
+  "duel": [
+    {"route": [84, 85]},
+    {"bind": ["hill", "room"]},
+    {"require": [{"ne": ["room", {"var": "ocean"}]}, "failed to enter the Land of Shadow"]},
+    {"until": [{"eq": [{"parent": 110}, {"var": "hill"}]}, 1000, [{"call": "wait"}]]},
+    {"until": [{"any": [
+      {"ne": ["room", {"var": "hill"}]},
+      {"le": [{"global": 16}, 1]}
+    ]}, 1000, [
+      {"call": "deadline"},
+      {"route": [101, 102]}
+    ]]},
+    {"require": [{"eq": ["room", {"var": "hill"}]}, "lost duel"]},
+    {"route": [107, 108]},
+    {"require": [{"eq": [{"parent": 148}, 35]}, "missing hood"]}
+  ],
+  "time_travel": [
+    {"until": [{"ne": [{"global": 5}, 0]}, 1000, [{"call": "wait"}]]},
+    {"route": [129, 134]},
+    {"until": [{"eq": [{"parent": 122}, 103]}, 1000, [
+      {"call": "deadline"},
+      {"route": [132, 133]},
+      {"command": "w"},
+      {"command": "open wooden door"},
+      {"command": "n"},
+      {"route": [131, 134]}
+    ]]},
+    {"route": [136, 139]},
+    {"require": [{"eq": [{"global": 43}, 776]}, "failed time travel"]},
+    {"until": [{"eq": [{"global": 10}, 0]}, 1000, [
+      {"call": "deadline"},
+      {"command": "open stone door"}
+    ]]}
+  ],
+  "deadline": [
+    {"require": [{"lt": ["turn", 1000]}, "event deadline expired"]}
+  ],
+  "wait": [
+    {"call": "deadline"},
+    {"command": "wait"}
+  ]
+}

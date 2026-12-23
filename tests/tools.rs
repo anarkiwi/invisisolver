@@ -736,7 +736,7 @@ fn guided_wins() -> Result<()> {
     ] {
         let guide = if game == "suspended" { robots } else { jericho };
         let mut paths = std::collections::HashSet::new();
-        for seed in ["1", "2", "3", "42"] {
+        for seed in ["1", "2", "3", "13", "42"] {
             let result: Value =
                 serde_json::from_str(&cli(game, &[&format!("--{game}"), guide, seed])?)?;
             assert_eq!(result["score"], points);
@@ -753,5 +753,66 @@ fn guided_wins() -> Result<()> {
         }
         assert!(paths.len() > 1);
     }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires fixtures"]
+fn editable_plan() -> Result<()> {
+    let guide = "target/oracle/planetfall.step1";
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("policy.json");
+    let flag = format!("--plan={}", path.display());
+    let solve = |plan: &Value| -> Result<Value> {
+        fs::write(&path, plan.to_string())?;
+        Ok(serde_json::from_str(&cli(
+            "planetfall",
+            &["--planetfall", guide, "3", &flag],
+        )?)?)
+    };
+    let mut policy: Value =
+        serde_json::from_str(&cli("planetfall", &["--planetfall", guide, "--show-plan"])?)?;
+    let original = solve(&policy)?;
+    let steps = policy["main"].as_array_mut().unwrap();
+    steps.insert(0, json!({"bind":["state","room"]}));
+    steps.insert(
+        1,
+        json!({"choose":[[
+            {"command":"wait"},
+            {"mark":"discard"},
+            {"bind":["state",0]},
+            {"label":["COLOR",1,{"1":"discard"}]},
+            {"require":["won","rollback"]}
+        ],[
+            {"require":[{"eq":["room",{"var":"state"}]},"binding leaked"]}
+        ]]}),
+    );
+    let replay = solve(&policy)?;
+    for key in ["commands", "milestones", "colors", "score", "repairs"] {
+        assert_eq!(original[key], replay[key]);
+    }
+    assert_eq!(replay["plan_stats"]["rollbacks"], 1);
+    assert_eq!(
+        replay["probes"].as_u64().unwrap(),
+        original["probes"].as_u64().unwrap() + 1
+    );
+    for invalid in [
+        json!({"main":[{"call":"main"}]}),
+        json!({"main":[{"call":"missing"}]}),
+        json!({"main":[{"route":[0,9999]}]}),
+        json!({"main":[{"retry":[0,[],[]]}]}),
+        json!({"main":[{"choose":[]}]}),
+        json!({"main":[],"unused":[]}),
+    ] {
+        fs::write(&path, invalid.to_string())?;
+        assert!(cli("planetfall", &["--planetfall", guide, &flag, "--show-plan"]).is_err());
+    }
+    policy["main"][1]["choose"][0][0] = json!({"bind":["x",{"var":"missing"}]});
+    assert!(
+        solve(&policy)
+            .unwrap_err()
+            .to_string()
+            .contains("unbound missing")
+    );
     Ok(())
 }

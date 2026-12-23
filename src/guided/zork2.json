@@ -1,0 +1,146 @@
+{
+  "main": [
+    {"retry": [35, [{"call": "journey"}], [{"command": "hello"}]]}
+  ],
+  "journey": [
+    {"guarded": [0, 4, {"not": {"text": "You have died"}}]},
+    {"command": "sw"},
+    {"guarded": [4, 13, {"not": {"text": "You have died"}}]},
+    {"retry": [36, [{"call": "princess"}], [{"call": "delay"}]]},
+    {"retry": [36, [{"call": "robot"}], [{"call": "delay"}]]},
+    {"retry": [36, [{"call": "balloon"}], [{"call": "delay"}]]},
+    {"retry": [36, [{"call": "bank"}], [{"call": "delay"}]]},
+    {"retry": [36, [{"call": "ending"}], [{"call": "delay"}]]}
+  ],
+  "delay": [
+    {"require": [{"eq": ["room", 144]}, "outside carousel"]},
+    {"bind": ["spell", {"global": 95}]},
+    {"choose": [
+      [
+        {"command": "wait"},
+        {"require": [{"any": [
+          {"eq": [{"global": 95}, 0]},
+          {"eq": [{"global": 95}, {"var": "spell"}]}
+        ]}, "wizard cast a spell"]}
+      ],
+      [
+        {"command": "hello"},
+        {"require": [{"eq": [{"global": 95}, 0]}, "unsafe spell"]}
+      ]
+    ]}
+  ],
+  "spin": [
+    {"bind": ["origin", "room"]},
+    {"until": [{"eq": ["room", {"var": "target"}]}, 450, [
+      {"require": [{"all": [
+        {"eq": ["room", {"var": "origin"}]},
+        {"lt": ["turn", 450]}
+      ]}, "lost in spinning room"]},
+      {"lookup": [{"var": "target"}, {"30": "n", "238": "se", "190": "se"}]},
+      {"if": [{"all": [
+        {"ne": ["room", {"var": "target"}]},
+        {"ne": ["room", {"var": "origin"}]}
+      ]}, [
+        {"lookup": ["room", {
+          "159": "n", "212": "sw", "218": "w", "87": "w", "207": "e",
+          "172": "se", "206": "ne", "238": "nw", "30": "s"
+        }]}
+      ], []]}
+    ]]}
+  ],
+  "princess": [
+    {"bind": ["target", 30]},
+    {"call": "spin"},
+    {"command": "n"},
+    {"guarded": [21, 70, {"not": {"text": "You have died"}}]},
+    {"require": [{"all": [
+      {"eq": ["score", 60]},
+      {"parents": [[107, 23], 40]},
+      {"ne": [{"parent": 223}, 40]}
+    ]}, "incomplete dragon rescue"]},
+    {"require": [{"all": [
+      {"eq": ["room", 144]},
+      {"parents": [[127, 33, 3, 181], 40]}
+    ]}, "missing key or sphere"]}
+  ],
+  "robot": [
+    {"bind": ["target", 238]},
+    {"call": "spin"},
+    {"guarded": [79, 105, {"not": {"text": "You have died"}}]},
+    {"require": [{"all": [
+      {"eq": ["room", 187]},
+      {"eq": [{"parent": 29}, 40]}
+    ]}, "missing red sphere"]},
+    {"bind": ["target", 190]},
+    {"call": "spin"},
+    {"guarded": [110, 129, {"not": {"text": "You have died"}}]},
+    {"require": [{"all": [
+      {"eq": ["room", 144]},
+      {"eq": ["score", 125]},
+      {"parents": [[33, 29, 181, 23], 40]},
+      {"parents": [[134, 3, 127, 131], 144]}
+    ]}, "missing robot supplies"]}
+  ],
+  "balloon": [
+    {"guarded": [129, 160, {"not": {"text": "You have died"}}]},
+    {"require": [{"all": [
+      {"eq": ["score", 170]},
+      {"eq": ["room", 13]},
+      {"eq": [{"parent": 225}, 40]}
+    ]}, "missed balloon payload"]},
+    {"until": [{"any": [{"eq": ["room", 177]}, {"le": [450, "turn"]}]}, 450, [
+      {"command": "wait"},
+      {"require": [{"in": ["room", [13, 113, 86, 177]]}, "balloon off course"]}
+    ]]},
+    {"guarded": [165, 167, {"not": {"text": "You have died"}}]},
+    {"guarded": [172, 197, {"not": {"text": "You have died"}}]},
+    {"require": [{"all": [
+      {"eq": ["room", 144]},
+      {"parents": [[78, 97, 146, 246, 3, 134, 127, 131], 144]}
+    ]}, "failed to assemble treasures"]}
+  ],
+  "bank": [
+    {"guarded": [197, 226, {"not": {"text": "You have died"}}]},
+    {"require": [{"all": [
+      {"eq": ["room", 19]},
+      {"parents": [[56, 179], 40]}
+    ]}, "bank extraction failed"]},
+    {"call": "diamond"},
+    {"guarded": [233, 238, {"not": {"text": "You have died"}}]},
+    {"require": [{"all": [
+      {"eq": ["room", 144]},
+      {"eq": ["score", 240]},
+      {"parents": [[29, 33, 56, 68, 127, 131, 179], 40]}
+    ]}, "missing wizard supplies"]}
+  ],
+  "diamond": [
+    {"until": [{"any": [{"ne": ["room", 19]}, {"le": [450, "turn"]}]}, 450, [
+      {"command": "n"}
+    ]]},
+    {"require": [{"eq": ["room", {"parent": 68}]}, "missed home plate"]},
+    {"route": [227, 228]},
+    {"bind": ["bases", {"global": 117}]},
+    {"lookup": [{"word": [{"var": "bases"}, 0]}, {"24": "sw", "25": "se", "26": "nw", "27": "ne"}]},
+    {"lookup": [{"word": [{"var": "bases"}, 1]}, {"24": "sw", "25": "se", "26": "nw", "27": "ne"}]},
+    {"lookup": [{"word": [{"var": "bases"}, 2]}, {"24": "sw", "25": "se", "26": "nw", "27": "ne"}]},
+    {"lookup": [{"word": [{"var": "bases"}, 3]}, {"24": "sw", "25": "se", "26": "nw", "27": "ne"}]},
+    {"require": [{"all": [
+      {"ne": [{"global": 13}, 0]},
+      {"eq": [{"parent": 68}, 40]}
+    ]}, "diamond incomplete"]},
+    {"lookup": ["room", {"121": "s", "75": "n", "202": "w", "242": "e"}]}
+  ],
+  "ending": [
+    {"guarded": [241, 281, {"not": {"text": "You have died"}}]},
+    {"require": [{"all": [
+      {"eq": ["room", 159]},
+      {"eq": [{"parent": 24}, 40]}
+    ]}, "missing wand"]},
+    {"command": "wave wand at menhir"},
+    {"guarded": [282, 296, {"not": {"text": "You have died"}}]},
+    {"require": [{"all": [
+      {"eq": ["room", 230]},
+      {"eq": ["score", 400]}
+    ]}, "missed ending"]}
+  ]
+}
