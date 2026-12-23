@@ -224,6 +224,7 @@ struct Search {
 }
 
 struct Generator {
+    prompt_words: victory::PromptWords,
     actors: Option<actors::Actors>,
     actions: Vec<String>,
     grammar: Option<grammar::Grammar>,
@@ -241,6 +242,13 @@ impl Generator {
             });
         if let Some(a) = &self.actors {
             actions.extend(a.actions(&state.memory));
+        }
+        if let Some(words) = self.prompt_words.get(&state.pc) {
+            for word in words {
+                if !actions.contains(word) {
+                    actions.push(word.clone());
+                }
+            }
         }
         actions.extend_from_slice(&self.actions);
         actions
@@ -565,6 +573,7 @@ fn solve(
     let mut mode = Mode::Exact;
     let mut projection = None;
     let mut generator = None;
+    let mut prompt_words = BTreeMap::new();
     let mut graph_mode = None;
     let mut compact = false;
     let mut symbolic = false;
@@ -594,6 +603,9 @@ fn solve(
                 guided |= flag == "--causal";
                 symbolic = true;
                 compact = true;
+            }
+            flag if flag.starts_with("--prompt-words=") => {
+                prompt_words = victory::prompt_words(story, &flag["--prompt-words=".len()..])?;
             }
             "--frotz" => frotz = true,
             "--deps" => trace = true,
@@ -703,6 +715,7 @@ fn solve(
         state_limit,
         causal: None,
         generator: Generator {
+            prompt_words,
             actors,
             actions,
             expedition,

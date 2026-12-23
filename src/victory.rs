@@ -191,16 +191,44 @@ fn analyze(story: &[u8], ending: &str) -> Result<(Value, Rules)> {
         let addr = global(story, var);
         rules.track.extend(addr..addr + 2);
     }
-    let effects = rules.regress(story, &routines, &handlers, &tables, &gates)?;
+    let words = dictionary
+        .iter()
+        .map(|(word, &addr)| (addr, word.as_str()))
+        .collect();
+    let effects = rules.regress(story, &routines, &handlers, &tables, &gates, &words)?;
     Ok((
-        json!({"sources":sources,"producers":effects,"ending":{"text":ending,"pc":pc,"room":names[0],"guards":guards},"entrance":{"from":names[1],"global":flag-16,"conditional_suffixes":suffixes},"producer":{"routine":base,"pc":store,"guards":tests.iter().map(|(i,b)|describe(i,*b)).collect::<Vec<_>>()},"score":threshold}),
+        json!({"prompt_words":rules.prompt_words,"sources":sources,"producers":effects,"ending":{"text":ending,"pc":pc,"room":names[0],"guards":guards},"entrance":{"from":names[1],"global":flag-16,"conditional_suffixes":suffixes},"producer":{"routine":base,"pc":store,"guards":tests.iter().map(|(i,b)|describe(i,*b)).collect::<Vec<_>>()},"score":threshold}),
         rules,
     ))
+}
+
+pub(super) type PromptWords = BTreeMap<usize, BTreeSet<String>>;
+
+pub(super) fn prompt_words(story: &[u8], ending: &str) -> Result<PromptWords> {
+    Ok(analyze(story, ending)?.1.prompt_words)
+}
+
+// V3 parse buffers store the first dictionary address at word index one.
+fn input_prompt(r: &Routine, test: &Instruction, local: u8) -> Option<usize> {
+    let mut path = r.ancestors(test.addr);
+    let (load, _) = path.find(|(i, _)| {
+        i.store == Some(local)
+            || matches!((i.opcode, i.operands.as_slice()), (OP2_13, [Small(v), _]) if *v == local)
+            || i.opcode == VAR_228
+    })?;
+    let (OP2_15, [Variable(buffer), index]) = (load.opcode, load.operands.as_slice()) else {
+        return None;
+    };
+    let (read, _) = path.find(|(i, _)| i.opcode == VAR_228)?;
+    (literal(index) == Some(1)
+        && matches!(read.operands.as_slice(), [_, Variable(parse)] if parse == buffer))
+    .then_some(read.addr)
 }
 
 pub type Bindings = BTreeMap<u8, BTreeSet<(u8, BTreeSet<u8>)>>;
 #[derive(Default)]
 pub struct Rules {
+    prompt_words: PromptWords,
     base_score: usize,
     ending_room: u16,
     ending_commands: BTreeSet<String>,
@@ -216,6 +244,7 @@ impl Rules {
         handlers: &BTreeMap<u8, usize>,
         tables: &syntax::Tables<'_>,
         gates: &BTreeSet<u8>,
+        words: &BTreeMap<usize, &str>,
     ) -> Result<Vec<Value>> {
         const ACTION: u8 = 102;
         const DIRECT: u8 = 88;
@@ -257,6 +286,22 @@ impl Rules {
                     _ => continue,
                 };
                 let tests = r.guards(i.addr);
+                for (test, required) in &tests {
+                    if *required
+                        && let (OP2_1, [Variable(local @ 1..=15), args @ ..]) =
+                            (test.opcode, test.operands.as_slice())
+                        && let Some(pc) = input_prompt(r, test, *local)
+                    {
+                        for addr in args.iter().filter_map(literal) {
+                            if let Some(&word) = words.get(&usize::from(addr)) {
+                                self.prompt_words
+                                    .entry(pc)
+                                    .or_default()
+                                    .insert(word.to_owned());
+                            }
+                        }
+                    }
+                }
                 let eq = |var: u8| {
                     tests
                         .iter()
@@ -402,8 +447,9 @@ impl Objective {
         (points.into(), p.deposited.len())
     }
 }
-fn generator(story: &[u8], vm: &crate::Vm) -> Result<Generator> {
+fn generator(story: &[u8], vm: &crate::Vm, prompt_words: PromptWords) -> Result<Generator> {
     Ok(Generator {
+        prompt_words,
         actors: None,
         actions: Vec::new(),
         expedition: vm.find_yourself().map(|id| id as u8),
@@ -411,7 +457,7 @@ fn generator(story: &[u8], vm: &crate::Vm) -> Result<Generator> {
     })
 }
 
-fn attempt(story: &[u8], ending: &str, limit: usize, rules: Rules) -> Result<Value> {
+fn attempt(story: &[u8], ending: &str, limit: usize, mut rules: Rules) -> Result<Value> {
     ensure!(limit > 0, "expected positive state budget");
     let seed = 1;
     let make = || {
@@ -428,7 +474,15 @@ fn attempt(story: &[u8], ending: &str, limit: usize, rules: Rules) -> Result<Val
         offsets: Default::default(),
         state_limit: limit,
         causal: None,
-        generator: generator(story, &vm)?,
+        generator: generator(
+            story,
+            &vm,
+            if cfg!(feature = "prompt-words") {
+                std::mem::take(&mut rules.prompt_words)
+            } else {
+                Default::default()
+            },
+        )?,
         relations: None,
         treasures: Some(Treasures::parse(story, &vm)?),
         mode: Mode::WidthOne,
@@ -517,7 +571,27 @@ mod tests {
     }
 
     #[test]
-    fn loud_room_action_gap() -> Result<()> {
+    fn prompt_words_follow_the_dictionary() -> Result<()> {
+        let mut story = std::fs::read("target/zork1.z3")?;
+        let ending = "Inside the Barrow";
+        let words = prompt_words(&story, ending)?;
+        let (&pc, _) = words
+            .iter()
+            .find(|(_, names)| names.contains("echo"))
+            .unwrap();
+        let vm = machine(&story, 1);
+        let entries = vm.entries();
+        for offset in 0..4 {
+            story.swap(entries["echo"] + offset, entries["lamp"] + offset);
+        }
+        let changed = prompt_words(&story, ending)?;
+        assert!(changed[&pc].contains("lamp"));
+        assert!(!changed[&pc].contains("echo"));
+        Ok(())
+    }
+
+    #[test]
+    fn loud_room_prompt_words() -> Result<()> {
         let story = std::fs::read("target/zork1.z3")?;
         let ending = "Inside the Barrow";
         let (_, rules) = analyze(&story, ending)?;
@@ -528,7 +602,7 @@ mod tests {
             anyhow::bail!("no prompt")
         };
         let player = vm.find_yourself().unwrap() as u8;
-        let generator = generator(&story, &vm)?;
+        let generator = generator(&story, &vm, rules.prompt_words.clone())?;
         let mut step = |state: &State, cmd: &str| -> Result<State> {
             let Outcome::Next(next) = play(&mut vm, state, cmd, &goal, false)? else {
                 anyhow::bail!("unexpected end after {cmd}")
@@ -536,23 +610,45 @@ mod tests {
             Ok(next)
         };
         let mut loud = start.clone();
-        let prefix = "n;e;open window;w;w;move rug;light lamp;get sword;open trapdo;d;n;\
-                      attack troll with sword;attack troll with sword;attack troll with sword;e;e;e";
-        for cmd in prefix.split(';') {
+        for cmd in include_str!("../tests/loud.txt").lines() {
             loud = step(&loud, cmd)?;
         }
         let mut commands = generator.commands(&loud);
         rules.extend(&generator, &loud, &mut commands);
-        assert!(!commands.iter().any(|c| c == "echo"));
+        assert_eq!(commands.iter().filter(|c| *c == "echo").count(), 1);
         let bar = 201;
         assert_ne!(crate::parent(&step(&loud, "get bar")?.memory, bar), player);
         let quiet = step(&loud, "echo")?;
         assert_eq!(crate::parent(&step(&quiet, "get bar")?.memory, bar), player);
+        assert!(!generator.commands(&quiet).iter().any(|c| c == "echo"));
         assert_eq!(rules.context(&loud), rules.context(&quiet));
         let initial = World::read(&start.memory)?;
         let mut index = crate::Novelty::new(false);
         index.admit(&initial, &World::read(&loud.memory)?);
         assert!(index.admit(&initial, &World::read(&quiet.memory)?));
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "full grammar search runs in release CI"]
+    fn loud_room_deposit() -> Result<()> {
+        let story = std::fs::read("target/zork1.z3")?;
+        let path = crate::solve(
+            &story,
+            Goal::parse("in=platinum bar:trophy case")?,
+            13,
+            1,
+            [
+                "--frotz",
+                "--iw1",
+                "--explore",
+                "--from=tests/loud.txt",
+                "--prompt-words=Inside the Barrow",
+            ]
+            .map(String::from)
+            .into(),
+        )?;
+        assert_eq!(path.first().map(String::as_str), Some("echo"));
         Ok(())
     }
 

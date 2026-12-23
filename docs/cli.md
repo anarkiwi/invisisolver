@@ -17,7 +17,7 @@ invisisolver STORY --oracle GOAL COMMAND_FILE [SEED]
 invisisolver STORY --refine=PROBE GOAL COMMAND_FILE [SEED]
 invisisolver STORY --victory ENDING [STATE_BUDGET]
 invisisolver STORY --analyze [--from=FILE] [--seeds=1,2,...] [--frotz] [COMMAND ...]
-invisisolver STORY GOAL DEPTH [SEED [--world[=FILE]|--world-globals|--iw|--iw1|--iw2|--graph|--strong] [--compact|--symbolic|--causal] [--states=N] [--from=FILE] [--facts=FILE] [--zil|--explore|--actors] [--deps] [--frotz] [COMMAND ...]]
+invisisolver STORY GOAL DEPTH [SEED [--world[=FILE]|--world-globals|--iw|--iw1|--iw2|--graph|--strong] [--compact|--symbolic|--causal] [--states=N] [--from=FILE] [--facts=FILE] [--zil|--explore|--actors] [--prompt-words=ENDING] [--deps] [--frotz] [COMMAND ...]]
 ```
 
 - [Reconstruct Suspended navigation](navigation.md) with `--navigate` and verify a compressed schedule.
@@ -34,6 +34,7 @@ invisisolver STORY GOAL DEPTH [SEED [--world[=FILE]|--world-globals|--iw|--iw1|-
 - Use `in=object:parent` for a direct containment goal. Join simultaneous goals with `;` and quote the whole argument.
 - Without a generator or commands the solver tries individual ASCII dictionary entries. Quote commands and templates such as `'open *'`.
 - Use `--zil` for a compatible Infocom grammar, `--explore` for focused Zork I exploration or `--actors` for Suspended robot orders.
+- Add `--prompt-words='Inside the Barrow'` to `--explore` for [special input prompts](victory.md#special-input-prompts) in Zork I release 119.
 - Use `--frotz` to plan and replay with the supplied dfrotz seed.
 - Learn [room-specific memory keys](refinement.md) with `--refine=look` and load them into search with `--world=FILE`.
 - Use [Stoneburner](stoneburner.md) to compare measurements from `--evaluate`. The worker runs one policy and emits replay evidence.

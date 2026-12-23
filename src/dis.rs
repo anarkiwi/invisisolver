@@ -78,15 +78,22 @@ impl Routine {
         });
         Self { start, code }
     }
-    pub(crate) fn guards(&self, mut target: usize) -> Vec<(&Instruction, bool)> {
+    pub(crate) fn ancestors(
+        &self,
+        mut target: usize,
+    ) -> impl Iterator<Item = (&Instruction, Option<bool>)> {
         let idoms = dominators(&self.code, self.start);
-        let mut tests = Vec::new();
-        while let Some(&(pc, condition)) = idoms.get(&target) {
-            if let Some(required) = condition {
-                tests.push((&self.code[&pc], required));
-            }
+        std::iter::from_fn(move || {
+            let &(pc, condition) = idoms.get(&target)?;
             target = pc;
-        }
+            Some((&self.code[&pc], condition))
+        })
+    }
+    pub(crate) fn guards(&self, target: usize) -> Vec<(&Instruction, bool)> {
+        let mut tests = self
+            .ancestors(target)
+            .filter_map(|(i, b)| Some((i, b?)))
+            .collect::<Vec<_>>();
         tests.sort_unstable_by_key(|(i, _)| i.addr);
         tests
     }

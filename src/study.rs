@@ -38,6 +38,7 @@ fn search(case: &Case, story: &[u8], mode: Mode) -> Result<Value> {
         state_limit: case.budget.saturating_add(1),
         causal: None,
         generator: Generator {
+            prompt_words: Default::default(),
             actors: None,
             actions: case.commands.clone(),
             expedition: None,
