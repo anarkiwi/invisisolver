@@ -9,7 +9,16 @@ import re
 import subprocess
 from tempfile import NamedTemporaryFile
 
-from tools import ablation, constraints, gaps, panel, repair_study, routes, suspended
+from tools import (
+    ablation,
+    demands,
+    gaps,
+    object_repair,
+    panel,
+    repair_study,
+    routes,
+    suspended,
+)
 from tools.world import inventory
 
 
@@ -64,7 +73,10 @@ def schedule(args, model, goal, limit):
     if not match:
         result.check_returncode()
     trials, depth, stop = match.groups()
-    return [], int(trials), {"stop": stop, "depth": int(depth)}
+    info = {"stop": stop, "depth": int(depth)}
+    if blocked := re.search(r"^blocked (.+)$", err, re.M):
+        info["blocked"] = json.loads(blocked[1])
+    return [], int(trials), info
 
 
 @cache
@@ -88,8 +100,11 @@ def topology(args):
     ir = json.loads(
         subprocess.check_output([args.solver, args.story, "--ir", "--handlers"])
     )
-    return routes.topology(
-        inventory(args.story.read_bytes()), ir["grammar"]["directions"]
+    return (
+        routes.topology(
+            inventory(args.story.read_bytes()), ir["grammar"]["directions"]
+        ),
+        ir,
     )
 
 
@@ -106,7 +121,7 @@ def score(args, game, model, task, stage):
             args.vm, args.story, seed, commands, repair_study.markers(game)
         )
         info["stop"] = "win" if solved else "replay_failed"
-    inserted = int(stage == "inserted")
+    inserted = int(stage in ("inserted", "object"))
     return {
         "solved": int(solved),
         "commands": commands,
@@ -123,11 +138,18 @@ def evaluator(args, game, full, tasks):
     """Only the evaluator sees rule IDs, deleted content and measured controls."""
 
     @cache
-    def world(seed):
-        return constraints.boot(args.solver, args.story, seed)
+    def boot(seed):
+        turns = panel.replay_trace(args.solver, args.story, seed, [])
+        return demands.initial(args.story, turns)
 
     @cache
-    def graph():
+    def world(seed):
+        return {
+            obj: value for (obj, field, _), value in boot(seed).items() if field == 4
+        }
+
+    @cache
+    def lift():
         return topology(args)
 
     @cache
@@ -141,10 +163,10 @@ def evaluator(args, game, full, tasks):
         negative = score(args, game, empty, task, "empty")
         if (
             negative["solved"]
-            or gaps.recover(empty, world(seed), graph())[1] != "no_gap"
+            or gaps.recover(empty, world(seed), lift()[0])[1] != "no_gap"
         ):
             raise ValueError("empty model acquired a solution")
-        if gaps.recover(model, world(seed), graph())[1] == "inserted":
+        if gaps.recover(model, world(seed), lift()[0])[1] == "inserted":
             raise ValueError("spurious insertion in intact model")
         row["diagnostics"]["empty"] = negative["diagnostics"]
         return row
@@ -164,9 +186,21 @@ def evaluator(args, game, full, tasks):
         stage = "already_solved"
         if not row["solved"]:
             model = dict(remove(full, index), seed=seed)
-            candidate, stage = gaps.recover(model, world(seed), graph())
+            candidate, stage = gaps.recover(model, world(seed), lift()[0])
             if stage == "inserted":
                 return score(args, game, candidate, tasks[seed], stage)
+            if args.objects:
+                blocked = row["diagnostics"].get("blocked", [])
+                candidate, report = object_repair.recover(
+                    model, boot(seed), blocked, args.story, lift()[1]
+                )
+                if candidate is not None:
+                    row = score(args, game, candidate, tasks[seed], "object")
+                    stage = "object"
+                return dict(
+                    row,
+                    diagnostics=dict(row["diagnostics"], stage=stage, repair=report),
+                )
         return dict(row, diagnostics=dict(row["diagnostics"], stage=stage))
 
     def evaluate(policy, case):
@@ -180,7 +214,7 @@ def evaluator(args, game, full, tasks):
 
 def experiment(args):
     """Freeze every removal and each intact schedule's trial count before execution."""
-    frozen = repair_study.inputs(args)
+    frozen = repair_study.inputs(args, objects=args.objects)
     game = frozen["story"]
     full = json.loads(args.model.read_bytes())
     full.pop("diagnostics", None)
@@ -241,6 +275,11 @@ def main(argv=None):
         "--solver", type=Path, default=Path("target/release/invisisolver")
     )
     parser.add_argument("--vm", type=Path, default=Path("/usr/games/dfrotz"))
+    parser.add_argument(
+        "--objects",
+        action="store_true",
+        help="recover missing object effects after travel",
+    )
     args = parser.parse_args(argv)
     print(json.dumps(summary(args.out, experiment(args))))
 

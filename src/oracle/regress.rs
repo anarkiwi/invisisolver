@@ -11,6 +11,7 @@ pub(crate) use discover::{discover, relocate};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 use std::time::Instant;
 
 #[derive(Serialize, Deserialize, Debug)]
@@ -395,6 +396,7 @@ pub(super) fn solve(
         trials: 0,
         trial_limit,
         deepest: 0,
+        blocked: BTreeSet::new(),
         cutoff: false,
         start: Instant::now(),
     };
@@ -440,24 +442,42 @@ struct Planner<'a> {
     trials: usize,
     trial_limit: Option<usize>,
     deepest: usize,
+    blocked: BTreeSet<(usize, u8, usize, u8)>,
     cutoff: bool,
     start: Instant,
 }
 
 impl Planner<'_> {
     fn stopped(&self, reason: &'static str) -> anyhow::Error {
+        if !self.blocked.is_empty() {
+            eprintln!("blocked {}", json!(self.blocked));
+        }
         eprintln!("trials {} depth {}", self.trials, self.deepest);
         anyhow::anyhow!(reason)
     }
 
     fn search(&mut self, vm: &mut Vm, s: &State, travel: &[Trip], budget: usize) -> Result<bool> {
-        self.deepest = self.deepest.max(self.path.len());
+        if self.path.len() > self.deepest {
+            self.deepest = self.path.len();
+            self.blocked.clear();
+        }
         let mut tried = false;
         for k in 0..self.order.len() + 2 {
             let id = self.order.get(k).copied();
             let cmd = if let Some(i) = id {
                 let r = &self.rules[i];
-                if self.done[i] || !r.requires.iter().all(|&j| self.done[j]) || !r.enabled(s) {
+                if self.done[i] || !r.requires.iter().all(|&j| self.done[j]) {
+                    continue;
+                }
+                if !r.enabled(s) {
+                    if self.trial_limit.is_some() && self.path.len() == self.deepest {
+                        for e in &r.changes {
+                            let mismatch = e.value(s) ^ e.before;
+                            if mismatch != 0 {
+                                self.blocked.insert((i, e.object, e.field, mismatch));
+                            }
+                        }
+                    }
                     continue;
                 }
                 r.cmd.as_str()

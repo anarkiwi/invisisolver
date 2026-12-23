@@ -9,6 +9,7 @@ Start with the [build and fixture setup](../README.md#build-and-run). Commands a
 | What can the solver discover from a binary? | [Suspended discovery](discovery.md) and [Zork I ending search](victory.md) | Replayed subgoals and known gaps |
 | Can one scheduler execute all three assisted models? | [Full-game IR panel](ir-panel.md) | Independent dfrotz endings, scores and ranks |
 | Which missing actions can be reconstructed? | [Single-operator ablation](operators.md) | Lost wins, verified repairs and unresolved predicates |
+| Can a blocked object guard identify a missing command? | [Object recovery](object-recovery.md) | Parent and flag changes, command grounding and replay |
 | How much action order comes from a demonstration? | [Ordering constraints](constraint-ablation.md) | Supplied edges, ordered pairs, scheduler trials and replay |
 | Where does a planner lose progress? | [Compile human goal oracles](goal-oracles.md) and [evaluate planners](planning.md) | Local, joint, milestone and terminal outcomes |
 | Which cases support a transfer claim? | [Corpus selection](corpus.md) and [catalog inventory](infocom.md) | Development, transfer and reserve assignments |

@@ -2,6 +2,8 @@
 
 How much of a winning model can the scheduler reconstruct if an entire action is missing? Each case withholds one rule from a [recovered panel model](ir-panel.md). This includes generated travel, puzzle actions, unused probes and terminal rules. Each run starts from the intact model. The study does not compose successful deletions.
 
+See [object recovery](object-recovery.md) to extend this movement baseline with parent and attribute producers.
+
 ## Run
 
 Build the current release solver and run the IR panel first. Activate the [Python environment](stoneburner.md). Use a fresh private output directory when inputs change.
