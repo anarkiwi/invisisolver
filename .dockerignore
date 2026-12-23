@@ -3,3 +3,4 @@
 .worktrees
 target
 .deps
+vm/target

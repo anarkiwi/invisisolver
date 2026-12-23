@@ -1,5 +1,8 @@
 //! Symbolic V3 transitions over instruction-entry state.
-use crate::Vm;
+use crate::{
+    Vm,
+    dis::{entry_pc, walk},
+};
 use encrusted_heart::instruction::{Instruction, Opcode::*, Operand};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -12,7 +15,7 @@ fn slot(n: u8) -> Value {
     }
 }
 
-fn transition(i: &Instruction, pending: &mut Vec<usize>, story: &[u8]) -> Value {
+fn transition(i: &Instruction, story: &[u8]) -> Value {
     let mut pops = 0;
     let args = i
         .operands
@@ -56,7 +59,6 @@ fn transition(i: &Instruction, pending: &mut Vec<usize>, story: &[u8]) -> Value 
                 call["locals"] = json!(locals);
             }
             t["call"] = call;
-            pending.push(i.next);
             t["next"] = json!(i.next);
             return t;
         }
@@ -72,7 +74,6 @@ fn transition(i: &Instruction, pending: &mut Vec<usize>, story: &[u8]) -> Value 
         OP1_140 if args[0].is_number() => {
             let offset = args[0].as_u64().unwrap() as i16;
             let target = i.next.wrapping_add_signed(isize::from(offset) - 2);
-            pending.push(target);
             t["next"] = json!(target);
             return t;
         }
@@ -113,20 +114,14 @@ fn transition(i: &Instruction, pending: &mut Vec<usize>, story: &[u8]) -> Value 
     if let Some(b) = &i.branch {
         let target = match b.address {
             Some(addr) => {
-                pending.push(addr);
                 json!(addr)
             }
             None => json!({"return":b.returns}),
         };
         t["branch"] = json!({"value":result,"nonzero":b.condition==1,"target":target});
     }
-    pending.push(i.next);
     t["next"] = json!(i.next);
     t
-}
-
-fn entry_pc(story: &[u8], routine: usize) -> usize {
-    routine + 1 + 2 * usize::from(story[routine])
 }
 
 #[derive(Default, Clone)]
@@ -193,14 +188,10 @@ pub fn analyze(vm: &Vm, story: &[u8], handlers: &[usize]) -> Analysis {
             continue;
         }
         let summary = effects.entry(base).or_default();
-        let mut seen = BTreeSet::new();
+
         let mut direct = BTreeSet::new();
-        let mut work = vec![entry_pc(story, base)];
-        while let Some(pc) = work.pop() {
-            if !seen.insert(pc) {
-                continue;
-            }
-            let i = vm.decode_instruction(pc);
+        walk(vm, entry_pc(story, base), |i| {
+            let pc = i.addr;
             if let (OP2_14, [Operand::Variable(a), target]) = (i.opcode, i.operands.as_slice())
                 && *a >= 16
             {
@@ -214,7 +205,7 @@ pub fn analyze(vm: &Vm, story: &[u8], handlers: &[usize]) -> Analysis {
                     inserts.insert(pc, (*a - 16, dest));
                 }
             }
-            let t = transition(&i, &mut work, story);
+            let t = transition(&i, story);
             if let Some(call) = t.get("call") {
                 if let Some(target) = call["routine"].as_u64() {
                     let target = target as usize;
@@ -239,8 +230,10 @@ pub fn analyze(vm: &Vm, story: &[u8], handlers: &[usize]) -> Analysis {
             if t.get("boundary").is_some() || matches!(i.opcode, VAR_225 | VAR_226 | VAR_227) {
                 summary.unknown.insert(pc);
             }
+            let follow = t.get("boundary").is_none();
             code.insert(pc, t);
-        }
+            follow
+        });
         callees.insert(base, direct);
     }
     let mut queue = effects.keys().copied().collect::<VecDeque<_>>();
@@ -317,7 +310,7 @@ mod tests {
         let addr = s.len();
         s.extend([0x05, 18, 7, 0x41]);
         let vm = crate::machine(&s, 1);
-        let t = transition(&vm.decode_instruction(addr), &mut Vec::new(), &s);
+        let t = transition(&vm.decode_instruction(addr), &s);
         assert_eq!(
             t["assign"],
             json!([{"global":2},["add16",[{"global":2},1]]])
