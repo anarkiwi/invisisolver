@@ -1,5 +1,15 @@
 # Search and replay
 
+## Prompt keys
+
+The default exact key compares the full VM prompt. `--world` compares room and object entries, plus any explicitly supplied projection. The experimental `--world-globals` key keeps the object entries, all 240 V3 globals and the prompt's non-memory state, including PC, call frames, local variables, stack, RNG and output state. The solver retains the original prompt for execution.
+
+This projection distinguishes switch settings, clocks and local signals. It can merge prompts that differ in arrays or object property data, and changing counters can defeat pruning. Use exact search as a control. This mode has no dependency on Stoneburner.
+
+```sh
+target/release/invisisolver target/timed.z3 VICTORY 6 1 --world-globals red blue wait open left right
+```
+
 ## Shared object goals
 
 The fixtures use the V3 object tree. The solver checks `in=object:parent` against the current direct parent at each prompt. Multiple clauses separated by semicolons must hold at the same time. Names are case insensitive and ambiguous references are rejected. The search treats a change of carrier or a move by a carrier as a new context for novelty. It favors states satisfying more clauses, then states with more requested objects in hand.

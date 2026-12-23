@@ -176,3 +176,45 @@ def test_invalid_dispatch(options, tmp_path):
     with pytest.raises(SystemExit):
         study.main([str(out), "tests/study.json", "edges", "globals", *options])
     assert not out.exists()
+
+
+@pytest.mark.parametrize("suite", ["tests/study.json", "tests/study-stories.json"])
+def test_game_search(tmp_path, capsys, suite):
+    """Check the actual solver projection against exact search through Stoneburner."""
+    out = tmp_path / "game"
+    study.main(
+        [
+            str(out),
+            suite,
+            "exact",
+            "world-globals",
+            "--protect-work",
+            "--baseline-solver",
+            "target/release/invisisolver",
+        ]
+    )
+    summary = json.loads(capsys.readouterr().out)
+    (decision,) = summary["arms"].values()
+    assert decision["decision"] in {"nominate", "retain"}, decision
+    evidence = json.loads((out / "world-globals/evidence.json").read_bytes())
+    assert all(m["solved"] == [1, 1] for m in evidence["measurements"].values())
+    if "switches" in evidence["measurements"]:
+        assert ["switches", "executed"] in decision["gains"]
+
+
+def test_identical_build_and_policy(tmp_path):
+    """Changing paths alone cannot create a challenger."""
+    solver = Path("target/release/invisisolver")
+    alias = tmp_path / "reference"
+    alias.symlink_to(solver.resolve())
+    with pytest.raises(ValueError, match="distinct build"):
+        study.main(
+            [
+                str(tmp_path / "run"),
+                "tests/study.json",
+                "exact",
+                "exact",
+                "--baseline-solver",
+                str(alias),
+            ]
+        )

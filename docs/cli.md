@@ -3,6 +3,7 @@
 See the [solver tools](tools.md) for `--debug`, `--disasm`, `--probe`, `--compare`, `--slice`, `--index` and `--bench`.
 
 ```text
+invisisolver --evaluate SUITE POLICY
 invisisolver STORY --navigate GOAL COMMAND_FILE [SEED]
 invisisolver STORY --order GOAL COMMAND_FILE [SEED]
 invisisolver STORY --discover [SEED]
@@ -16,7 +17,7 @@ invisisolver STORY --oracle GOAL COMMAND_FILE [SEED]
 invisisolver STORY --refine=PROBE GOAL COMMAND_FILE [SEED]
 invisisolver STORY --victory ENDING [STATE_BUDGET]
 invisisolver STORY --analyze [--from=FILE] [--seeds=1,2,...] [--frotz] [COMMAND ...]
-invisisolver STORY GOAL DEPTH [SEED [--world[=FILE]|--iw|--iw1|--iw2|--graph|--strong] [--compact|--symbolic|--causal] [--states=N] [--from=FILE] [--facts=FILE] [--zil|--explore|--actors] [--deps] [--frotz] [COMMAND ...]]
+invisisolver STORY GOAL DEPTH [SEED [--world[=FILE]|--world-globals|--iw|--iw1|--iw2|--graph|--strong] [--compact|--symbolic|--causal] [--states=N] [--from=FILE] [--facts=FILE] [--zil|--explore|--actors] [--deps] [--frotz] [COMMAND ...]]
 ```
 
 - [Reconstruct Suspended navigation](navigation.md) with `--navigate` and verify a compressed schedule.
@@ -35,6 +36,8 @@ invisisolver STORY GOAL DEPTH [SEED [--world[=FILE]|--iw|--iw1|--iw2|--graph|--s
 - Use `--zil` for a compatible Infocom grammar, `--explore` for focused Zork I exploration or `--actors` for Suspended robot orders.
 - Use `--frotz` to plan and replay with the supplied dfrotz seed.
 - Learn [room-specific memory keys](refinement.md) with `--refine=look` and load them into search with `--world=FILE`.
+- Use [Stoneburner](stoneburner.md) to compare measurements from `--evaluate`. The worker runs one policy and emits replay evidence.
+- Use `--world-globals` to retain VM execution state and globals alongside the object table. See [search limitations](search.md).
 - Use `--iw` for two passes of novelty search or `--world` to merge states by room and object table. Both can miss solutions.
 - Use `--analyze` for a JSON grammar and dispatch report. Add `--compact` to graph searches to merge states and commands by their effects. See [state machine extraction](extraction.md).
 - Use `--causal` with `--graph` or `--strong` to [plan backward from room, containment and deposit goals](causal.md). It includes `--symbolic`.

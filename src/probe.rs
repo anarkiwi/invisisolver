@@ -11,6 +11,8 @@ use std::{
     time::Instant,
 };
 
+pub(crate) const BATCH: usize = 256;
+
 #[derive(Clone, Copy)]
 pub(crate) struct Objective<'a> {
     pub text: &'a str,
@@ -171,7 +173,7 @@ impl Probe {
         }
         let mut workers: Vec<_> =
             (0..rayon::current_num_threads()
-                .min(256)
+                .min(BATCH)
                 .min(if self.depth == 1 {
                     frontier.len() * commands.len()
                 } else {
@@ -197,8 +199,8 @@ impl Probe {
                 jobs = jobs.min(case.budget - turns);
             }
             let job = |i: usize| (&frontier[i / commands.len()], &commands[i % commands.len()]);
-            for first in (0..jobs).step_by(256) {
-                let end = jobs.min(first + 256);
+            for first in (0..jobs).step_by(BATCH) {
+                let end = jobs.min(first + BATCH);
                 let chunk = (end - first).div_ceil(workers.len());
                 let batches = workers
                     .par_iter_mut()

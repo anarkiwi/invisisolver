@@ -1,5 +1,5 @@
 use crate::{
-    Goal, Outcome, advance, machine,
+    Generator, Goal, Mode, Outcome, Search, advance, machine,
     probe::{Objective, Probe},
 };
 use anyhow::{Result, bail, ensure};
@@ -19,27 +19,94 @@ struct Case {
     budget: usize,
 }
 
-fn evaluate(case: &Case, story: &[u8], policy: &str) -> Result<(Value, Option<usize>)> {
-    let mut probe = Probe {
-        seed: case.seed,
-        depth: case.depth,
-        ..Default::default()
+pub(super) struct Work {
+    pub(super) depth: usize,
+    pub(super) budget: usize,
+    pub(super) turns: usize,
+    pub(super) executed: usize,
+}
+
+fn search(case: &Case, story: &[u8], mode: Mode) -> Result<Value> {
+    use sha2::{Digest, Sha256};
+
+    let mut vm = machine(story, case.seed);
+    let Outcome::Next(start) = advance(&mut vm, &Goal::Pc(usize::MAX), false)? else {
+        bail!("expected initial prompt")
     };
-    match policy {
-        "edges" | "globals" => (),
-        "all" => probe.exhaustive = true,
-        _ => bail!("expected edges, globals or all"),
-    }
-    let mut report = probe.explore(
-        story,
-        &[vec![]],
-        &case.commands,
-        Some(Objective {
-            text: &case.goal,
-            budget: case.budget,
-            track_globals: policy == "globals",
-        }),
+    let mut search = Search {
+        offsets: Default::default(),
+        state_limit: case.budget.saturating_add(1),
+        causal: None,
+        generator: Generator {
+            actors: None,
+            actions: case.commands.clone(),
+            expedition: None,
+            grammar: None,
+        },
+        relations: None,
+        treasures: None,
+        mode,
+        workers: (0..rayon::current_num_threads().min(crate::probe::BATCH))
+            .map(|_| machine(story, case.seed))
+            .collect(),
+        goal: Goal::Text(case.goal.clone()),
+    };
+    let mut work = Work {
+        depth: 0,
+        budget: case.budget,
+        turns: 0,
+        executed: 0,
+    };
+    let route = search.pass(
+        start,
+        case.depth,
+        mode,
+        &mut Default::default(),
+        None,
+        Some(&mut work),
     )?;
+    let stop = if route.is_some() {
+        "goal"
+    } else if work.turns == case.budget {
+        "budget"
+    } else if work.depth == case.depth {
+        "depth"
+    } else {
+        "frontier"
+    };
+    let results: Vec<_> = route
+        .into_iter()
+        .map(|commands| json!({"commands":commands,"hit":true}))
+        .collect();
+    Ok(
+        json!({"story_sha256":format!("{:x}",Sha256::digest(story)),"seed":case.seed,
+        "turns":work.turns,"executed":work.executed,"stop":stop,"results":results}),
+    )
+}
+
+fn evaluate(case: &Case, story: &[u8], policy: &str) -> Result<Value> {
+    let mut report = match policy {
+        "exact" => search(case, story, Mode::Exact)?,
+        "world" => search(case, story, Mode::World)?,
+        "world-globals" => search(case, story, Mode::WorldGlobals)?,
+        "edges" | "globals" | "all" => Probe {
+            seed: case.seed,
+            depth: case.depth,
+            exhaustive: policy == "all",
+            ..Default::default()
+        }
+        .explore(
+            story,
+            &[vec![]],
+            &case.commands,
+            Some(Objective {
+                text: &case.goal,
+                budget: case.budget,
+                track_globals: policy == "globals",
+            }),
+        )?,
+        _ => bail!("unknown evaluation policy {policy}"),
+    };
     let mut length = None;
     if let Some(hit) = report["results"].get(0) {
         let route: Vec<String> = serde_json::from_value(hit["commands"].clone())?;
@@ -52,29 +119,28 @@ fn evaluate(case: &Case, story: &[u8], policy: &str) -> Result<(Value, Option<us
             );
             vm.handle_input(command.clone());
         }
-        ensure!(
-            advance(&mut vm, &goal, false)? == Outcome::Hit,
-            "goal failed replay"
-        );
+        let (outcome, text) = crate::advance_output(&mut vm, &goal, false)?;
+        ensure!(outcome == Outcome::Hit, "goal failed replay");
+        report["results"][0]["output"] = json!(text);
         length = Some(route.len());
     }
     report["policy"] = json!(policy);
     report["verified_length"] = json!(length);
-    Ok((report, length))
+    Ok(report)
 }
 
-pub fn run(path: &str, leader: &str, candidate: &str) -> Result<()> {
+pub fn run(path: &str, policy: &str) -> Result<()> {
     let cases: Vec<Case> = serde_json::from_slice(&fs::read(path)?)?;
     ensure!(!cases.is_empty(), "empty suite");
     let mut names = HashSet::new();
     let mut rows = Vec::new();
-    let mut gains = 0;
-    let mut losses = 0;
     for case in &cases {
         ensure!(
             !case.name.is_empty()
                 && names.insert(&case.name)
                 && case.budget > 0
+                && case.depth > 0
+                && !case.commands.is_empty()
                 && !case.goal.is_empty(),
             "invalid or duplicate case {}",
             case.name
@@ -85,25 +151,9 @@ pub fn run(path: &str, leader: &str, candidate: &str) -> Result<()> {
             "expected trusted V3 story"
         );
         eprintln!("case {}/{} {}", rows.len() + 1, cases.len(), case.name);
-        let (baseline, a) = evaluate(case, &story, leader)?;
-        let (trial, b) = evaluate(case, &story, candidate)?;
-        let verdict = match (a, b) {
-            (None, None) => "both_missed",
-            (Some(x), Some(y)) if x == y => "equal",
-            _ if b.is_some() && (a.is_none() || b < a) => {
-                gains += 1;
-                "gain"
-            }
-            _ => {
-                losses += 1;
-                "regression"
-            }
-        };
-        rows.push(json!({"case":case,"leader":baseline,"candidate":trial,"verdict":verdict}));
+        let result = evaluate(case, &story, policy)?;
+        rows.push(json!({"case":case,"result":result}));
     }
-    println!(
-        "{}",
-        json!({"cases":rows,"gains":gains,"regressions":losses,"advance":gains>0 && losses==0})
-    );
+    println!("{}", json!({"cases":rows}));
     Ok(())
 }
