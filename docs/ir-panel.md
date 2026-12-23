@@ -59,3 +59,5 @@ python -m tools.repair_study target/independent >target/independent.json
 The removal arms had no goal producer. The joint Suspended model and the two single-player recoveries earned development nominations. The separate Suspended recovery without the pickup barrier won on every seed but increased trials to 2,738 and was blocked. Keep the pickup barrier experimental. No confirmation or promotion has been performed.
 
 The reconstructed Zork I model had a longest chain of 370 actions and Planetfall had 307. A timed leg still specifies its endpoints and duration. The current evidence establishes that the same native scheduler can execute all three assisted models. It leaves independent discovery of puzzle actions, milestones and deadlines open.
+
+See [Ordering constraints in assisted plans](constraint-ablation.md) for location recovery and replay-verified changes to action order.

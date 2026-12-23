@@ -24,10 +24,12 @@ METRICS = {
 
 def freeze(out, frozen, cases):
     """Treat all seeds of the same release as one sampling unit."""
+    roles = {"learned": "diagnostic", "edges": "diagnostic", "restored": "diagnostic"}
+    roles[frozen.get("target", "learned")] = "target"
     plan = exact_plan(
         cases,
         METRICS,
-        roles={"learned": "target", "edges": "diagnostic", "restored": "diagnostic"},
+        roles=roles,
         paired={"length": "solved", "executed": "solved"},
         censored=True,
     )
@@ -56,10 +58,13 @@ def measure(policy, cases, evaluate):
     rows = {}
     for key, seed in tqdm(cases.items(), desc=policy, unit="seed"):
         row = evaluate(policy, seed)
+        work = row["executed"]
+        bad_work = bool(row["solved"]) if work is None else work < 0
         if (
             row["solved"] not in (0, 1)
             or row["length"] != (len(row["commands"]) if row["solved"] else None)
-            or any(row[k] < 0 for k in ("executed", "learned", "edges", "restored"))
+            or bad_work
+            or any(row[k] < 0 for k in ("learned", "edges", "restored"))
         ):
             raise ValueError(f"inconsistent {policy} report for {key}")
         rows[key] = row
