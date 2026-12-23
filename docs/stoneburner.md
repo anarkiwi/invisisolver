@@ -15,6 +15,22 @@ The first policy is the baseline. Stoneburner schedules the remaining pool with 
 
 The runner checks the saved manifest, suite, framework version, executable, story digests and ledger before resuming. Start a fresh study for changed inputs or older archive-based plans. Each run writes a development ledger, frozen plan, suite and per-policy bundles with the complete native [paired study](peers.md) reports. Keep the binary and inputs unchanged during a run. Arm IDs include the executable SHA-256. Cases sharing a story digest count as one sampling unit. A rebuild can change a digest without adding independent evidence.
 
+## Direct a repair
+
+Stoneburner 0.2.0 can schedule a candidate to recover cases lost by another candidate. List each parent before its child. For example, compare both world projections against exact search.
+
+```sh
+python tools/study.py target/repair tests/study.json exact world world-globals \
+  --repair world world-globals --protect-work --limit 1
+python tools/study.py target/repair tests/study.json exact world world-globals \
+  --repair world world-globals --protect-work --resume >target/repair.json
+jq '.repairs, .arms' target/repair.json
+```
+
+Repeat `--repair PARENT CHILD` for additional interventions. Each child has one parent and is eligible only when that parent misses a baseline solve. If there are no such losses, its budget stays unused. Case names identify replay outcomes and story digests identify clusters. The [Repairs API](https://github.com/anarkiwi/stoneburner/blob/main/docs/usage.md#directed-repairs) ranks eligible interventions before the next exploration. The ledger leases the selected arm and stores the proposal and measurements. Resume reconstructs the history from verified replay witnesses.
+
+Read `restored`, `unresolved`, `sacrificed` and `progress` under the child. Progress requires restoring at least one target while keeping every parent solve. The ordinary paired comparison against the incumbent still governs nomination, including length and protected work. Only development accepts repair options. Start a fresh study after upgrading from 0.1.0.
+
 ## Compare solver revisions
 
 Save the reference executable before editing the game solver. Both builds must implement the single-policy `--evaluate` interface. Reuse the same fixtures for both builds. For example, after the initial release build and before changing exact search, run
@@ -91,4 +107,4 @@ python tools/study.py "$PRIVATE_OUT" "$SEALED_SUITE" exact world-globals \
 
 The ledger locks the candidate, protocol, primary metric and new story digests before the solver runs. Choose `solved`, `length` or a protected `executed` gain. One confirmation read is available per incumbent revision. Failure consumes that opportunity. The development ledger receives the aggregate outcome and digest. The confirmation report stays in the private directory.
 
-A recommendation leaves the incumbent unchanged. Only the project owner should authorize [explicit acceptance](https://github.com/anarkiwi/stoneburner/blob/v0.1.0/docs/usage.md#confirmation). Keep one ledger for the campaign and enforce independence across other ledgers separately.
+A recommendation leaves the incumbent unchanged. Only the project owner should authorize [explicit acceptance](https://github.com/anarkiwi/stoneburner/blob/main/docs/usage.md#confirmation). Keep one ledger for the campaign and enforce independence across other ledgers separately.

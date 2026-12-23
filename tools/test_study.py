@@ -255,3 +255,59 @@ def test_victory_triage(tmp_path, capsys):
     stats["novelty_pruned"] += 1
     with pytest.raises(ValueError, match="probe counts"):
         study.export(tmp_path / "bad", plan, plan["policies"], report)
+
+
+def test_directed_repair(tmp_path, capsys):
+    """A resumed lease targets verified parent losses and keeps normal promotion gates."""
+    out = tmp_path / "repair"
+    args = [
+        str(out),
+        "tests/study.json",
+        "exact",
+        "world",
+        "world-globals",
+        "--protect-work",
+        "--repair",
+        "world",
+        "world-globals",
+    ]
+    study.main([*args, "--limit", "1"])
+    first = json.loads(capsys.readouterr().out)
+    (parent,) = first["arms"]
+    assert first["arms"][parent]["decision"] == "blocked"
+    with pytest.raises(ValueError, match="changed frozen"):
+        study.main([*args[:-3], "--resume"])
+    study.main([*args, "--resume"])
+    final = json.loads(capsys.readouterr().out)
+    (child,) = final["nominations"]
+    report = final["repairs"][child]
+    assert report["parent"] == parent
+    assert report["progress"] and not report["unresolved"]
+    assert report["restored"] == ["clock", "signal", "switches"]
+    ledger = Ledger(out / "study.sqlite")
+    with closing(ledger.db):
+        lease = ledger.history(final["study"])[1]["proposal"]
+        assert lease["source"] == "repair"
+        assert lease["targets"] == report["restored"]
+    study.main([*args, "--resume"])
+    assert json.loads(capsys.readouterr().out) == final
+
+
+def test_unnecessary_repair(tmp_path, capsys):
+    """A work loss alone cannot justify a solve repair."""
+    args = [
+        str(tmp_path / "repair"),
+        "tests/study-stories.json",
+        "edges",
+        "globals",
+        "all",
+        "--protect-work",
+        "--repair",
+    ]
+    with pytest.raises(SystemExit):
+        study.main([*args, "all", "globals"])
+    study.main([*args, "globals", "all"])
+    summary = json.loads(capsys.readouterr().out)
+    (parent,) = summary["arms"].values()
+    assert parent["losses"] == [["house", "executed"]]
+    assert summary["spent"] == 1

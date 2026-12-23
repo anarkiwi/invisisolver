@@ -10,7 +10,7 @@ from functools import partial
 from importlib.metadata import version
 from pathlib import Path
 
-from stoneburner import bundle, exact_bundle
+from stoneburner import Repairs, bundle, exact_bundle
 from stoneburner.contract import decode, digest, encode
 from stoneburner.ledger import Ledger
 from tqdm import tqdm
@@ -77,6 +77,7 @@ def freeze(args):
         "stories": stories,
         "cases": cases,
         "policies": args.policies,
+        "repairs": args.repair,
         "coordinates": [
             {"group": name, "key": key, "role": role}
             for name in stories
@@ -172,7 +173,7 @@ LITERAL_FIELDS = {
 def export(directory, plan, policies, report):
     """Attach only the relevant native witnesses to each exact comparison."""
     victory = plan["protocol"]["adapter"] == "victory/v1"
-    scorer = victory_score if victory else score
+
     measurements = {}
     pointers = {}
     for index, (case, row) in enumerate(
@@ -182,7 +183,9 @@ def export(directory, plan, policies, report):
         if case != row["case"]:
             raise ValueError(f"case mismatch for {name}")
         paired = [
-            scorer(case, plan["stories"][name], policy, row[side])
+            (victory_score if victory else score)(
+                case, plan["stories"][name], policy, row[side]
+            )
             for side, policy in zip(("leader", "candidate"), policies, strict=True)
         ]
         measurements[name] = {}
@@ -194,12 +197,15 @@ def export(directory, plan, policies, report):
                 for side in ("leader", "candidate")
                 for field in fields
             ]
+    gate = {"key": "replay", "verdict": "pass"}
+    if plan["repairs"]:
+        gate["witnesses"] = ["/native/proposal", "/measurements"]
     exact_bundle(
         directory,
         plan,
         *identities(plan, policies),
         measurements,
-        [{"key": "replay", "verdict": "pass"}],
+        [gate],
         report,
         witnesses=pointers,
     )
@@ -231,7 +237,7 @@ def measure(binary, expected, suite, policy, plan):
     return rows
 
 
-def evaluate(args, plan, candidate, record):
+def evaluate(args, plan, candidate, record, proposal=None):
     """Pair measurements by frozen case before handing them to Stoneburner."""
     policies = (plan["policies"][0], candidate)
     directory = args.output / candidate
@@ -246,7 +252,7 @@ def evaluate(args, plan, candidate, record):
             plan,
         )
         trial = measure(args.solver, protocol["evaluator"], suite, candidate, plan)
-        report = {"cases": []}
+        report = {"cases": [], "proposal": proposal}
         for left, right in zip(leader, trial, strict=True):
             if left["case"] != right["case"]:
                 raise ValueError("mismatched policy cases")
@@ -279,28 +285,77 @@ def evaluate(args, plan, candidate, record):
     return record(directory)
 
 
-def develop(args, plan, ledger, study):
-    """Let the ledger choose among policies with no previous dispatch."""
+def observe(book, ledger, study, plan, proposal):
+    """Reconstruct paired solve outcomes from digest-checked ledger evidence."""
+    evidence = ledger.explain(study, proposal["arm"], gate="replay")["witnesses"]
+    if evidence["/native/proposal"] != proposal:
+        raise ValueError("repair proposal differs from its lease")
+    pairs = evidence["/measurements"]
+
+    def population(side):
+        return [
+            (name, story, bool(pairs[name]["solved"][side]))
+            for name, story in plan["stories"].items()
+        ]
+
+    if book is None:
+        book = Repairs(ledger.current()[1], population(0))
+    book.observe(proposal, population(1))
+    return book
+
+
+def proposals(plan, attempted, book):
+    """Offer a directed child only for observed losses of its declared parent."""
     build = plan["protocol"]["evaluator"]
-    attempted = {entry["proposal"]["arm"] for entry in ledger.history(study)}
-    proposals = [
+    children = {child for _, child in plan["repairs"]}
+    if book is not None:
+        options = []
+        for parent, child in plan["repairs"]:
+            arm, base = f"{build}/{child}", f"{build}/{parent}"
+            if arm not in attempted and base in book.history:
+                lost = book.history[base]["baseline"]["lost"]
+                if lost:
+                    options.append((arm, base, child, lost))
+        selection = book.plan(options, remaining=plan["budget"] - len(attempted))
+        if "proposal" in selection:
+            choice = selection["proposal"]
+            return [{**choice, "policy": choice["intervention"]}]
+    return [
         {"arm": f"{build}/{policy}", "source": "explore", "policy": policy}
         for policy in plan["policies"][1:]
-        if f"{build}/{policy}" not in attempted
+        if f"{build}/{policy}" not in attempted and policy not in children
     ]
-    for _ in tqdm(
-        range(min(args.limit or len(proposals), len(proposals))), unit="policy"
-    ):
-        lease = ledger.ask(study, proposals)
+
+
+def develop(args, plan, ledger, study):
+    """Resume reservations and directed repair history from the ledger."""
+    attempted = set()
+    book = None
+    for entry in ledger.history(study):
+        proposal = entry["proposal"]
+        attempted.add(proposal["arm"])
+        if plan["repairs"] and entry["state"] not in {"invalid", "expired", "active"}:
+            book = observe(book, ledger, study, plan, proposal)
+    remaining = plan["budget"] - len(attempted)
+    for _ in tqdm(range(min(args.limit or remaining, remaining)), unit="policy"):
+        lease = ledger.ask(study, proposals(plan, attempted, book))
         if lease is None:
             break
+        proposal = lease["proposal"]
         evaluate(
             args,
             plan,
-            lease["proposal"]["policy"],
+            proposal["policy"],
             partial(ledger.ingest, token=lease["token"]),
+            proposal,
         )
-    return ledger.show(study)
+        attempted.add(proposal["arm"])
+        if plan["repairs"]:
+            book = observe(book, ledger, study, plan, proposal)
+    result = ledger.show(study)
+    if book is not None:
+        result["repairs"] = book.history
+    return result
 
 
 def run(args):
@@ -357,6 +412,14 @@ def main(argv=None):
         type=Path,
         help="evaluate the first policy on this reference build",
     )
+    parser.add_argument(
+        "--repair",
+        nargs=2,
+        action="append",
+        default=[],
+        metavar=("PARENT", "CHILD"),
+        help="reserve a later candidate to recover the parent's lost solves",
+    )
     parser.add_argument("--protect-work", action="store_true")
     parser.add_argument("--limit", type=int, help="maximum new development attempts")
     parser.add_argument(
@@ -383,6 +446,18 @@ def main(argv=None):
         re.fullmatch(r"victory-[1-9][0-9]*", p) for p in args.policies
     ):
         parser.error("use literal policies or victory-N throughout")
+    children = set()
+    for parent, child in args.repair:
+        if (
+            args.confirm_from
+            or child in children
+            or child not in args.policies[1:]
+            or parent not in args.policies[1 : args.policies.index(child, 1)]
+        ):
+            parser.error(
+                "each repair needs an earlier candidate parent and a unique child in development"
+            )
+        children.add(child)
     print(json.dumps(run(args), sort_keys=True))
 
 

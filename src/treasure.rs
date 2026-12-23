@@ -146,10 +146,10 @@ mod tests {
         .unwrap();
         let mut vm = crate::machine(&story, 1);
         let reading = encrusted_heart::zmachine::Step::ReadLine;
-        assert_eq!(vm.step(), reading);
+        assert_eq!(vm.step().unwrap(), reading);
         for action in path {
             vm.handle_input(action);
-            assert_eq!(vm.step(), reading);
+            assert_eq!(vm.step().unwrap(), reading);
         }
         let table = World::read(&story).unwrap();
         let memory = vm.prompt().memory;

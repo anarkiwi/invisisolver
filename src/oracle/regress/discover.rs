@@ -467,7 +467,9 @@ mod tests {
                 vm.run_until(|i| {
                     moved |= i.addr >= story.len();
                     false
-                }) == Some(crate::Step::ReadLine)
+                })
+                .unwrap()
+                    == Some(crate::Step::ReadLine)
             );
         };
         prompt(&mut vm);

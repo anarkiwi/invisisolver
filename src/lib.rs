@@ -135,7 +135,7 @@ fn advance_output(vm: &mut Vm, goal: &Goal, trace: bool) -> Result<(Outcome, Str
             eprintln!("pc={:x} {i}", i.addr);
         }
         hit || count > 1_000_000
-    });
+    })?;
     let text = std::mem::take(&mut vm.ui.0);
     if trace {
         println!("{text}");
@@ -1033,6 +1033,31 @@ mod tests {
         let path = solve(&story, goal, 10, 1, actions.map(String::from).into()).unwrap();
         for required in ["move rug", "open trap", "turn on lamp"] {
             assert!(path.iter().any(|command| command == required));
+        }
+    }
+
+    #[test]
+    fn reject_invalid_story_access_before_mutation() {
+        let mut story = puzzle();
+        let pc = usize::from(u16::from_be_bytes([story[6], story[7]]));
+        let end = u16::from_be_bytes([story[14], story[15]]);
+        let [hi, lo] = (end - 1).to_be_bytes();
+        let store_word = [0xe1, 0x17, hi, lo, 0, 1];
+        let store_byte = [0xe2, 0x17, hi, lo, 1, 1];
+        let test_attr = [0xca, 0x1f, 0xff, 0xff, 0, 0xc2];
+        let set_attr = [0xcb, 0x1f, 0, 1, 32, 0xba];
+        for (instruction, message) in [
+            (store_word, "store outside dynamic memory"),
+            (store_byte, "store outside dynamic memory"),
+            (test_attr, "invalid object attribute"),
+            (set_attr, "invalid object attribute"),
+        ] {
+            story[pc..pc + instruction.len()].copy_from_slice(&instruction);
+            let mut vm = machine(&story, 1);
+            let before = vm.debug_memory().to_vec();
+            let error = advance(&mut vm, &Goal::Pc(usize::MAX), false).unwrap_err();
+            assert!(error.to_string().contains(message));
+            assert_eq!(vm.debug_memory(), before);
         }
     }
 

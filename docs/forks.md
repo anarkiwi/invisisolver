@@ -14,7 +14,7 @@ $solver target/planetfall.z3 'room=Escape Pod' 12 1 --graph --causal --explore -
 
 The pickup routine inserts the object referenced by global 82 into literal object 52. An unrelated object has the display name “you”. The exploration generator checks for a unique literal destination in the one-object pickup routines before falling back to name resolution.
 
-The noun property is identified by checking that every instance is an array of dictionary noun addresses. A room-local list must contain the door referenced by each corresponding five-byte directional exit. These constraints select properties 19 and 9 in Planetfall, and 18 and 5 in Zork I. If no unique room-local property is established, local lists are omitted.
+Candidate synonym properties must always contain dictionary pointers and must reference at least one flagged noun across the story. The unique field shared by every object with a candidate list supplies the synonyms. Only noun-flagged words enter generated commands. A room-local list must contain the door referenced by each corresponding five-byte directional exit. These constraints select properties 19 and 9 in Planetfall, and 18 and 5 in Zork I. If no unique room-local property is established, local lists are omitted.
 
 The timed door opens after an explosion. Repeated movement attempts and the wait verb can consume different amounts of game time. When the guided single-player search exhausts a nonempty proposal graph, it can retry with the story's zero-object wait verb. The replay test uses seed 1 and checks entry in dfrotz. Enumerating every possible random sequence for the pickup or ascent exceeds the current strong-search limit. Seeded replay makes no guarantee for other seeds.
 

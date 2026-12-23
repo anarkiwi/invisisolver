@@ -54,16 +54,22 @@ pub fn player(story: &[u8], vm: &Vm) -> Result<Option<u8>> {
         .collect::<Vec<_>>();
     let lifted = lift::analyze(vm, story, &pickups);
     let count = World::read(story)?.objects.len() / 9;
-    let literals = pickups
+    let destinations = pickups
         .into_iter()
         .flat_map(|pc| lifted.insertions(pc))
         .filter_map(|(_, dest)| match dest {
-            lift::Destination::Object(id) if id != 0 && usize::from(id) <= count => Some(id),
-            _ => None,
+            lift::Destination::Object(id) => Some(id),
+            lift::Destination::Global(0) => None,
+            lift::Destination::Global(slot) => {
+                let at = vm.globals_base() + 2 * usize::from(slot);
+                let bytes = vm.debug_memory().get(at..at + 2)?;
+                u8::try_from(u16::from_be_bytes([bytes[0], bytes[1]])).ok()
+            }
         })
+        .filter(|&id| id != 0 && usize::from(id) <= count)
         .collect::<HashSet<_>>();
-    if literals.len() == 1 {
-        return Ok(literals.into_iter().next());
+    if destinations.len() == 1 {
+        return Ok(destinations.into_iter().next());
     }
     Ok(vm.find_yourself().map(|v| v as u8))
 }

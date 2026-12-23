@@ -49,6 +49,16 @@ pub struct Grammar {
     locals: Option<u8>,
 }
 
+/// A synonym list must cover every object with a candidate vocabulary field.
+fn synonym_field(candidates: u32, owners: &[u32]) -> Result<u8> {
+    let common = owners
+        .iter()
+        .filter(|&&mask| mask & candidates != 0)
+        .fold(candidates, |mask, fields| mask & fields);
+    ensure!(common.is_power_of_two(), "ambiguous ZIL noun property");
+    Ok(common.trailing_zeros() as u8)
+}
+
 impl Grammar {
     pub fn parse(s: &[u8], entries: &HashMap<String, usize>) -> Result<Self> {
         let t = crate::syntax::parse(s, entries)?;
@@ -59,7 +69,6 @@ impl Grammar {
             .collect();
         let words = entries
             .iter()
-            .filter(|(_, at)| s[**at + 4] & 128 != 0)
             .map(|(name, &at)| (at, name))
             .collect::<HashMap<_, _>>();
         let mut on_mask = 0;
@@ -99,13 +108,18 @@ impl Grammar {
             "invalid V3 object table"
         );
         let mut noun_fields = 0u32;
+        let mut owners = Vec::with_capacity((end - objects) / 9);
         let mut invalid = 0u32;
         let mut local_fields = u32::MAX;
         for entry in (objects..end).step_by(9) {
+            let mut fields = 0u32;
             for (p, data) in properties(s, entry) {
                 let (pairs, tail) = data.as_chunks::<2>();
                 if tail.is_empty() && pairs.iter().all(|v| words.contains_key(&word(v, 0))) {
-                    noun_fields |= 1 << p;
+                    fields |= 1 << p;
+                    if pairs.iter().any(|v| s[word(v, 0) + 4] & 128 != 0) {
+                        noun_fields |= 1 << p;
+                    }
                 } else {
                     invalid |= 1 << p;
                 }
@@ -121,10 +135,9 @@ impl Grammar {
                     local_fields &= possible;
                 }
             }
+            owners.push(fields);
         }
-        let noun_fields = noun_fields & !invalid;
-        ensure!(noun_fields.is_power_of_two(), "ambiguous ZIL noun property");
-        let synonyms = noun_fields.trailing_zeros() as u8;
+        let synonyms = synonym_field(noun_fields & !invalid, &owners)?;
         let locals = local_fields
             .is_power_of_two()
             .then(|| local_fields.trailing_zeros() as u8);
@@ -133,6 +146,7 @@ impl Grammar {
             let noun = properties(s, entry)
                 .filter(|(id, _)| *id == synonyms)
                 .flat_map(|(_, data)| data.as_chunks::<2>().0.iter())
+                .filter(|w| s[word(*w, 0) + 4] & 128 != 0)
                 .filter_map(|w| words.get(&word(w, 0)).map(|s| (*s).clone()))
                 .collect();
             nouns.push(noun);
@@ -351,11 +365,31 @@ impl Grammar {
 mod tests {
     use super::*;
     #[test]
+    fn synonym_coverage() {
+        let fields = (1 << 4) | (1 << 9);
+        assert_eq!(synonym_field(fields, &[0, fields, 1 << 9]).unwrap(), 9);
+        assert!(synonym_field(fields, &[fields, fields]).is_err());
+        assert!(synonym_field(fields, &[1 << 4, 1 << 9]).is_err());
+    }
+
+    #[test]
+    fn mixed_vocabulary() {
+        let mut story = std::fs::read("target/zork1.z3").unwrap();
+        let vm = crate::machine(&story, 1);
+        let entries = vm.entries();
+        story[entries["mailbo"] + 4] &= !128;
+        let grammar = Grammar::parse(&story, entries).unwrap();
+        let names = grammar.nouns.iter().flatten();
+        assert!(names.clone().any(|s| s == "window"));
+        assert!(!names.clone().any(|s| s == "mailbo"));
+    }
+
+    #[test]
     fn scoped_expedition() {
         let story = std::fs::read("target/zork1.z3").unwrap();
         let mut vm = crate::machine(&story, 1);
         let g = Grammar::parse(&story, vm.entries()).unwrap();
-        vm.step();
+        vm.step().unwrap();
         let player = vm.find_yourself().unwrap() as u8;
         for command in [
             "n",
@@ -395,7 +429,7 @@ mod tests {
                 "missing {command} in {actions:?}"
             );
             vm.handle_input(command.into());
-            vm.step();
+            vm.step().unwrap();
         }
     }
 
@@ -404,7 +438,7 @@ mod tests {
         let story = std::fs::read("target/zork1.z3").unwrap();
         let mut vm = crate::machine(&story, 1);
         let grammar = Grammar::parse(&story, vm.entries()).unwrap();
-        vm.step();
+        vm.step().unwrap();
         let start = grammar.actions(&vm.prompt().memory);
         assert!(start.iter().any(|cmd| cmd == "open mailbo"));
         assert!(!start.iter().any(|cmd| cmd == "open window"));
@@ -416,7 +450,7 @@ mod tests {
                     .any(|cmd| cmd == command)
             );
             vm.handle_input(command.into());
-            vm.step();
+            vm.step().unwrap();
         }
         let actions = grammar.actions(&vm.prompt().memory);
         assert!(actions.iter().any(|cmd| cmd == "open window"));

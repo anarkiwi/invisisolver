@@ -223,9 +223,16 @@ index 45e4856..24a525f 100644
      fn print(&mut self, text: &str, style: TextStyle) {
          match self.current_window {
 diff --git a/encrusted-heart/src/zmachine.rs b/encrusted-heart/src/zmachine.rs
-index bd3e271..ea33511 100644
+index bd3e271..b792054 100644
 --- a/encrusted-heart/src/zmachine.rs
 +++ b/encrusted-heart/src/zmachine.rs
+@@ -1,5 +1,5 @@
+ use std::collections::{HashMap, VecDeque};
+-use std::fmt;
++use std::{fmt, io};
+
+ use std::str;
+
 @@ -79,7 +79,7 @@ impl Object {
          out
      }
@@ -418,7 +425,40 @@ index bd3e271..ea33511 100644
      }
 
      pub fn find_yourself(&self) -> Option<u16> {
-@@ -1179,7 +1214,7 @@ impl<ZUI: UI> Zmachine<ZUI> {
+@@ -858,10 +893,6 @@ impl<ZUI> Zmachine<ZUI> {
+     }
+
+     fn test_attr(&self, object: u16, attr: u16) -> u16 {
+-        if attr as usize > self.attr_width * 8 {
+-            panic!("Can't test out-of-bounds attribute: {}", attr);
+-        }
+-
+         let addr = self.get_object_addr(object) + attr as usize / 8;
+         let byte = self.memory.read_byte(addr);
+         let bit = attr % 8;
+@@ -874,10 +905,6 @@ impl<ZUI> Zmachine<ZUI> {
+     }
+
+     fn set_attr(&mut self, object: u16, attr: u16) {
+-        if attr as usize > self.attr_width * 8 {
+-            panic!("Can't set out-of-bounds attribute: {}", attr);
+-        }
+-
+         let addr = self.get_object_addr(object) + attr as usize / 8;
+         let byte = self.memory.read_byte(addr);
+         let bit = attr % 8;
+@@ -886,10 +913,6 @@ impl<ZUI> Zmachine<ZUI> {
+     }
+
+     fn clear_attr(&mut self, object: u16, attr: u16) {
+-        if attr as usize > self.attr_width * 8 {
+-            panic!("Can't clear out-of-bounds attribute: {}", attr);
+-        }
+-
+         let addr = self.get_object_addr(object) + attr as usize / 8;
+         let byte = self.memory.read_byte(addr);
+         let bit = attr % 8;
+@@ -1179,7 +1202,7 @@ impl<ZUI: UI> Zmachine<ZUI> {
          }
      }
 
@@ -427,7 +467,7 @@ index bd3e271..ea33511 100644
          let mut read = self.memory.get_reader(addr);
          let first = read.byte();
 
-@@ -1194,7 +1229,7 @@ impl<ZUI: UI> Zmachine<ZUI> {
+@@ -1194,7 +1217,7 @@ impl<ZUI: UI> Zmachine<ZUI> {
              Opcode::try_from(num).expect("Opcode not found!")
          }
          fn array_vec(slice: &[Operand]) -> ArrayVec<Operand, 8> {
@@ -436,7 +476,13 @@ index bd3e271..ea33511 100644
          }
 
          #[allow(unreachable_patterns)]
-@@ -1344,6 +1379,17 @@ impl<ZUI: UI> Zmachine<ZUI> {
+@@ -1339,11 +1362,22 @@ impl<ZUI: UI> Zmachine<ZUI> {
+         }
+     }
+
+-    pub fn handle_instruction(&mut self, instr: &Instruction) {
++    pub fn handle_instruction(&mut self, instr: &Instruction) -> io::Result<()> {
+         use self::Opcode::*;
 
          // ~mutably~ gets the arguments (might pop stack)
          let args = self.get_arguments(instr.operands.as_slice());
@@ -454,26 +500,82 @@ index bd3e271..ea33511 100644
 
          // Match instructions that return values for storing or branching (or both)
          // `result` is an option. either a matched instruction or none (no match)
-@@ -1486,14 +1532,25 @@ impl<ZUI: UI> Zmachine<ZUI> {
+@@ -1357,6 +1391,15 @@ impl<ZUI: UI> Zmachine<ZUI> {
+             (OP2_7, &[map, flags]) => Some(self.do_test(map, flags)),
+             (OP2_8, &[a, b]) => Some(self.do_or(a, b)),
+             (OP2_9, &[a, b]) => Some(self.do_and(a, b)),
++            (OP2_10 | OP2_11 | OP2_12, &[obj, attr])
++                if (self.version <= 3 && obj > 255)
++                    || self.get_object_addr(obj) + self.obj_size > self.static_start
++                    || usize::from(attr) >= self.attr_width * 8 =>
++            {
++                return Err(io::Error::new(io::ErrorKind::InvalidData, format!(
++                    "invalid object attribute at {:#x}: object {obj}, attribute {attr}", instr.addr
++                )));
++            }
+             (OP2_10, &[obj, attr]) => Some(self.do_test_attr(obj, attr)),
+             (OP2_15, &[array, index]) => Some(self.do_loadw(array, index)),
+             (OP2_16, &[array, index]) => Some(self.do_loadb(array, index)),
+@@ -1397,7 +1440,7 @@ impl<ZUI: UI> Zmachine<ZUI> {
+         // Then return early since this instruction is done.
+         if let Some(value) = result {
+             self.process_result(instr, value);
+-            return;
++            return Ok(());
+         }
+
+         // All other instructions (don't produce a value, only a side effect)
+@@ -1433,8 +1476,21 @@ impl<ZUI: UI> Zmachine<ZUI> {
+             (OP0_187, _) => self.do_newline(),
+             (OP0_188, _) => self.do_show_status(),
+             (VAR_224, _) if !args.is_empty() => self.do_call(instr, args[0], &args[1..]), // call
+-            (VAR_225, &[array, index, value]) => self.do_storew(array, index, value),
+-            (VAR_226, &[array, index, value]) => self.do_storeb(array, index, value),
++            (VAR_225 | VAR_226, &[array, index, value]) => {
++                let width = if instr.opcode == VAR_225 { 2 } else { 1 };
++                let addr = usize::from(array.wrapping_add(index.wrapping_mul(width)));
++                if addr + usize::from(width) > self.static_start {
++                    return Err(io::Error::new(io::ErrorKind::InvalidData, format!(
++                        "store outside dynamic memory at {:#x}: address {addr:#x}, width {width}, limit {:#x}",
++                        instr.addr, self.static_start
++                    )));
++                }
++                if width == 2 {
++                    self.memory.write_word(addr, value);
++                } else {
++                    self.memory.write_byte(addr, value as u8);
++                }
++            }
+             (VAR_227, &[obj, prop, value]) => self.do_put_prop(obj, prop, value),
+             // (VAR_228, &[text, parse]) => self.do_sread(instr, text, parse),
+             (VAR_229, &[chr]) => self.do_print_char(chr),
+@@ -1481,19 +1537,31 @@ impl<ZUI: UI> Zmachine<ZUI> {
+         if instr.advances() && instr.should_advance(self.version) {
+             self.pc = instr.next;
+         }
++        Ok(())
+     }
+
      // Web UI only
      #[allow(dead_code)]
-     pub fn step(&mut self) -> Step {
-+        self.run_until(|_| false).unwrap()
+-    pub fn step(&mut self) -> Step {
++    pub fn step(&mut self) -> io::Result<Step> {
++        Ok(self.run_until(|_| false)?.unwrap())
 +    }
 +
-+    pub fn run_until(&mut self, stop: impl FnMut(&Instruction) -> bool) -> Option<Step> {
++    pub fn run_until(&mut self, stop: impl FnMut(&Instruction) -> bool) -> io::Result<Option<Step>> {
 +        self.run_observed(|_| false, stop)
 +    }
 +
 +    pub fn run_observed(&mut self, mut boundary: impl FnMut(&Self) -> bool,
-+                        mut stop: impl FnMut(&Instruction) -> bool) -> Option<Step> {
++                        mut stop: impl FnMut(&Instruction) -> bool) -> io::Result<Option<Step>> {
          // loop through instructions until user input is needed
          // (saves/restores need a save name, read instructions need user input)
          // Pauses on these instructions and control is passed back to js
          loop {
-+            if boundary(self) { return None; }
++            if boundary(self) { return Ok(None); }
              let instr = self.decode_instruction(self.pc);
-+            if stop(&instr) { return None; }
++            if stop(&instr) { return Ok(None); }
 
              if self.options.log_instructions {
 -                eprintln!("{}", &instr);
@@ -481,23 +583,23 @@ index bd3e271..ea33511 100644
              }
 
              match instr.opcode {
-@@ -1504,32 +1561,35 @@ impl<ZUI: UI> Zmachine<ZUI> {
+@@ -1504,32 +1572,35 @@ impl<ZUI: UI> Zmachine<ZUI> {
 
                      self.paused_instr = Some(instr);
 
 -                    return Step::Save(state);
-+                    return Some(Step::Save(state));
++                    return Ok(Some(Step::Save(state)));
                  }
                  // RESTORE (breaks loop)
                  Opcode::OP0_182 | Opcode::EXT_1001 => {
                      self.paused_instr = Some(instr);
 -                    return Step::Restore;
-+                    return Some(Step::Restore);
++                    return Ok(Some(Step::Restore));
                  }
                  // QUIT (breaks loop)
                  Opcode::OP0_186 => {
 -                    return Step::Done;
-+                    return Some(Step::Done);
++                    return Ok(Some(Step::Done));
                  }
                  // READ (breaks loop)
                  Opcode::VAR_228 => {
@@ -505,17 +607,18 @@ index bd3e271..ea33511 100644
                      self.update_status_bar();
                      self.paused_instr = Some(instr);
 -                    return Step::ReadLine;
-+                    return Some(Step::ReadLine);
++                    return Ok(Some(Step::ReadLine));
                  }
                  // READ_CHAR
                  Opcode::VAR_246 => {
 -                    let _state = self.make_save_state(self.pc);
                      self.paused_instr = Some(instr);
 -                    return Step::ReadChar;
-+                    return Some(Step::ReadChar);
++                    return Ok(Some(Step::ReadChar));
                  }
                  _ => {
-                     self.handle_instruction(&instr);
+-                    self.handle_instruction(&instr);
++                    self.handle_instruction(&instr)?;
 +                    if instr.branch.is_some() {
 +                        if let Some(choices) = &mut self.choices {
 +                            choices.branches.push((instr.addr, self.pc));
@@ -524,7 +627,7 @@ index bd3e271..ea33511 100644
                  }
              }
          }
-@@ -1612,7 +1672,7 @@ impl<ZUI: UI> Zmachine<ZUI> {
+@@ -1612,7 +1683,7 @@ impl<ZUI: UI> Zmachine<ZUI> {
                      // the same logic as self.unicode_table(), but inlined for lifetimey reasons
                      let table = match self.unicode_table.as_ref() {
                          None => DEFAULT_UNICODE_TABLE,
@@ -533,7 +636,7 @@ index bd3e271..ea33511 100644
                      };
 
                      if let Some(zch) = ZChar::from_char(c, table) {
-@@ -1629,7 +1689,7 @@ impl<ZUI: UI> Zmachine<ZUI> {
+@@ -1629,7 +1700,7 @@ impl<ZUI: UI> Zmachine<ZUI> {
  impl<ZUI: UI> Zmachine<ZUI> {
      // OP2_1
      fn do_je(&self, a: u16, values: &[u16]) -> u16 {
@@ -542,17 +645,30 @@ index bd3e271..ea33511 100644
              1
          } else {
              0
-@@ -2014,6 +2074,9 @@ impl<ZUI: UI> Zmachine<ZUI> {
+@@ -2014,19 +2085,9 @@ impl<ZUI: UI> Zmachine<ZUI> {
 
          self.pc = first_instr;
          self.frames.push(frame);
+-    }
+-
+-    // VAR_225
+-    fn do_storew(&mut self, array_addr: u16, index: u16, value: u16) {
+-        let word_index = index.wrapping_mul(2);
+-        let word_addr = array_addr.wrapping_add(word_index);
+-        self.memory.write_word(word_addr as usize, value);
+-    }
+-
+-    // VAR_226
+-    fn do_storeb(&mut self, array: u16, index: u16, value: u16) {
+-        let word_addr = array.wrapping_add(index);
+-        self.memory.write_byte(word_addr as usize, value as u8);
 +        if self.provenance {
 +            for slot in 0..count { self.trace_slot(true, slot as usize); }
 +        }
      }
 
-     // VAR_225
-@@ -2040,7 +2103,7 @@ impl<ZUI: UI> Zmachine<ZUI> {
+     // VAR_227
+@@ -2040,7 +2101,7 @@ impl<ZUI: UI> Zmachine<ZUI> {
          let parse_addr = parse_addr as usize;
 
          // versions 1-4 have to store an extra 0, so the max length is 1 less
@@ -561,7 +677,7 @@ index bd3e271..ea33511 100644
          if self.version <= 4 {
              max_length -= 1;
          }
-@@ -2080,15 +2143,33 @@ impl<ZUI: UI> Zmachine<ZUI> {
+@@ -2080,15 +2141,33 @@ impl<ZUI: UI> Zmachine<ZUI> {
 
      // VAR_231
      fn do_random(&mut self, range: u16) -> u16 {
@@ -597,7 +713,7 @@ index bd3e271..ea33511 100644
          }
      }
 
-@@ -2243,7 +2324,7 @@ impl<ZUI: UI> Zmachine<ZUI> {
+@@ -2243,7 +2322,7 @@ impl<ZUI: UI> Zmachine<ZUI> {
      fn do_copy_table(&mut self, first: u16, second: u16, size: u16) {
          let size = size as i16;
          let force_forward = size < 0;
@@ -606,7 +722,7 @@ index bd3e271..ea33511 100644
          let first = first as usize;
          let second = second as usize;
 
-@@ -2398,10 +2479,159 @@ impl<ZUI: UI> Zmachine<ZUI> {
+@@ -2398,10 +2477,159 @@ impl<ZUI: UI> Zmachine<ZUI> {
      fn get_object_number(&self, input: &str) -> u16 {
          if let Ok(num) = input.parse() {
              num

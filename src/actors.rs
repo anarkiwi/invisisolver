@@ -162,7 +162,7 @@ mod tests {
         let robot = find("Poet");
         let chip = find("tres");
         let target = find("Main Supply Room");
-        vm.step();
+        vm.step().unwrap();
         for action in ["poet,w", "poet,w", "poet,get tres"] {
             assert!(
                 actors
@@ -171,7 +171,7 @@ mod tests {
                     .any(|s| s == action)
             );
             vm.handle_input(action.to_owned());
-            vm.step();
+            vm.step().unwrap();
         }
         let mem = vm.prompt().memory;
         assert_eq!(mem[entry(&mem, robot) + 4], target);

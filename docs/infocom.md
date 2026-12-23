@@ -21,7 +21,17 @@ The [targets](../tests/infocom.json) identify ending branches by the hexadecimal
 
 A null goal indicates a compatibility probe. The impossible address `@ffffffff` lets Hypochondriac exercise search without implying a known ending. The native version check rejects later formats before search. This inventory tests capabilities outside the paired literal-command evaluator. It does not nominate a policy.
 
-## Development findings
+## Decoder and VM recheck
+
+A width-one rerun against the original manifest and limits reached generated search on all 27 V3 stories. No literal fallback was needed. The sampler excerpt still completed, and no full-game target fired. The [decoder](extraction.md#grammar-and-dispatch) handles the unbound verb slot in Suspect and the compact Mini-Zork records. The [noun detector](forks.md) accepts mixed vocabulary lists. This also corrects Infidel, where a second field on a single object passed the old noun test. The Witness and Mini-Zork II use the live destination global of a pickup to identify the player.
+
+Mini-Zork II's carousel tries to write beyond dynamic memory. The interpreter reports the invalid store at PC `0x3511` before mutation. Both the width-two literal reproducer and width-one generated search stop on this story fault. The story bytes are unchanged. Run the cached generator and carousel regression tests after priming the cache.
+
+```sh
+pytest -q tools/test_inventory.py -k cached
+```
+
+## Original development findings
 
 The run on solver revision `3fc1b4b` verified all 41 downloads. Of 27 V3 stories, 25 had full-game ending targets, one had an excerpt target and one was exploratory. No full-game target fired. The sampler reached its Zork I excerpt ending in 13 solver inputs after menu setup. Independent dfrotz 2.54 replay confirmed completion. A prior pass without a menu selection exhausted at depth two. Supplying the name and confirmation also let Seastalker progress past its first input. Adding `stand` to the common commands allowed Infidel to leave the cot.
 
