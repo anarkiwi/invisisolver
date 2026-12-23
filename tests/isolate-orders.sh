@@ -27,7 +27,7 @@ if ((total > 0)); then
         if jq -e '.arms.recover.decision=="nominate"' "$report" >/dev/null; then
             jq '.[]' "${report%.summary}.pairs"
         fi
-    done | jq -s . >"$dir/nominated.json"
+    done | jq -s 'sort_by("\(.from)-\(.to)")' >"$dir/nominated.json"
     if jq -e 'length>0' "$dir/nominated.json" >/dev/null; then
         python -m tools.constraint_study "$dir/combined" "target/$game.z3" "$base/$game.json" \
             --pairs "$dir/nominated.json" >"$dir/combined.json"
