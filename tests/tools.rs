@@ -668,19 +668,90 @@ fn planetfall_walkthrough() -> Result<()> {
         assert_eq!(result["colors"], colors);
         assert_eq!(result["score"], 80);
         assert_eq!(result["repairs"], json!([true, true, true]));
-        let commands = result["commands"].as_array().unwrap();
-        let mut file = tempfile::NamedTempFile::new()?;
-        for cmd in commands {
-            use std::io::Write;
-            writeln!(file, "{}", cmd.as_str().unwrap())?;
-        }
-        let output = Command::new("/usr/games/dfrotz")
-            .args(["-m", "-p", "-s", seed, "target/planetfall.z3"])
-            .stdin(file.reopen()?)
-            .output()?;
-        let text = String::from_utf8(output.stdout)?;
-        assert!(output.status.success() && text.contains("promotion to Lieutenant First Class."));
+        let text = replay_win("planetfall", seed, &result)?;
+        assert!(text.contains("promotion to Lieutenant First Class."));
         assert!(text.contains("Your score would be 80 (out of 80 points)"));
+    }
+    Ok(())
+}
+
+fn replay_win(game: &str, seed: &str, result: &Value) -> Result<String> {
+    let commands = result["commands"].as_array().unwrap();
+    let mut file = tempfile::NamedTempFile::new()?;
+    for cmd in commands {
+        use std::io::Write;
+        writeln!(file, "{}", cmd.as_str().unwrap())?;
+    }
+    let output = Command::new("/usr/games/dfrotz")
+        .args([
+            "-m",
+            "-p",
+            "-w",
+            "240",
+            "-s",
+            seed,
+            &format!("target/{game}.z3"),
+        ])
+        .stdin(file.reopen()?)
+        .output()?;
+    let text = String::from_utf8(output.stdout)?;
+
+    ensure!(output.status.success(), "dfrotz replay failed");
+    Ok(text)
+}
+
+#[test]
+#[ignore = "requires fixtures"]
+fn guided_wins() -> Result<()> {
+    let jericho = "target/ablation/zork1.jericho";
+    let robots = "target/oracle/suspended.txt";
+    assert!(cli("zork1", &["--zork2", jericho]).is_err());
+    assert!(cli("zork1", &["--zork1", robots]).is_err());
+    assert!(cli("suspended", &["--suspended", robots, "0"]).is_err());
+    for (game, ending, score, points) in [
+        (
+            "zork1",
+            "Inside the Barrow",
+            "Your score is 350 (total of 350 points)",
+            json!(350),
+        ),
+        (
+            "zork2",
+            "conquered the Wizard of Frobozz",
+            "Your score would be 400 (total of 400 points)",
+            json!(400),
+        ),
+        (
+            "zork3",
+            "completed your quest in ZORK.",
+            "Your potential is 7 of a possible 7",
+            json!(7),
+        ),
+        (
+            "suspended",
+            "You successfully completed your task",
+            "your ranking was 1.",
+            Value::Null,
+        ),
+    ] {
+        let guide = if game == "suspended" { robots } else { jericho };
+        let mut paths = std::collections::HashSet::new();
+        for seed in ["1", "2", "3", "42"] {
+            let result: Value =
+                serde_json::from_str(&cli(game, &[&format!("--{game}"), guide, seed])?)?;
+            assert_eq!(result["score"], points);
+            assert_eq!(result["solved"], true);
+            if game == "suspended" {
+                assert_eq!(result["rank"], 1);
+            }
+            let text = replay_win(game, seed, &result)?;
+            assert!(
+                text.contains(ending) && text.contains(score),
+                "{game} seed {seed}"
+            );
+            paths.insert(result["commands"].to_string());
+        }
+        assert!(paths.len() > 1);
     }
     Ok(())
 }

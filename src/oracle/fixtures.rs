@@ -54,7 +54,7 @@ struct Observation {
     text: String,
 }
 
-fn capture(output: &str, pattern: &str) -> Result<String> {
+pub(crate) fn capture(output: &str, pattern: &str) -> Result<String> {
     let (length, pattern) = pattern
         .split_once(' ')
         .context("expected length and pattern")?;

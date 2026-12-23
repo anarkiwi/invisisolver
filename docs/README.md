@@ -8,6 +8,7 @@ Start with the [build and fixture setup](../README.md#build-and-run). Commands a
 |---|---|---|
 | What can the solver discover from a binary? | [Suspended discovery](discovery.md) and [Zork I ending search](victory.md) | Replayed subgoals and known gaps |
 | How do I win Planetfall from the walkthrough? | [Planetfall solver](planetfall.md) | Adaptive execution and independent replay |
+| How do I win Suspended or Zork I–III? | [Guided solvers](guided.md) | Robot scheduling, combat, timed puzzles and independent replay |
 | Can one scheduler execute all three assisted models? | [Full-game IR panel](ir-panel.md) | Independent dfrotz endings, scores and ranks |
 | How much VM work can be reused? | [Regression benchmark](regression.md#vm-reuse-and-search-budgets) | Paired timings, transition counts and cache sizing |
 | Can the solver derive the next timer event? | [Equality saturation](saturation.md) | Word equations, countdown summaries and verified event transitions |

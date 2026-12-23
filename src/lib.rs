@@ -9,6 +9,7 @@ pub mod dis;
 mod frotz;
 mod grammar;
 mod graph;
+mod guided;
 mod index;
 mod ir;
 mod lift;
@@ -924,6 +925,14 @@ pub fn cli() -> Result<()> {
 }
 
 fn solver_cli(args: &[String]) -> Result<()> {
+    if let [file, flag, rest @ ..] = args
+        && matches!(
+            flag.as_str(),
+            "--zork1" | "--zork2" | "--zork3" | "--suspended"
+        )
+    {
+        return guided::run(&fs::read(file)?, &flag[2..], rest);
+    }
     if let [file, flag, rest @ ..] = args
         && flag == "--budget-search"
     {

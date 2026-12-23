@@ -1,20 +1,9 @@
 #!/bin/bash
 set -euo pipefail
 umask 077
-mkdir -p target/ablation
+tests/guide-fixtures.sh
 cd target/ablation
-
-rev=aa11f7724523e53a5f10adfd31089d8de8ff67d9
-if [[ ! -s zork1.jericho ]]; then
-    curl -fSL --retry 2 --max-time 60 \
-        "https://raw.githubusercontent.com/microsoft/jericho/$rev/jericho/game_info.py" \
-        -o zork1.jericho.part
-    mv zork1.jericho.part zork1.jericho
-fi
-sha256sum -c - <<'HASHES'
-101418bedf6f493c21b7da6cc74d9e9b4889699b84dedd1211e23e3416a35acf  zork1.jericho
-37084966477dff679282de42974b2077156b1bd68fad92a65d4ea94d8eb64d79  ../zork1.z3
-HASHES
+echo '37084966477dff679282de42974b2077156b1bd68fad92a65d4ea94d8eb64d79  ../zork1.z3' | sha256sum -c -
 
 # V-HELLO advances the seed-1 combat draw. The third knife blow kills the thief.
 LC_ALL=C awk -F'"' '

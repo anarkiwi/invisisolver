@@ -7,6 +7,7 @@ Rust solver and analysis tools for trusted V3 Z-machine stories. The solver fork
 | [Discovery](docs/discovery.md) | Suspended story and containment goals | Joint movement in 2 inputs, joint inventory in 6, camera retrieval in 21 |
 | [Ending search](docs/victory.md) | Zork I story and victory text | Partial route with six treasures deposited |
 | [Planetfall solver](docs/planetfall.md) | Release 37, walkthrough and seed | 80/80 and promotion in dfrotz |
+| [Suspended and Zork solvers](docs/guided.md) | Pinned releases, walkthroughs and seed | Rank 1, 350/350, 400/400 and 7/7 in dfrotz |
 | [Assisted planning](docs/ir-panel.md) | Stories, demonstration-derived operators and hand-selected IR | Zork I 350/350, Planetfall 80/80, Suspended rank 1 on four seeds |
 
 Autonomous full-game victory remains open. The assisted models retain puzzle actions, timing and ordering information.
