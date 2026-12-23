@@ -24,6 +24,8 @@ The compiler starts with [story fields](model.md) before boot. It retains compac
 * For counter initializers in ordinary prefixes, split a positive literal random draw plus a constant offset into possible assignments. Keep the draw in `gaps`. Search can select an outcome without proving the random generator will produce it.
 * Ground unary grammar effects over dictionary nouns, reusing each binding in all its tests. Infer actor candidates from object-bounded stores, forwarded literal arguments, initial entries of bounded table reads and fixed GET recipients. Unknown word domains cannot identify actors.
 * Bind each exit to a source room, direction and actor. For a routine exit, keep each nonzero literal object return with its branch conditions and resolved dominating writes. Incompatible direction tests eliminate alternatives. An adjacent actor move and store of the same destination argument identify a room global when unique. A door requiring an additional check is marked as a gap.
+* Reuse the actor move and room store pair for direct calls. When both instructions are in the helper entry block and the actor is fixed, bind the actual literal destination once. Keep the caller predicates, both write sites and the call site. The call remains in `gaps` because the rest of the helper is unresolved.
+* Recognize a decimal parser by a loop carrying `acc * 10 + (byte - 48)`, a global store of the accumulator and a shared dictionary address stored and returned. A unique match exposes the global as the `number` parameter. `tools.bindings.parse_number(index, command, report["number_token"])` binds a single unsigned decimal word through the dictionary. Parser-specific range checks and scope still require replay.
 * A worklist propagates new values to waiting rules. All conditions on one variable must hold for the same value. Different variables may have obtained their values on incompatible paths. `enabled` lists rules that pass this relaxed test.
 * Regression starts with the entire goal. A producer must preserve every other required fact or establish a compatible replacement. Intersect all requirements on each field, deduplicate equivalent subgoals and search in increasing prefix count. `--limit` bounds expanded subgoals. An exhausted queue, an out-of-domain goal and a work limit give separate results.
 * `victory` links [terminal dependencies](victory-slice.md) to emitted rules by routine and instruction. A site can have many groundings. The supplied goal is a separate query.
@@ -44,7 +46,7 @@ done
 
 | Story | Fields | Static alternatives / write sites | Rules after grounding | Enabled | Varying fields | Terminal dependency sites |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Planetfall | 10,392 | 1,098/971 | 3,587 | 1,991 | 376 | 491 |
+| Planetfall | 10,392 | 1,098/971 | 3,593 | 2,043 | 378 | 491 |
 | Zork I | 10,138 | 424/723 | 2,792 | 734 | 229 | 1 |
 | Suspended | 8,074 | 2,940/565 | 10,565 | 5,895 | 474 | 285 |
 
@@ -52,7 +54,7 @@ Hand effects count parent and attribute assignments per exported operator, inclu
 
 | Story | Hand effects covered | Enabled coverage | Joint coverage of nonempty operators |
 | --- | ---: | ---: | ---: |
-| Planetfall | 292/366 | 283/366 | 195/257 |
+| Planetfall | 292/366 | 289/366 | 195/257 |
 | Zork I | 382/592 | 141/592 | 236/385 |
 | Suspended | 88/100 | 86/100 | 30/65 |
 
@@ -72,7 +74,7 @@ Suspended reaches the two reset flags in six abstract steps. Every step has gaps
 
 ## Relation semantics
 
-`tools.finite_plan.Relation` serves the static audit, regression, closure and [complete command paths](composition.md#shared-transition-queries). Each variable has a conjunctive membership or exclusion test. Repeated tests intersect. Grammar action alternatives constrain the same parameter as handler tests. A signed comparison can include a wrapping offset. Constant `effects` and self-additions in `deltas` have disjoint targets and take effect simultaneously. Unspecified fields persist. Regression subtracts each delta from the allowed output values. Closure uses word masks to propagate reachable values through enabled translations until stable.
+`tools.finite_plan.Relation` serves the static audit, regression, closure and [complete command paths](composition.md#shared-transition-queries). Each variable has a conjunctive membership or exclusion test. Repeated tests intersect. Grammar action alternatives constrain the same parameter as handler tests. A signed comparison can include a wrapping offset. Constant `effects` and self-additions in `deltas` have disjoint targets and take effect simultaneously. Unspecified fields persist. Regression subtracts each delta from the allowed output values. Search packs domains with arithmetic producers into 65,536-bit sets and rotates them for inverse updates. Other fields retain ordinary sets, including properties wider than a word. Closure uses word masks to propagate reachable values through enabled translations until stable.
 
 * `forward(state, params)` returns the sparse writes on success. A missing input fails even a negative predicate. Omitted parameters are existential.
 * `preimage(goals, domains, params)` rejects conflicting writes, retains unwritten goals and intersects the result with the guards. An empty conjunction admits the whole supplied input domain. A return value of `None` admits no predecessor.
@@ -96,23 +98,35 @@ The static compiler still emits approximations. Normalizing a prefix cannot reco
 
 | Story | Single producer | Outside location before / after boot | Jointly enabled before / after boot |
 | --- | ---: | ---: | ---: |
-| Planetfall | 195 | 7 / 7 | 179 / 179 |
+| Planetfall | 195 | 0 / 0 | 184 / 184 |
 | Zork I | 236 | 236 / 0 | 0 / 229 |
 | Suspended per seed | 30 | 0 / 0 | 28 / 28 |
 
 ### Movement coverage
 
-The audit counts distinct actor and location pairs required by all hand operators. The reference is `3ac494f` with the same stories, hand operators and seeds. The last two columns use the first input prompt to seed closure. A covered pair means that a parent value occurs somewhere in the relaxed domain. It gives no guarantee that the actor can reach it on schedule.
+The audit counts distinct actor and location pairs required by all hand operators. The reference is `39ecae7` with the same stories, hand operators and seeds. The last two columns use the first input prompt to seed closure. A covered pair means that a parent value occurs somewhere in the relaxed domain. It gives no guarantee that the actor can reach it on schedule.
 
 | Story | Story image | Reference after boot | Current after boot |
 | --- | ---: | ---: | ---: |
-| Planetfall | 61/65 | 39/65 | 61/65 |
+| Planetfall | 65/65 | 61/65 | 65/65 |
 | Zork I | 1/83 | 83/83 | 83/83 |
 | Suspended | 25/25 | 25/25 | 25/25 |
 
-Planetfall's pod exit returns room 96 on one branch. The compiler retains the hatch flag test and a write to global 133. A signed comparison at PC 29043 remains a gap. The crossing from room 179 to 236 tests global 3. Routine 35422 increments global 158 at PC 35516. Helper 35906 tests the intermediate value 24, resets the counter and can toggle global 3. The composed rule requires 23 at entry. Closure derives exactly 0 through 23 without seeding the intermediate value. Rooms 16, 82, 137 and 146 remain outside the player domain. All six internal moves require a room in this group. On turn 293 the replay enters from room 3 via callback 56282. Its call at PC 56390 supplies literal 146 to routine 52378, which moves object 52 and updates global 0 from the same argument. The static compiler does not yet bind that argument across the call.
+Planetfall's pod exit returns room 96 on one branch. The compiler retains the hatch flag test and a write to global 133. A signed comparison at PC 29043 remains a gap. The crossing from room 179 to 236 tests global 3. Routine 35422 increments global 158 at PC 35516. Helper 35906 tests the intermediate value 24, resets the counter and can toggle global 3. The composed rule requires 23 at entry. Closure derives exactly 0 through 23 without seeding the intermediate value.
 
 At turn 236 all eight predicted writes agree with the frozen prompt state, including the reset and toggle. Applying the callback directly to the preceding prompt agrees on its predicted writes for 23 of turns 213–236. At turn 224 global 118 changes during the command and the prediction for global 192 is 65 instead of 60. Prompt states do not generally identify callback inputs.
+
+### Planetfall numeric movement
+
+At PC 56390 the caller passes room 146 to routine 52378. This moves object 52 and updates global 0 from the same argument. The rule requires room 3, nonzero global 143, action 116, direct object 212 and numeric argument 384. The decimal parser writes global 171, so the numeric equality tests the command argument independently of the previous prompt.
+
+On seed 1, starting immediately before turn 293 and carrying forward only the movement predictions, the commands `type 384`, `e`, `f`, `f` reproduce both the actor parent and room global through rooms 146, 82, 16 and 137. The frozen lexical alternatives omit the numeric command. This separate check leaves the paired prompt scores unchanged. The rule omits the visited flag.
+
+Regression from room 3 with global 143 set finds the four moves in five expansions. Starting two turns earlier at the frozen prompt in room 105, regression finds six steps in ten expansions. These include entering room 3 and enabling the device. The first step uses a different direction binding with the same destination as the demonstration. Two steps have unresolved effects. The model also misses the device reset on turn 294.
+
+From the story image, joint queries for the actor parent and room global at either 146 or 137 reach the 10,000-state limit. Full location coverage describes factored reachability. The route to the entry state remains unverified.
+
+### Other stories
 
 Zork I places the player during boot. Its cellar exit requires both global 126 and the open flag on object 240. Other conditional exits depend on handlers checking the current room, so the movement rule must update both the room and the actor's parent.
 

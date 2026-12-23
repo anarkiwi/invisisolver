@@ -6,7 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from tools import finite, finite_plan
+from tools import bindings, finite, finite_plan
+from tools.test_producers import lift
 
 
 def test_interference():
@@ -45,6 +46,7 @@ def test_repair(capsys):
     )
     report = json.loads(capsys.readouterr().out)
     check_pod(report)
+    check_teleport(report)
     check_counter(report)
     check_decrement(report)
     path = report["plan"]["rules"]
@@ -62,6 +64,43 @@ def test_repair(capsys):
         r["effects"].get("parent:84") == 52 and ["direct", [84], True] in r["params"]
         for r in report["rules"]
     )
+
+
+def check_teleport(report):
+    """Bind the typed number and require the matching caller state."""
+    story = Path("target/planetfall.z3")
+    index = bindings.compile_index(story, lift(story))
+    token = report["number_token"]
+    (match,) = bindings.parse_number(index, "type 384", token)
+    for command in ("type", "type 12 34", "type 65536"):
+        assert not list(bindings.parse_number(index, command, token))
+    assert not list(bindings.parse_number(index, "type 384", None))
+    (rule,) = [r for r in report["rules"] if r["pc"] == 56390]
+    assert match["routine"] == rule["routine"]
+    assert [52378, 52393] in rule["sites"]
+    rel = finite_plan.Relation(rule)
+    state = {"global:0": 3, "global:143": 1}
+    params = {**match, "action": 116}
+    assert rel.forward(state, params) == {"global:0": 146, "parent:52": 146}
+    for key in ("number", "action", "direct"):
+        assert rel.forward(state, {**params, key: 0}) is None
+    for key in state:
+        assert rel.forward({**state, key: 0}, params) is None
+    check_route(report, report["initial"] | state | {"parent:52": 3})
+
+
+def check_route(report, start):
+    """Find a joint route and carry every predicted write into the next move."""
+    route = finite_plan.search(
+        dict(report, initial=start), {"parent:52": 137, "global:0": 137}, 10000
+    )
+    rooms = []
+    for i in route["rules"]:
+        writes = finite_plan.Relation(report["rules"][i]).forward(start)
+        start.update(writes)
+        assert start["parent:52"] == start["global:0"]
+        rooms.append(start["global:0"])
+    assert rooms == [146, 82, 16, 137]
 
 
 def check_decrement(report):

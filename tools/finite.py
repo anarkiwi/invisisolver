@@ -15,6 +15,7 @@ from tools import (
     finite_grammar,
     dispatch,
     execute_ir,
+    exchange,
     finite_plan,
     model,
     symbolic,
@@ -436,22 +437,93 @@ def compile_story(story, solver, output=None, operation="output"):
     return result
 
 
-def project(report, nouns, flow, data):
-    """Project finite field assignments from the static model."""
-    fields = report["fields"]
+def movement_calls(report, roles, pairs):
+    """Bind literal destinations to unconditional movement helper prefixes."""
+    helpers = {}
+    for pair in pairs:
+        fn = report["motion"][str(pair.root)]
+        entry = fn["blocks"][str(fn["entry"])]
+        if "word" in pair.actor and pair.move in entry and pair.store in entry:
+            helpers[pair.root] = pair
+    if not helpers:
+        return
+    actions = defaultdict(set)
+    for form in report["grammar"]["forms"]:
+        actions[form["routine"]].add(form["action"])
+    for caller, fn in report["functions"].items():
+        paths = None
+        for pc, pair, destination in finite_grammar.literal_moves(
+            fn, helpers, report["objects"]
+        ):
+            if paths is None:
+                paths = dict(dominators(fn))
+            row = {
+                "routine": int(caller),
+                "pc": pc,
+                "actions": sorted(actions[int(caller)]),
+                "extra": (),
+            }
+            rule = prefix(fn, row, paths[pc], roles, report["fields"])
+            rule["sites"] = [
+                [int(caller), pc],
+                [pair.root, pair.move],
+                [pair.root, pair.store],
+            ]
+            rule["effects"].update(
+                {f"parent:{pair.actor['word']}": destination, pair.room: destination}
+            )
+            yield rule
+
+
+def ground(report, roles, nouns, flow, data):
+    """Share actor and room evidence between exits and direct calls."""
+    sites = action_sites.compile_sites(report)
+    players = sorted(
+        (
+            set(finite_grammar.actor_values(report, roles, flow, data))
+            | set(finite_grammar.recipients(report, sites))
+        )
+        & set(map(int, report["objects"]))
+    )
+    pairs = list(finite_grammar.motion_pairs(report["motion"], roles, players))
+    rooms = {pair.room for pair in pairs}
+    yield from movement_calls(report, roles, pairs)
+    yield from finite_grammar.moves(
+        report, players, rooms.pop() if len(rooms) == 1 else None
+    )
+    yield from finite_grammar.ground_sites(report, sites, players, nouns)
+
+
+def parser_inputs(report, data):
+    """Separate command inputs from persistent fields before projection."""
     functions, _, slots = action_sites.handler_index(report)
     roles = victory_slice.parser_roles(functions, slots)
     roles.update({f"global:{s}": role for s, role in slots.items() if role == "actor"})
+    numbers = set(finite_grammar.number_slots(report["functions"]))
+    token = None
+    if len(numbers) == 1:
+        key, address = numbers.pop()
+        if address + 4 <= len(data):
+            token = exchange.spelling(data, address)
+            roles[key] = "number"
+    return roles, token
+
+
+def project(report, nouns, flow, data):
+    """Project finite field assignments from the static model."""
+    fields = report["fields"]
+    roles, token = parser_inputs(report, data)
     rules = list(compile_rules(report, roles))
     static = len(rules)
     report = {**report, "exits": list(exit_paths(report, roles))}
-    rules.extend(finite_grammar.ground(report, roles, nouns, flow, data))
+    rules.extend(ground(report, roles, nouns, flow, data))
     initial = {k: f["initial"] for k, f in fields.items()}
     domains, enabled = finite_plan.closure(initial, rules)
     return {
         "story_sha256": report["story_sha256"],
         "initial": initial,
         "roles": roles,
+        "number_token": token,
         "forms": report["grammar"]["forms"],
         "rules": rules,
         "enabled": enabled,

@@ -1,6 +1,7 @@
 """Factored domain closure and joint backward search on finite assignments."""
 
 from collections import defaultdict, deque
+from dataclasses import dataclass
 from functools import cache
 
 from tqdm import tqdm
@@ -45,6 +46,28 @@ def _guard_mask(test):
         return flow.ALL
     bits = _mask(test[1])
     return bits if test[2] else flow.ALL ^ bits
+
+
+@dataclass(frozen=True, slots=True)
+class _Words:
+    """Packed sets for word-valued search variables with arithmetic producers."""
+
+    bits: int
+
+    def __bool__(self):
+        return bool(self.bits)
+
+    def __contains__(self, value):
+        return 0 <= value < flow.SIZE and bool(self.bits & (1 << value))
+
+    def intersection(self, values):
+        """Accept either a packed goal or a finite guard."""
+        bits = values.bits if isinstance(values, _Words) else _mask(frozenset(values))
+        return _Words(self.bits & bits)
+
+    def difference(self, values):
+        """Remove all words excluded by a negative guard."""
+        return _Words(self.bits & ~_mask(values))
 
 
 def matches(value, test):
@@ -143,14 +166,19 @@ class Relation:
                     return None
             else:
                 if key in self.deltas:
-                    values = {(v - self.deltas[key]) % flow.SIZE for v in values}
+                    if isinstance(values, _Words):
+                        values = _Words(flow.rotate(values.bits, -self.deltas[key]))
+                    else:
+                        values = {(v - self.deltas[key]) % flow.SIZE for v in values}
                 before[key] = before.get(key, domains[key]).intersection(values)
         for key, test in self.guards.items():
             before[key] = intersect(before.get(key, domains[key]), test)
         if not all(before.values()):
             return None
         return frozenset(
-            (k, frozenset(v)) for k, v in before.items() if v != domains[k]
+            (k, v if isinstance(v, _Words) else frozenset(v))
+            for k, v in before.items()
+            if v != domains[k]
         )
 
 
@@ -273,19 +301,31 @@ def _choices(index, current):
     for key, values in current:
         writers = index[key]
         candidates.update(writers.get(None, ()))
-        for v in writers.keys() & values:
-            candidates.update(writers[v])
+        for v, rules in writers.items():
+            if v is not None and v in values:
+                candidates.update(rules)
     return sorted(candidates)
 
 
 def search(report, goal, limit):
     """Breadth-first regression with exact duplicate elimination and a work bound."""
-    domains = {k: frozenset(v) for k, v in report["domains"].items()}
     relations = {i: Relation.coerce(report["rules"][i]) for i in report["enabled"]}
+    words = {k for r in relations.values() for k in r.deltas}
+    domains = {
+        k: _Words(_mask(frozenset(v))) if k in words else frozenset(v)
+        for k, v in report["domains"].items()
+    }
     index = _candidates(relations)
     if absent := [k for k, v in goal.items() if v not in domains[k]]:
         return {"status": "outside domains", "fields": absent, "expanded": 0}
-    queue = deque([frozenset((k, frozenset([v])) for k, v in goal.items())])
+    queue = deque(
+        [
+            frozenset(
+                (k, _Words(1 << v) if k in words else frozenset([v]))
+                for k, v in goal.items()
+            )
+        ]
+    )
     seen = {queue[0]: None}
     with tqdm(desc="regression", unit="state") as progress:
         while queue and progress.n < limit:

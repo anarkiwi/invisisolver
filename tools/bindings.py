@@ -162,3 +162,21 @@ def parse(index, command):
                 "indirect": indirect,
                 "direction": direction,
             }
+
+
+def parse_number(index, command, token):
+    """Bind one unsigned decimal argument through the parser's dictionary token."""
+    if not token or token not in index.nouns:
+        return
+    words = command.strip().removesuffix(".").split()
+    positions = [i for i, w in enumerate(words) if w.isascii() and w.isdecimal()]
+    if len(positions) != 1:
+        return
+    pos = positions[0]
+    digits = words[pos].lstrip("0") or "0"
+    if len(digits) > 5 or int(digits) > 65535:
+        return
+    words[pos] = token
+    for match in parse(index, " ".join(words)):
+        if any(match[role] in index.nouns[token] for role in ("direct", "indirect")):
+            yield {**match, "number": int(digits)}

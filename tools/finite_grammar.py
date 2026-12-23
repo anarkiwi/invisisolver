@@ -1,10 +1,58 @@
 """Ground unary object effects and directional exits using static grammar evidence."""
 
-from collections import defaultdict
+from collections import defaultdict, namedtuple
+from itertools import permutations
 
 from tools import action_model, action_sites, dispatch, domains, finite_plan, invert
 from tools.flow import ALL
 from tools.transition_memory import Memory
+
+
+def decimal_accumulator(fn, value):
+    """Recognize a loop-carried decimal accumulator over ASCII byte loads."""
+    defs = fn["defs"]
+
+    def operands(atom, op):
+        expr = defs.get(str(atom.get("ref")), {})
+        return expr["args"] if expr.get("op") == op else ()
+
+    phi = defs.get(str(value.get("ref")), {})
+    if not isinstance(phi.get("op"), dict) or "phi" not in phi["op"]:
+        return False
+    for incoming in phi["args"]:
+        terms = operands(incoming, "add")
+        for scale, digit in permutations(terms, 2):
+            factors = operands(scale, "mul")
+            diff = operands(digit, "sub")
+            if (
+                value in factors
+                and {"word": 10} in factors
+                and diff
+                and diff[1] == {"word": ord("0")}
+                and operands(diff[0], "byte_at")
+            ):
+                return True
+    return False
+
+
+def number_slots(functions):
+    """Pair a decimal accumulator with the dictionary token stored and returned."""
+    for fn in functions.values():
+        tokens = {
+            e["args"][-1]["word"]
+            for e in fn["effects"]
+            if e["op"] == "store_word" and "word" in e["args"][-1]
+        }
+        if not tokens:
+            continue
+        tokens.intersection_update(
+            edge.get("return", {}).get("word") for edge in fn["exits"].values()
+        )
+        if len(tokens) == 1:
+            token = tokens.pop()
+            for store in action_sites.global_stores(fn).values():
+                if decimal_accumulator(fn, store["args"][0]):
+                    yield f"global:{store['op']['store_global']}", token
 
 
 def table_entries(flow, row, memory):
@@ -79,10 +127,12 @@ def motion_functions(report, source):
     return functions
 
 
-def room_slot(functions, roles, players):
+Motion = namedtuple("Motion", "root move store actor index room")
+
+
+def motion_pairs(functions, roles, players):
     """Infer the room copy from an actor move followed by a store of its input."""
-    candidates = set()
-    for fn in functions.values():
+    for root, fn in functions.items():
         stores = action_sites.global_stores(fn)
         moves_by_pc = {e["pc"]: e["args"] for e in fn["effects"] if e["op"] == "move"}
         if not stores or not moves_by_pc:
@@ -96,8 +146,14 @@ def room_slot(functions, roles, players):
                 slot = obj.get("global", {}).get("slot")
                 if obj.get("word") in players or roles.get(f"global:{slot}") == "actor":
                     if "input" in dest and stores[nxt]["args"] == [dest]:
-                        candidates.add(stores[nxt]["op"]["store_global"])
-    return f"global:{candidates.pop()}" if len(candidates) == 1 else None
+                        yield Motion(
+                            int(root),
+                            pc,
+                            nxt,
+                            obj,
+                            dest["input"],
+                            f"global:{stores[nxt]['op']['store_global']}",
+                        )
 
 
 def moves(report, players, room):
@@ -149,17 +205,6 @@ def instances(site, players, nouns):
                 yield args, write
 
 
-def ground(report, roles, nouns, flow, data):
-    """Retain helper call context when lifting grammar-local schemas."""
-    sites = action_sites.compile_sites(report)
-    players = sorted(
-        (set(actor_values(report, roles, flow, data)) | set(recipients(report, sites)))
-        & set(map(int, report["objects"]))
-    )
-    yield from moves(report, players, room_slot(report["motion"], roles, players))
-    yield from ground_sites(report, sites, players, nouns)
-
-
 def ground_sites(report, sites, players, nouns):
     """Bind grammar sites using a shared actor set."""
     actions = defaultdict(set)
@@ -180,3 +225,16 @@ def ground_sites(report, sites, players, nouns):
                     "actions": sorted(actions[root]),
                     "gaps": site["skipped_guards"],
                 }
+
+
+def literal_moves(fn, helpers, objects):
+    """Resolve only actual object literals at the helper's destination position."""
+    for e in fn["effects"]:
+        if e["op"] != "call":
+            continue
+        target, *args = e["args"]
+        pair = helpers.get(2 * target.get("word", 0))
+        if pair and pair.index < len(args):
+            value = args[pair.index].get("word")
+            if str(value) in objects:
+                yield e["pc"], pair, value
