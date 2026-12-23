@@ -4,6 +4,7 @@ See the [solver tools](tools.md) for `--debug`, `--disasm`, `--probe`, `--compar
 
 ```text
 invisisolver --evaluate SUITE POLICY
+invisisolver --evaluate-planner SUITE POLICY
 invisisolver STORY --navigate GOAL COMMAND_FILE [SEED]
 invisisolver STORY --order GOAL COMMAND_FILE [SEED]
 invisisolver STORY --discover [SEED]

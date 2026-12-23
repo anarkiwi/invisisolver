@@ -33,4 +33,5 @@ RUN black --check tools && pylint tools && pysayme check --behaviour
 COPY --from=rust-test /solver/target/release/invisisolver target/release/
 COPY --from=rust-test /solver/target/*.z3 target/
 COPY tests/study*.json tests/infocom.* tests/
+COPY tests/oracles/ tests/oracles/
 RUN pytest -n auto --cov=tools.study --cov=tools.inventory --cov-fail-under=86

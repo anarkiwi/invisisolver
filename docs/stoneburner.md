@@ -15,6 +15,8 @@ The first policy is the baseline. Stoneburner schedules the remaining pool with 
 
 The runner checks the saved manifest, suite, framework version, executable, story digests and ledger before resuming. Start a fresh study for changed inputs or older archive-based plans. Each run writes a development ledger, frozen plan, suite and per-policy bundles with the complete native [paired study](peers.md) reports. Keep the binary and inputs unchanged during a run. Arm IDs include the executable SHA-256. Cases sharing a story digest count as one sampling unit. A rebuild can change a digest without adding independent evidence.
 
+See [planner evaluation](planning.md) for generated actions, human solution fixtures and separate local, milestone, joint and terminal results.
+
 ## Direct a repair
 
 Stoneburner 0.2.0 can schedule a candidate to recover cases lost by another candidate. List each parent before its child. For example, compare both world projections against exact search.

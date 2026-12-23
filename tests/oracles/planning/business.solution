@@ -1,0 +1,6 @@
+n
+open box
+get card
+@milestone business state=carry(business card)
+get map
+@milestone mailbox all=business state=carry(business card);carry(yellowed piece of paper)

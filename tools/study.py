@@ -5,15 +5,20 @@ import json
 import os
 import re
 import subprocess
+from collections import defaultdict
 from contextlib import closing
 from functools import partial
 from importlib.metadata import version
 from pathlib import Path
+from statistics import fmean
 
 from stoneburner import Repairs, bundle, exact_bundle
 from stoneburner.contract import decode, digest, encode
 from stoneburner.ledger import Ledger
 from tqdm import tqdm
+
+PLANNERS = {"symbolic", "causal", "subgoals"}
+KINDS = {"local", "milestone", "joint", "terminal"}
 
 TRIAGE = {
     "score_gap": "min",
@@ -26,6 +31,69 @@ TRIAGE = {
     "retained": "min",
     "turns": "min",
 }
+
+
+def planner_inputs(cases):
+    """Freeze fixture bytes and the prerequisite graph used for diagnostics."""
+    fixtures = {}
+    targets = {}
+    for case in cases:
+        path = case["fixture"]
+        if path not in fixtures:
+            data = Path(path).read_bytes()
+            fixtures[path] = digest(data)
+            targets[path] = {
+                goal["id"]: goal.get("requires", {})
+                for goal in decode(data)["goals"]
+                if "id" in goal
+            }
+    return {
+        "fixtures": fixtures,
+        "requires": {c["name"]: targets[c["fixture"]][c["target"]] for c in cases},
+    }
+
+
+def study_protocol(args, cases, build, reference):
+    """Only nonlocal goals can qualify an arm or protect work."""
+    victory = args.policies[0].startswith("victory-")
+    planner = args.policies[0] in PLANNERS
+    if any(("kind" in case) != planner for case in cases):
+        raise ValueError("planner policies require a planner suite and vice versa")
+    roles = {
+        "solved": "required",
+        "length": "required",
+        "executed": "required" if args.protect_work else "diagnostic",
+    }
+    adapter, diagnostics = "single-policy/v3", {}
+    if victory:
+        if args.confirm_from or any(case["seed"] != 1 for case in cases):
+            raise ValueError("victory requires development mode and seed 1")
+        adapter, diagnostics = "victory/v1", TRIAGE
+    if planner:
+        if any(c["kind"] not in KINDS for c in cases):
+            raise ValueError("unknown planner goal kind")
+        adapter, diagnostics = "planner/v1", {"states": "min"}
+    roles.update(dict.fromkeys(diagnostics, "diagnostic"))
+    local = {"solved": "diagnostic", "states": "diagnostic"}
+    coordinates = [
+        {"group": case["name"], "key": key, "role": role}
+        for case in cases
+        for key, role in (local if case.get("kind") == "local" else roles).items()
+    ]
+    rules = {
+        "evaluator": build,
+        "baseline": reference,
+        "adapter": adapter,
+        "pystoneburner": version("pystoneburner"),
+        "stoneburner_exact_v1": {"solved": "max", **diagnostics},
+    }
+    if victory or planner:
+        rules["rayon_threads"] = 2
+    if any(c.get("kind") != "local" for c in cases):
+        rules["stoneburner_exact_v1"].update(length="min", executed="min")
+        rules["stoneburner_censored_v1"] = True
+        rules["stoneburner_paired_v1"] = {"length": "solved", "executed": "solved"}
+    return {"protocol": rules, "coordinates": coordinates}
 
 
 def freeze(args):
@@ -43,46 +111,17 @@ def freeze(args):
         build == reference and args.policies[0] in candidates
     ):
         raise ValueError("expected distinct build and policy pairs")
-    roles = {
-        "solved": "required",
-        "length": "required",
-        "executed": "required" if args.protect_work else "diagnostic",
-    }
-    victory = args.policies[0].startswith("victory-")
-    diagnostics = TRIAGE if victory else {}
-    if victory:
-        if args.confirm_from or any(case["seed"] != 1 for case in cases):
-            raise ValueError("victory requires development mode and seed 1")
-        roles.update(dict.fromkeys(diagnostics, "diagnostic"))
     return {
         "project": "invisisolver",
         "scope": "confirmation" if args.confirm_from else "development",
         "budget": len(args.policies) - 1,
-        "protocol": {
-            "evaluator": build,
-            "baseline": reference,
-            "adapter": "victory/v1" if victory else "single-policy/v3",
-            **({"rayon_threads": 2} if victory else {}),
-            "pystoneburner": version("pystoneburner"),
-            "stoneburner_censored_v1": True,
-            "stoneburner_exact_v1": {
-                "solved": "max",
-                "length": "min",
-                "executed": "min",
-                **diagnostics,
-            },
-            "stoneburner_paired_v1": {"length": "solved", "executed": "solved"},
-        },
+        **study_protocol(args, cases, build, reference),
+        **(planner_inputs(cases) if args.policies[0] in PLANNERS else {}),
         "units": sorted(set(stories.values())),
         "stories": stories,
         "cases": cases,
         "policies": args.policies,
         "repairs": args.repair,
-        "coordinates": [
-            {"group": name, "key": key, "role": role}
-            for name in stories
-            for key, role in roles.items()
-        ],
         "gates": ["replay"],
     }
 
@@ -110,6 +149,40 @@ def score(case, story, policy, arm):
     ):
         raise ValueError("inconsistent replay")
     return {"solved": 1, "length": length, "executed": arm["executed"]}
+
+
+def planner_score(case, story, policy, arm):
+    """Validate the replay against a state limit independent of VM executions."""
+    if (arm["story_sha256"], arm["seed"], arm["policy"]) != (
+        story,
+        case["seed"],
+        policy,
+    ):
+        raise ValueError("wrong planner inputs")
+    states, executed = arm["states"], arm["executed"]
+    if not all(
+        isinstance(n, int) and not isinstance(n, bool) for n in (states, executed)
+    ):
+        raise ValueError("invalid planner counters")
+    if not 1 <= states <= case["budget"] or executed < 0:
+        raise ValueError("invalid planner work")
+    commands, length = arm["commands"], arm["verified_length"]
+    if length is None:
+        if arm["stop"] not in {"depth", "budget"} or commands != []:
+            raise ValueError("inconsistent planner miss")
+    elif not isinstance(length, int) or isinstance(length, bool):
+        raise ValueError("invalid planner length")
+    elif (
+        arm["stop"] != "goal"
+        or not isinstance(commands, list)
+        or not all(isinstance(cmd, str) and cmd.strip() for cmd in commands)
+        or not 1 <= length == len(commands) <= case["depth"]
+    ):
+        raise ValueError("inconsistent planner replay")
+    metrics = {"solved": int(length is not None), "states": states}
+    if case["kind"] != "local":
+        metrics.update(length=length, executed=executed)
+    return metrics
 
 
 def victory_score(case, story, policy, arm):
@@ -168,11 +241,22 @@ LITERAL_FIELDS = {
     "length": ("verified_length", "results"),
     "executed": ("stop", "turns", "executed"),
 }
+PLANNER_FIELDS = {
+    "solved": ("stop", "commands"),
+    "length": ("verified_length", "commands"),
+    "executed": ("stop", "executed"),
+    "states": ("stop", "states"),
+}
+ADAPTERS = {
+    "single-policy/v3": (score, LITERAL_FIELDS),
+    "planner/v1": (planner_score, PLANNER_FIELDS),
+    "victory/v1": (victory_score, {}),
+}
 
 
 def export(directory, plan, policies, report):
     """Attach only the relevant native witnesses to each exact comparison."""
-    victory = plan["protocol"]["adapter"] == "victory/v1"
+    scoring, witnesses = ADAPTERS[plan["protocol"]["adapter"]]
 
     measurements = {}
     pointers = {}
@@ -183,22 +267,19 @@ def export(directory, plan, policies, report):
         if case != row["case"]:
             raise ValueError(f"case mismatch for {name}")
         paired = [
-            (victory_score if victory else score)(
-                case, plan["stories"][name], policy, row[side]
-            )
+            scoring(case, plan["stories"][name], policy, row[side])
             for side, policy in zip(("leader", "candidate"), policies, strict=True)
         ]
         measurements[name] = {}
         for key in paired[0]:
-            fields = ("search", "score") if victory else LITERAL_FIELDS[key]
             measurements[name][key] = [arm[key] for arm in paired]
             pointers[name, key] = [
                 f"/native/cases/{index}/{side}/{field}"
                 for side in ("leader", "candidate")
-                for field in fields
+                for field in witnesses.get(key, ("search", "score"))
             ]
     gate = {"key": "replay", "verdict": "pass"}
-    if plan["repairs"]:
+    if plan["repairs"] or "fixtures" in plan:
         gate["witnesses"] = ["/native/proposal", "/measurements"]
     exact_bundle(
         directory,
@@ -213,7 +294,11 @@ def export(directory, plan, policies, report):
 
 def measure(binary, expected, suite, policy, plan):
     """Collect one independently replayed policy without native scoring."""
-    if plan["protocol"]["adapter"] == "victory/v1":
+    protocol = plan["protocol"]
+    env = None
+    if "rayon_threads" in protocol:
+        env = dict(os.environ, RAYON_NUM_THREADS=str(protocol["rayon_threads"]))
+    if protocol["adapter"] == "victory/v1":
         rows = []
         for case in plan["cases"]:
             command = [
@@ -223,15 +308,20 @@ def measure(binary, expected, suite, policy, plan):
                 case["goal"],
                 policy.removeprefix("victory-"),
             ]
-            env = dict(
-                os.environ, RAYON_NUM_THREADS=str(plan["protocol"]["rayon_threads"])
-            )
             report = decode(subprocess.check_output(command, env=env))
             rows.append({"case": case, "result": report})
     else:
-        rows = decode(subprocess.check_output([binary, "--evaluate", suite, policy]))[
+        mode = (
+            "--evaluate-planner"
+            if protocol["adapter"] == "planner/v1"
+            else "--evaluate"
+        )
+        rows = decode(subprocess.check_output([binary, mode, suite, policy], env=env))[
             "cases"
         ]
+        for path, sha in plan.get("fixtures", {}).items():
+            if digest(Path(path).read_bytes()) != sha:
+                raise ValueError(f"fixture changed during study: {path}")
     if digest(binary.read_bytes()) != expected:
         raise ValueError("solver executable changed during study")
     return rows
@@ -327,6 +417,45 @@ def proposals(plan, attempted, book):
     ]
 
 
+def planner_summary(plan, measurements, side):
+    """Weight each story equally and flag failed compositions of solved goals."""
+    by_kind = {}
+    reached = defaultdict(set)
+    missed = []
+    for case in plan["cases"]:
+        name = case["name"]
+        story = plan["stories"][name]
+        counts = by_kind.setdefault(case["kind"], {}).setdefault(
+            story, {"solved": 0, "total": 0}
+        )
+        counts["total"] += 1
+        key = (case["fixture"], tuple(case.get("setup", ())))
+        if measurements[name]["solved"][side]:
+            counts["solved"] += 1
+            reached[key].add(case["target"])
+        elif plan["requires"][name]:
+            missed.append((name, key))
+    gaps = []
+    for name, key in missed:
+        requirements = plan["requires"][name]
+        every = set(requirements.get("all", []))
+        some = set(requirements.get("any", []))
+        if (
+            (every or some)
+            and every <= reached[key]
+            and (not some or some & reached[key])
+        ):
+            gaps.append(name)
+    return {
+        "by_kind": by_kind,
+        "macro": {
+            kind: fmean(c["solved"] / c["total"] for c in stories.values())
+            for kind, stories in by_kind.items()
+        },
+        "dependency_gaps": gaps,
+    }
+
+
 def develop(args, plan, ledger, study):
     """Resume reservations and directed repair history from the ledger."""
     attempted = set()
@@ -355,6 +484,17 @@ def develop(args, plan, ledger, study):
     result = ledger.show(study)
     if book is not None:
         result["repairs"] = book.history
+    if "fixtures" in plan:
+        summaries = result["planner"] = {}
+        for arm, decision in result["arms"].items():
+            if decision["decision"] == "invalid":
+                continue
+            witnesses = ledger.explain(study, arm, gate="replay")["witnesses"]
+            if not summaries:
+                summaries[result["baseline"]] = planner_summary(
+                    plan, witnesses["/measurements"], 0
+                )
+            summaries[arm] = planner_summary(plan, witnesses["/measurements"], 1)
     return result
 
 
@@ -402,7 +542,7 @@ def main(argv=None):
     parser.add_argument(
         "policies",
         nargs="+",
-        help="literal policies or victory-N retained state budgets",
+        help="literal policies, planner policies or victory-N retained state budgets",
     )
     parser.add_argument(
         "--solver", type=Path, default=Path("target/release/invisisolver")
@@ -442,10 +582,12 @@ def main(argv=None):
     if len(args.policies) < 2:
         parser.error("supply a baseline and at least one candidate")
     literal = {"exact", "world", "world-globals", "edges", "globals", "all"}
-    if not set(args.policies) <= literal and not all(
-        re.fullmatch(r"victory-[1-9][0-9]*", p) for p in args.policies
-    ):
-        parser.error("use literal policies or victory-N throughout")
+    if not any(
+        set(args.policies) <= group for group in (literal, PLANNERS)
+    ) and not all(re.fullmatch(r"victory-[1-9][0-9]*", p) for p in args.policies):
+        parser.error(
+            "use literal, planner (causal, subgoals, symbolic) or victory-N throughout"
+        )
     children = set()
     for parent, child in args.repair:
         if (

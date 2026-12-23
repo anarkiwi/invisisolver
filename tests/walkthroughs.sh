@@ -26,7 +26,7 @@ perl -0777 -ne 's/\s+/ /g; while(/#(\d+) ([A-Z0-9, -]+?)(?= #| [A-Z][a-z]| \()/g
 
 measure_path() {
     local seed=${4:-1}
-    { cat "${5:-$3}"; printf '\n@goal %s\n' "$2"; } >"$3.solution"
+    { cat "${5:-$3}"; printf '\n@terminal completion %s\n' "$2"; } >"$3.solution"
     "$solver" "../$1.z3" --goal-oracles "$3.solution" "$seed" "$3" >"$3.goals.json"
     "$solver" "../$1.z3" --check-goals "$3.goals.json" "$3" >"$3.check.json"
     "$solver" "../$1.z3" --oracle "$2" "$3" "${4:-1}" >"$3.json"
@@ -36,6 +36,7 @@ measure_path zork1 'in=painting:trophy case' painting
 measure_path zork2 'room=Riddle Room' ride
 measure_path zork3 'you exit the puzzle' puzzle
 measure_path planetfall 'room=Courtyard' escape
+sed -i "1i @actors" repair_path
 cat >>repair_path <<'SOLUTION'
 @capture reset 6 It says {}.
 iris,press ${reset:0:3} circle
@@ -48,3 +49,4 @@ for ((seed=1;seed<=last;seed++)); do
     /usr/games/dfrotz -m -p -s "$seed" ../suspended.z3 <"win$seed" >"win$seed.log"
     grep -F 'You successfully completed your task' "win$seed.log"
 done
+jq '.goals |= map(select(has("id")))' win1.goals.json | diff - ../../tests/oracles/planning/complete.json

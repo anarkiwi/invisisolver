@@ -247,3 +247,95 @@ fn human_goal_oracles() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+#[ignore = "requires fixtures"]
+fn planning_fixtures() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let source = dir.path().join("source");
+    let path = source.to_str().unwrap();
+    for (story, name) in [
+        ("zork1", "mail"),
+        ("zork1", "garlic"),
+        ("planetfall", "deck"),
+        ("suspended", "robots"),
+    ] {
+        let base = format!("tests/oracles/planning/{name}");
+        let actual = cli(story, &["--goal-oracles", &format!("{base}.solution")])?;
+        assert_eq!(actual, fs::read_to_string(format!("{base}.json"))?);
+    }
+    for bad in [
+        "north\n@milestone x all=x room=North of House",
+        "north\n@milestone x room=North of House\n@milestone x room=North of House",
+        "north\n@actors",
+    ] {
+        fs::write(path, bad)?;
+        assert!(cli("zork1", &["--goal-oracles", path]).is_err());
+    }
+    fs::write(
+        path,
+        "open mailbox\n@milestone access state=open(small mailbox)\nget leaflet\n@terminal done any=access state=carry(leaflet)",
+    )?;
+    let data = cli("zork1", &["--goal-oracles", path])?;
+    let fixture = dir.path().join("fixture");
+    fs::write(&fixture, &data)?;
+    let value: Value = serde_json::from_str(&data)?;
+    let last = value["goals"].as_array().unwrap().last().unwrap();
+    assert_eq!(last["deletion_losses"], json!(["access"]));
+    assert_eq!(last["swap_losses"], json!(["access"]));
+    assert_eq!(last["wait_losses"], json!(["access"]));
+    assert_eq!(last["requires"]["any"], json!(["access"]));
+    fs::write(path, "open mailbox\nget leaflet")?;
+    cli("zork1", &["--check-goals", fixture.to_str().unwrap(), path])?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires fixtures"]
+fn bounded_planner() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let suite = dir.path().join("suite");
+    let evaluate = |cases: Value| -> Result<Value> {
+        fs::write(&suite, cases.to_string())?;
+        let out = Command::new(env!("CARGO_BIN_EXE_invisisolver"))
+            .env("RAYON_NUM_THREADS", "2")
+            .arg("--evaluate-planner")
+            .arg(&suite)
+            .arg("subgoals")
+            .output()?;
+        ensure!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        Ok(serde_json::from_slice(&out.stdout)?)
+    };
+    let cases: Vec<Value> = serde_json::from_slice(&fs::read("tests/study-planning.json")?)?;
+    let get = |name: &str| cases.iter().find(|c| c["name"] == name).unwrap().clone();
+    let mut short = get("leaflet");
+    short["depth"] = json!(1);
+    let mut bounded = get("completion");
+    bounded["budget"] = json!(1);
+    let mut restored = get("restored");
+    restored["generator"] = json!("zil");
+    let result = evaluate(json!([short, bounded, get("leaflet-local"), restored]))?;
+    let rows = &result["cases"];
+    assert_eq!(rows[0]["result"]["stop"], "depth");
+    assert_eq!(rows[1]["result"]["stop"], "budget");
+    assert_eq!(rows[1]["result"]["states"], 1);
+    assert_eq!(rows[2]["result"]["verified_length"], 1);
+    assert_eq!(rows[3]["result"]["verified_length"], 3);
+    for (key, value) in [
+        ("seed", json!(2)),
+        ("setup", json!(["look"])),
+        ("setup", json!(["open mailbox", "take leaflet"])),
+        ("goal", json!("room=Kitchen")),
+        ("kind", json!("joint")),
+        ("target", json!("unknown")),
+    ] {
+        let mut bad = get("leaflet-local");
+        bad[key] = value;
+        assert!(evaluate(json!([bad])).is_err());
+    }
+    Ok(())
+}

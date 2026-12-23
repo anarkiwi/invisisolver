@@ -1,0 +1,37 @@
+{
+  "version": 2,
+  "story_sha256": "39845a4c71ed6fd97be3fec337bc49545c8ac7ddd33547128a94bc53ae6c958f",
+  "seed": 1,
+  "goals": [
+    {
+      "turn": 1,
+      "goal": "room=Front Porch",
+      "required": false
+    },
+    {
+      "id": "business",
+      "prefix_sha256": "2f7bda976bee71130a743a0568b22b570ba0adb21d3e86b679499c70c4daf6f3",
+      "turn": 3,
+      "goal": "state=carry(business card)",
+      "required": false
+    },
+    {
+      "id": "mailbox",
+      "requires": {
+        "all": [
+          "business"
+        ]
+      },
+      "prefix_sha256": "4483dd977b5a750c9ca0c91ffbf7c73dad00d7da68fc43e69b77318c8ac08553",
+      "deletion_losses": [
+        "business"
+      ],
+      "wait_losses": [
+        "business"
+      ],
+      "turn": 4,
+      "goal": "state=carry(business card);carry(yellowed piece of paper)",
+      "required": false
+    }
+  ]
+}

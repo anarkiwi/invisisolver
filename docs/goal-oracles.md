@@ -25,3 +25,5 @@ iris,press ${reset:3:6} circle
 This suffix reads one six-character ASCII alphanumeric value from accumulated game output. The literal prefix and suffix delimit the capture. Missing or ambiguous matches fail. Use `${reset}` for the lowercase value or zero-based half-open slices in commands. Recompile for each seed. The optional commands output is overwritten and can feed `--oracle` or dfrotz.
 
 The compiler also records the first occurrence of each changed status room and uniquely resolvable direct placement. These observations can include autonomous movement. Treat them as candidate probes. Only explicit assertions are required. Without assertions compilation can discover probes, but checking refuses to award a pass. A single demonstration cannot establish necessity or identify victory in an unfamiliar game.
+
+See [planner evaluation](planning.md) for named milestones, dependency probes and version 2 fixtures.

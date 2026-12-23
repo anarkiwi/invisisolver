@@ -1,0 +1,129 @@
+{
+  "version": 2,
+  "story_sha256": "37084966477dff679282de42974b2077156b1bd68fad92a65d4ea94d8eb64d79",
+  "seed": 1,
+  "goals": [
+    {
+      "turn": 1,
+      "goal": "room=North of House",
+      "required": false
+    },
+    {
+      "turn": 1,
+      "goal": "in=cretin:North of House",
+      "required": false
+    },
+    {
+      "turn": 1,
+      "goal": "in=thief:East-West Passage",
+      "required": false
+    },
+    {
+      "turn": 2,
+      "goal": "room=Behind House",
+      "required": false
+    },
+    {
+      "turn": 2,
+      "goal": "in=cretin:Behind House",
+      "required": false
+    },
+    {
+      "turn": 2,
+      "goal": "in=thief:Atlantis Room",
+      "required": false
+    },
+    {
+      "turn": 3,
+      "goal": "in=thief:Twisting Passage",
+      "required": false
+    },
+    {
+      "turn": 4,
+      "goal": "in=cretin:Kitchen",
+      "required": false
+    },
+    {
+      "turn": 4,
+      "goal": "in=thief:Winding Passage",
+      "required": false
+    },
+    {
+      "id": "kitchen",
+      "prefix_sha256": "b477c3a44937c1829006d79d9c499d8f679f62f08cb4d0adb2fcdc7ad28e9304",
+      "turn": 4,
+      "goal": "room=Kitchen",
+      "required": false
+    },
+    {
+      "turn": 5,
+      "goal": "in=thief:Narrow Passage",
+      "required": false
+    },
+    {
+      "turn": 6,
+      "goal": "in=thief:Cold Passage",
+      "required": false
+    },
+    {
+      "turn": 6,
+      "goal": "in=clove of garlic:cretin",
+      "required": false
+    },
+    {
+      "id": "garlic",
+      "requires": {
+        "all": [
+          "kitchen"
+        ]
+      },
+      "prefix_sha256": "4962ef17b75deefb24e5e7b6820f6f0fd51e709bb0412c5dddcdf194803a0213",
+      "deletion_losses": [
+        "kitchen"
+      ],
+      "wait_losses": [
+        "kitchen"
+      ],
+      "swap_losses": [
+        "kitchen"
+      ],
+      "turn": 6,
+      "goal": "state=carry(clove of garlic)",
+      "required": false
+    },
+    {
+      "turn": 9,
+      "goal": "room=West of House",
+      "required": false
+    },
+    {
+      "turn": 9,
+      "goal": "in=cretin:West of House",
+      "required": false
+    },
+    {
+      "id": "home",
+      "requires": {
+        "all": [
+          "garlic"
+        ]
+      },
+      "prefix_sha256": "9ba741613f836b447553cb62dde6f41b94ffac70b9d56587eb74686007786be0",
+      "deletion_losses": [
+        "kitchen",
+        "garlic"
+      ],
+      "wait_losses": [
+        "kitchen",
+        "garlic"
+      ],
+      "swap_losses": [
+        "kitchen",
+        "garlic"
+      ],
+      "turn": 9,
+      "goal": "state=carry(clove of garlic);at(West of House)",
+      "required": false
+    }
+  ]
+}

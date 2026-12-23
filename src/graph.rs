@@ -175,15 +175,55 @@ fn mark_objects(mem: &[u8], live: &mut [bool]) -> Result<()> {
     Ok(())
 }
 
+#[derive(Default)]
+pub struct Work {
+    pub executed: usize,
+    pub states: usize,
+}
+
+#[derive(Debug)]
+pub enum Stop {
+    States,
+    Executions,
+    Depth(usize),
+}
+
+impl std::fmt::Display for Stop {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::States => write!(f, "graph state budget exceeded"),
+            Self::Executions => write!(f, "graph execution budget exceeded"),
+            Self::Depth(depth) => write!(
+                f,
+                "no winning policy within {depth} moves for the modeled commands and outcomes"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for Stop {}
+
+pub struct Options<'a> {
+    pub strong: bool,
+    pub path: Option<&'a str>,
+    pub compact: bool,
+    pub symbolic: bool,
+}
+
 pub fn build(
     search: &mut Search,
     start: &State,
     limit: usize,
-    strong: bool,
-    path: Option<&str>,
-    compact: bool,
-    symbolic: bool,
+    options: Options<'_>,
+    work: &mut Work,
 ) -> Result<Graph> {
+    let Options {
+        strong,
+        path,
+        compact,
+        symbolic,
+    } = options;
+    work.states = 1;
     let mut log = path.map(File::create_new).transpose()?.map(BufWriter::new);
     let export = log.is_some();
     let begin = Instant::now();
@@ -309,6 +349,12 @@ pub fn build(
                             .collect::<Vec<_>>()
                     })
                     .collect::<Vec<_>>();
+                work.executed += results
+                    .iter()
+                    .flatten()
+                    .filter_map(|group| group.as_ref().ok())
+                    .map(Vec::len)
+                    .sum::<usize>();
                 for (mut job, group) in batch.into_iter().zip(results.into_iter().flatten()) {
                     let paths = group?;
                     job.split(&frontier, &paths, &mut pending);
@@ -343,7 +389,7 @@ pub fn build(
                         for run in paths {
                             reused += usize::from(hit);
                             runs += usize::from(!hit);
-                            ensure!(runs <= 1_000_000, "graph execution budget exceeded");
+                            ensure!(runs <= 1_000_000, Stop::Executions);
                             for &a in &run.reads {
                                 if !live[a] {
                                     live[a] = true;
@@ -370,13 +416,11 @@ pub fn build(
                                         joined += 1;
                                         id
                                     } else {
-                                        ensure!(
-                                            states.len() < search.state_limit,
-                                            "graph state budget exceeded"
-                                        );
+                                        ensure!(states.len() < search.state_limit, Stop::States);
                                         let id = states.len() + ROOT;
                                         ids.insert(key, id);
                                         states.push(s.clone());
+                                        work.states = work.states.max(states.len());
                                         id
                                     }
                                 }
@@ -549,7 +593,7 @@ pub fn build(
             eprintln!("causal proposals exhausted, retrying with all generated commands");
             continue 'refine;
         }
-        bail!("no winning policy within {depth} moves for the modeled commands and outcomes")
+        bail!(Stop::Depth(depth))
     }
 }
 

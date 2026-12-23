@@ -1,0 +1,7 @@
+n
+n
+drop telegram
+@milestone telegram state=telegram:front porch
+open gate
+n
+@milestone yard all=telegram state=telegram:front porch;at(front yard)

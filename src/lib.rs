@@ -576,6 +576,26 @@ fn solve(
     seed: u32,
     commands: Vec<String>,
 ) -> Result<Vec<String>> {
+    solve_measured(
+        story,
+        goal,
+        depth,
+        seed,
+        commands,
+        None,
+        &mut graph::Work::default(),
+    )
+}
+
+fn solve_measured(
+    story: &[u8],
+    goal: Goal,
+    depth: usize,
+    seed: u32,
+    commands: Vec<String>,
+    start: Option<State>,
+    work: &mut graph::Work,
+) -> Result<Vec<String>> {
     ensure!(story.len() >= 64 && story[0] == 3, "expected a V3 story");
     let mut mode = Mode::Exact;
     let mut projection = None;
@@ -655,7 +675,13 @@ fn solve(
     };
     let mut live = make();
     let mut expected = make();
-    let mut actual = bootstrap(&mut live, &goal, prefix, true)?;
+    let interactive = start.is_none();
+    let mut actual = if let Some(s) = start {
+        live.resume_prompt(&s);
+        Outcome::Next(s)
+    } else {
+        bootstrap(&mut live, &goal, prefix, true)?
+    };
     let mut predicted = if prefix.is_some() {
         actual.clone()
     } else if graph_mode.is_some() {
@@ -775,10 +801,13 @@ fn solve(
                     &mut search,
                     &state,
                     remaining,
-                    strong,
-                    facts,
-                    compact,
-                    symbolic,
+                    graph::Options {
+                        strong,
+                        path: facts,
+                        compact,
+                        symbolic,
+                    },
+                    work,
                 )?);
             }
             strategy.as_ref().unwrap().command(&state, remaining)?
@@ -800,13 +829,15 @@ fn solve(
             predicted = play(&mut expected, &p, &command, &search.goal, false)?;
             command
         };
-        println!("> {command}");
+        if interactive {
+            println!("> {command}");
+        }
         live.resume_prompt(&state);
         if dependencies.is_some() {
             live.start_trace();
         }
         live.handle_input(command.clone());
-        actual = advance(&mut live, &search.goal, true)?;
+        actual = advance(&mut live, &search.goal, interactive)?;
         route.push(command);
         if let Some(deps) = &mut dependencies {
             let (mem, events) = live.finish_trace();
@@ -835,6 +866,11 @@ fn run(args: &[String]) -> Result<Vec<String>> {
 
 pub fn cli() -> Result<()> {
     let args = env::args().skip(1).collect::<Vec<_>>();
+    if let [flag, manifest, policy] = args.as_slice()
+        && flag == "--evaluate-planner"
+    {
+        return oracle::fixtures::planner::run(manifest, policy);
+    }
     if let [flag, manifest, policy] = args.as_slice()
         && flag == "--evaluate"
     {

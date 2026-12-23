@@ -1,3 +1,4 @@
+pub(crate) mod planner;
 use crate::{Goal, Outcome, State, Vm, World, advance_output, machine, relations::Relations};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -10,14 +11,37 @@ use std::{
 
 #[derive(Deserialize, Serialize)]
 struct Fixture {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    actors: bool,
     version: u32,
     story_sha256: String,
     seed: u32,
     goals: Vec<Checkpoint>,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Requires {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    all: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    any: Vec<String>,
+}
+
+#[derive(Default, Deserialize, Serialize)]
 struct Checkpoint {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    requires: Option<Requires>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    prefix_sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    deletion_losses: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    wait_losses: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    swap_losses: Vec<String>,
     turn: usize,
     goal: String,
     required: bool,
@@ -77,6 +101,7 @@ fn render(mut line: &str, vars: &HashMap<&str, String>) -> Result<String> {
 
 #[derive(Default)]
 struct Replay {
+    actors: bool,
     commands: Vec<String>,
     observations: Vec<Observation>,
     assertions: Vec<Checkpoint>,
@@ -94,6 +119,14 @@ fn replay(story: &[u8], seed: u32, script: &str, compile: bool) -> Result<Replay
             .map(str::trim)
             .filter(|s| !s.is_empty() && !s.starts_with('#')),
     ) {
+        if compile && line == "@actors" {
+            ensure!(
+                run.commands.is_empty() && !run.actors,
+                "place @actors at start"
+            );
+            run.actors = true;
+            continue;
+        }
         if compile && let Some(spec) = line.strip_prefix("@capture ") {
             let (name, pattern) = spec.split_once(' ').context("missing pattern")?;
             ensure!(
@@ -106,11 +139,40 @@ fn replay(story: &[u8], seed: u32, script: &str, compile: bool) -> Result<Replay
             );
             continue;
         }
+        if compile && (line.starts_with("@milestone ") || line.starts_with("@terminal ")) {
+            let mut words = line.splitn(3, ' ');
+            let required = words.next() == Some("@terminal");
+            let id = words.next().unwrap();
+            let mut goal = words.next().context("missing milestone predicate")?;
+            let mut requires = Requires::default();
+            while let Some((word, rest)) = goal.split_once(' ') {
+                if let Some(ids) = word.strip_prefix("all=") {
+                    requires.all.extend(ids.split(',').map(String::from));
+                } else if let Some(ids) = word.strip_prefix("any=") {
+                    requires.any.extend(ids.split(',').map(String::from));
+                } else {
+                    break;
+                }
+                goal = rest;
+            }
+            let deps = !requires.all.is_empty() || !requires.any.is_empty();
+            run.assertions.push(Checkpoint {
+                turn: run.commands.len(),
+                goal: goal.into(),
+                required,
+                id: Some(id.into()),
+                requires: deps.then_some(requires),
+                prefix_sha256: Some(planner::prefix_digest(&run.commands)),
+                ..Default::default()
+            });
+            continue;
+        }
         if compile && let Some(goal) = line.strip_prefix("@goal ") {
             run.assertions.push(Checkpoint {
                 turn: run.commands.len(),
                 goal: goal.into(),
                 required: true,
+                ..Default::default()
             });
             continue;
         }
@@ -135,14 +197,32 @@ fn replay(story: &[u8], seed: u32, script: &str, compile: bool) -> Result<Replay
         };
         run.observations.push(Observation { state, room, text });
     }
-    ensure!(!run.commands.is_empty(), "empty solution");
+    ensure!(!compile || !run.commands.is_empty(), "empty solution");
     Ok(run)
 }
 
-fn predicate(story: &[u8], vm: &Vm, spec: &str) -> Result<impl Fn(&Observation) -> bool + use<>> {
+fn opening(story: &[u8], seed: u32) -> Result<Vm> {
+    let mut vm = machine(story, seed);
+    crate::frotz::configure(&mut vm, seed);
+    ensure!(
+        matches!(
+            crate::advance(&mut vm, &Goal::Pc(usize::MAX), false)?,
+            Outcome::Next(_)
+        ),
+        "expected opening prompt"
+    );
+    Ok(vm)
+}
+
+fn predicate(
+    story: &[u8],
+    vm: &Vm,
+    spec: &str,
+    actors: bool,
+) -> Result<impl Fn(&Observation) -> bool + use<>> {
     let goal = Goal::parse(spec)?;
     let relations = match &goal {
-        Goal::In(s) => Some(Relations::parse(s, story, vm, false)?),
+        Goal::In(s) => Some(Relations::parse(s, story, vm, actors)?),
         Goal::Room(s) if !s.is_empty() => None,
         Goal::Text(_) => None,
         _ => bail!("expected state, room or text goal"),
@@ -170,6 +250,7 @@ fn discover(story: &[u8], vm: &Vm, run: &Replay) -> Result<Vec<Checkpoint>> {
                     goal,
                     turn: i + 1,
                     required: false,
+                    ..Default::default()
                 });
             }
         };
@@ -188,7 +269,7 @@ fn discover(story: &[u8], vm: &Vm, run: &Replay) -> Result<Vec<Checkpoint>> {
                 vm.get_object_name(child.into()),
                 vm.get_object_name(new[4].into())
             );
-            if let Ok(r) = Relations::parse(&spec, story, vm, false)
+            if let Ok(r) = Relations::parse(&spec, story, vm, run.actors)
                 && r.targets == [(child, new[4])]
             {
                 record(format!("in={spec}"));
@@ -210,19 +291,20 @@ pub fn run(story: &[u8], flag: &str, args: &[String]) -> Result<()> {
         };
         let fixture: Fixture = serde_json::from_slice(&fs::read(path)?)?;
         ensure!(
-            fixture.version == 1 && fixture.story_sha256 == story_sha256,
+            matches!(fixture.version, 1 | 2) && fixture.story_sha256 == story_sha256,
             "fixture version or story mismatch"
         );
         ensure!(
             fixture.goals.iter().any(|g| g.required),
             "fixture has no required goals"
         );
+        planner::validate(&fixture.goals)?;
         let run = replay(story, fixture.seed, &fs::read_to_string(candidate)?, false)?;
-        let vm = machine(story, fixture.seed);
+        let vm = opening(story, fixture.seed)?;
         let mut passed = true;
         let mut hits = Vec::new();
         for g in fixture.goals {
-            let matches = predicate(story, &vm, &g.goal)?;
+            let matches = predicate(story, &vm, &g.goal, fixture.actors)?;
             let turn = run
                 .observations
                 .iter()
@@ -242,17 +324,26 @@ pub fn run(story: &[u8], flag: &str, args: &[String]) -> Result<()> {
     };
     ensure!(rest.len() <= 2, "expected SOLUTION [SEED [COMMANDS]]");
     let seed = rest.first().map_or(Ok(1), |s| s.parse())?;
-    let vm = machine(story, seed);
-    let run = replay(story, seed, &fs::read_to_string(path)?, true)?;
+    let vm = opening(story, seed)?;
+    let mut run = replay(story, seed, &fs::read_to_string(path)?, true)?;
     let mut goals = discover(story, &vm, &run)?;
-    for g in run.assertions {
+    planner::validate(&run.assertions)?;
+    let version = if run.assertions.iter().any(|g| g.id.is_some()) {
+        2
+    } else {
+        1
+    };
+    for mut g in std::mem::take(&mut run.assertions) {
         ensure!(
-            g.turn > 0 && predicate(story, &vm, &g.goal)?(&run.observations[g.turn]),
+            g.turn > 0 && predicate(story, &vm, &g.goal, run.actors)?(&run.observations[g.turn]),
             "unmet goal at turn {}: {}",
             g.turn,
             g.goal
         );
-        goals.retain(|other| other.goal != g.goal);
+        if g.id.is_some() {
+            planner::probe(story, seed, &run, &goals, &mut g)?;
+        }
+        goals.retain(|other| other.goal != g.goal || other.id.is_some());
         goals.push(g);
     }
     ensure!(!goals.is_empty(), "no observable goals");
@@ -263,7 +354,8 @@ pub fn run(story: &[u8], flag: &str, args: &[String]) -> Result<()> {
     println!(
         "{}",
         serde_json::to_string_pretty(&Fixture {
-            version: 1,
+            actors: run.actors,
+            version,
             story_sha256,
             seed,
             goals
