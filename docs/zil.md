@@ -18,3 +18,9 @@ Names default to `target/NAME.z3`. The suspended_mac fixture resolves the Mac st
 * Compiler object order and global slots are candidates only when the first property pointer, object links and literal global initializers agree. Without this evidence the comparison withholds compiler symbols. Unique six-character verb and arity pairs link SYNTAX handlers to decoded grammar actions. Compiler bindings take precedence, following aligned call sequences from the entry routine when the argument counts agree. A second lift includes discovered callbacks. These checks reduce ambiguity but cannot prove routine identity.
 * The denominator is explicit SETG, MOVE, REMOVE, FSET, FCLEAR, PUT, PUTB and PUTP sites in top-level ROUTINE bodies. A match needs a distinct effect PC, equal operands after SSA expansion and all modeled COND, AND and OR guard expressions with their polarity. Extra IR guards are allowed. Locals, unsupported expressions and unknown names can yield `unresolved`. Missing function mappings yield `unbound`. Inspect `missing` and `guard_mismatch` for lowering differences, source drift or lost semantics. The audit does not prove execution order, reachability or full equivalence.
 * `events` exposes derived IR rules whose update and effect both matched. The rule itself is additional evidence for inspection. `--strict` requires at least one supported site and all selected sites matched. Whole-archive strict checks also fail on partial files. A scoped check covers only parsed sites in the named routine.
+
+The audit shares the [object inventory and transition representation](model.md)
+with the model tool. It uses the same binary layout, expanded dispatch roots
+and normalized guards. Matched sites record their target and SSA value.
+Source matching remains structural so inferred bounds cannot turn a mismatched
+operation into a source match.

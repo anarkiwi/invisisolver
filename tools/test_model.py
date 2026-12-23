@@ -29,7 +29,7 @@ def test_modular_closure():
             ]
         )
     ]
-    domains.solve(fields, writes, {"12": fn})
+    domains.solve(fields, writes, {"functions": {"12": fn}})
     assert fields["global:0"]["domain"] == [{"step": 2, "residues": [1]}]
     for slot in (1, 2):
         assert fields[f"global:{slot}"]["domain"] == [{"step": 2, "residues": [0]}]
@@ -53,6 +53,12 @@ def test_replay(tmp_path, capsys):
     assert report["fields"]["parent:76"]["changes"] == [[2, 230, 44]]
     assert "sibling:4" in report["fields"]["global:202"]["overlaps"]
     assert report["fields"]["global:202"]["domain"] == [{"step": 1, "residues": [0]}]
+    assert 40173 in {
+        w["pc"] for w in model.focus(report, "attribute:224:24")["transitions"]
+    }
+    assert 40173 not in {
+        w["pc"] for w in model.focus(report, "attribute:230:24")["transitions"]
+    }
     moves = model.focus(report, "parent:76")["transitions"]
     assert any(w["actions"] for w in moves)
     assert model.object_view(report, "230")["name"] == "small mailbox"

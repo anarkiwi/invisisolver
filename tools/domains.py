@@ -1,54 +1,9 @@
-"""Solve unguarded global copy and translation constraints over 16-bit words."""
+"""Reachability of guarded word transfers over the V3 value-flow graph."""
 
-from collections import defaultdict
+from collections import deque
 from math import gcd
-
 import networkx as nx
-from tools.transitions import source
-
-MODULUS = 1 << 16
-
-
-def translation(fn, value):
-    """Recognize source global plus a signed literal displacement."""
-    if "global" in value:
-        return source(fn, value), 0
-    if "ref" in value:
-        expr = fn["defs"][str(value["ref"])]
-        if expr["op"] in ("add", "sub"):
-            left, right = expr["args"]
-            if "word" in left and expr["op"] == "add":
-                left, right = right, left
-            if "global" in left and "word" in right:
-                delta = right["word"] if expr["op"] == "add" else -right["word"]
-                return source(fn, left), (delta + 32768) % MODULUS - 32768
-    return None
-
-
-def constraints(fields, writes, functions):
-    """An unsupported assignment admits every value at its destination."""
-    graph = nx.MultiDiGraph()
-    seeds = defaultdict(set)
-    for key, field in fields.items():
-        if key.startswith("global:"):
-            graph.add_node(key)
-            if field.get("overlaps"):
-                seeds[key].add((1, 0))
-            seeds[key].add((MODULUS, field["initial"]))
-    for row in writes:
-        key = row["target"]
-        if not key.startswith("global:"):
-            continue
-        value = row["value"]
-        if "word" in value:
-            seeds[key].add((MODULUS, value["word"]))
-        elif edge := translation(functions[str(row["routine"])], value):
-            origin, delta = edge
-            graph.add_edge(origin, key, delta=delta)
-            row["translation"] = {"from": origin, "delta": delta}
-        else:
-            seeds[key].add((1, 0))
-    return graph, seeds
+from tools.flow import ALL, SIZE, Flow, Term, rotate
 
 
 def cycle_period(graph, nodes):
@@ -56,51 +11,151 @@ def cycle_period(graph, nodes):
     root = min(nodes)
     offsets = {root: 0}
     for start, end in nx.dfs_edges(graph.subgraph(nodes), root):
-        offsets[end] = offsets[start] + next(iter(graph[start][end].values()))["delta"]
-    period = MODULUS
-    for start, end, delta in graph.edges(nodes, data="delta"):
+        offsets[end] = (
+            offsets[start] + next(iter(graph[start][end].values()))["term"].delta
+        )
+    period = SIZE
+    for start, end, term in graph.edges(nodes, data="term"):
         if end in nodes:
-            period = gcd(period, offsets[start] + delta - offsets[end])
+            if term.mask != ALL:
+                return None
+            period = gcd(period, offsets[start] + term.delta - offsets[end])
     return period, offsets
 
 
-def minimal(classes):
-    """Discard cosets contained in a coarser class of the same power-of-two ring."""
-    groups = defaultdict(set)
-    for step, residue in sorted(classes):
-        if not any(residue % k in values for k, values in groups.items()):
-            groups[step].add(residue)
-    return groups
+def closure(bits, delta, mask):
+    """Double accepted path lengths to cover every repetition of a self edge."""
+    while delta % SIZE and mask:
+        more = rotate(bits, delta) & mask
+        if not more & ~bits:
+            break
+        bits |= more
+        mask &= rotate(mask, delta)
+        delta *= 2
+    return bits
 
 
-def solve(fields, writes, functions):
-    """Close global value sets over the condensation DAG."""
-    graph, seeds = constraints(fields, writes, functions)
+def guarded(flow, nodes):
+    """Close a component containing guarded edges with a monotone worklist."""
+    queue = deque(nodes)
+    queued = set(nodes)
+    while queue:
+        key = queue.popleft()
+        queued.remove(key)
+        for _, end, term in flow.graph.out_edges(key, data="term"):
+            if end not in nodes:
+                continue
+            bits = flow.values[end]
+            more = (
+                closure(bits, term.delta, term.mask)
+                if end == key
+                else term.apply(flow.values)
+            )
+            if more & ~bits:
+                flow.values[end] |= more
+                if end not in queued:
+                    queued.add(end)
+                    queue.append(end)
+
+
+def propagate_flow(flow):
+    """Close each strongly connected component before pushing its outgoing edges."""
+    graph = flow.graph
+    for node in graph:
+        if node not in flow.values and not graph.in_degree(node):
+            flow.values[node] = ALL
     dag = nx.condensation(graph)
     for component in nx.topological_sort(dag):
         nodes = dag.nodes[component]["members"]
-        period, offsets = cycle_period(graph, nodes)
-        groups = minimal(
-            (gcd(step, period), (value - offsets[key]) % gcd(step, period))
-            for key in nodes
-            for step, value in seeds[key]
-        )
-        for key in nodes:
-            domain = [
-                {
-                    "step": step,
-                    "residues": sorted((r + offsets[key]) % step for r in values),
-                }
-                for step, values in groups.items()
-            ]
-            fields[key]["domain"] = domain
-            for _, end, delta in graph.out_edges(key, data="delta"):
-                if end not in nodes:
-                    seeds[end].update(
-                        (row["step"], v + delta)
-                        for row in domain
-                        for v in row["residues"]
-                    )
+        first = next(iter(nodes))
+        if len(nodes) > 1 or graph.has_edge(first, first):
+            cycle = cycle_period(graph, nodes)
+            if cycle:
+                period, offsets = cycle
+                bits = 0
+                for key in nodes:
+                    bits |= rotate(flow.values[key], -offsets[key])
+                bits = closure(bits, period, ALL)
+                for key in nodes:
+                    flow.values[key] = rotate(bits, offsets[key])
+            else:
+                guarded(flow, nodes)
+        for _, end, term in graph.edges(nodes, data="term"):
+            if end not in nodes:
+                flow.values[end] |= term.apply(flow.values)
+
+
+def members(bits):
+    """Enumerate the set bits in increasing order."""
+    while bits:
+        low = bits & -bits
+        yield low.bit_length() - 1
+        bits ^= low
+
+
+def domain(bits):
+    """Factor out the shortest repeating power-of-two period."""
+    step = SIZE
+    while step > 1 and bits.bit_length() > step // 2:
+        half = bits >> (step // 2)
+        if bits != (half << (step // 2)) | half:
+            break
+        step //= 2
+        bits = half
+    starts = bits & ~(bits << 1)
+    if starts.bit_count() * 2 < min(bits.bit_count(), step - bits.bit_count()):
+        ends = bits & ~(bits >> 1)
+        return [
+            {
+                "step": step,
+                "ranges": [
+                    [a, b] for a, b in zip(members(starts), members(ends), strict=True)
+                ],
+            }
+        ]
+    if step > 1 and bits.bit_count() > step // 2:
+        return [{"step": step, "excluded": list(members(((1 << step) - 1) ^ bits))}]
+    return [{"step": step, "residues": list(members(bits))}]
+
+
+def contains(rows, value):
+    """Test a compact union of modular value classes."""
+    for row in rows:
+        remainder = value % row["step"]
+        if "ranges" in row:
+            if any(lo <= remainder <= hi for lo, hi in row["ranges"]):
+                return True
+        elif "excluded" in row:
+            if remainder not in row["excluded"]:
+                return True
+        elif remainder in row["residues"]:
+            return True
+    return False
+
+
+def solve(fields, writes, ir):
+    """Return flow facts for queries after solving global and call constraints."""
+    flow = Flow(ir)
+    for key, field in fields.items():
+        if key.startswith("global:"):
+            flow.add(
+                key,
+                Term(
+                    None, mask=ALL if field.get("overlaps") else 1 << field["initial"]
+                ),
+            )
+    for row in writes:
+        routine = flow.routines[str(row["routine"])]
+        term = routine.transfer(row["value"], row.get("pc"))
+        if row["target"].startswith("global:"):
+            flow.add(row["target"], term)
+            if term.node and term.node.startswith("global:"):
+                row["translation"] = {"from": term.node, "delta": term.delta}
+    propagate_flow(flow)
+    for key, field in fields.items():
+        if key.startswith("global:"):
+            field["domain"] = domain(flow.values[key])
+    return flow
 
 
 def violations(fields):
@@ -108,7 +163,5 @@ def violations(fields):
     for key, field in fields.items():
         if "domain" in field:
             for turn, _, value in field.get("changes", []):
-                if not any(
-                    value % row["step"] in row["residues"] for row in field["domain"]
-                ):
+                if not contains(field["domain"], value):
                     yield {"turn": turn, "key": key, "value": value}

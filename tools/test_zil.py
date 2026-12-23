@@ -6,7 +6,7 @@ from zipfile import ZipFile
 
 import pytest
 
-from tools import zil
+from tools import dispatch, zil
 from tools.zil_ablation import milestones
 
 SOURCE = """
@@ -28,41 +28,42 @@ START::
 
 
 def story():
-    """One object, one global, entry at byte 120."""
-    data = bytearray(160)
+    """One object, 240 globals, entry at byte 640."""
+    data = bytearray(700)
     data[0] = 3
-    data[7] = 121
-    data[11] = 16
-    data[13] = 100
-    data[86] = 87
+    data[6:8] = (641).to_bytes(2, "big")
+    data[10:16] = bytes.fromhex("0040 0090 0280")
+    data[134] = 135
     return data
 
 
 def program():
     """Model the add, conditional removal and a callback."""
-    age = {"global": {"slot": 0, "at": 121}}
+    age = {"global": {"slot": 0, "at": 641}}
     return {
         "story_sha256": hashlib.sha256(story()).hexdigest(),
+        "opaque": {},
         "grammar": {
-            "forms": [{"routine": 120, "arity": 0, "templates": [{"verb": 5}]}],
+            "directions": {},
+            "forms": [{"routine": 640, "arity": 0, "templates": [{"verb": 5}]}],
             "verbs": {"5": ["go"]},
         },
         "functions": {
-            "120": {
+            "640": {
                 "defs": {
-                    "1": {"op": "add", "args": [age, {"word": 1}]},
-                    "2": {"op": "zero", "args": [age]},
+                    "1": {"pc": 641, "op": "add", "args": [age, {"word": 1}]},
+                    "2": {"pc": 647, "op": "zero", "args": [age]},
                 },
                 "effects": [
-                    {"op": {"store_global": 0}, "pc": 122, "args": [{"ref": 1}]},
-                    {"op": "remove", "pc": 130, "args": [{"word": 1}]},
-                    {"op": "call", "pc": 135, "args": [{"word": 70}, {"word": 75}]},
+                    {"op": {"store_global": 0}, "pc": 642, "args": [{"ref": 1}]},
+                    {"op": "remove", "pc": 650, "args": [{"word": 1}]},
+                    {"op": "call", "pc": 655, "args": [{"word": 330}, {"word": 335}]},
                 ],
-                "tests": {"127": {"value": {"ref": 2}}},
-                "guards": {"130": [[127, False]]},
+                "tests": {"647": {"value": {"ref": 2}}},
+                "guards": {"650": [[647, False]]},
             }
         },
-        "event_rules": [{"effect": 130, "update": 122}],
+        "event_rules": [{"effect": 650, "update": 642}],
     }
 
 
@@ -75,16 +76,24 @@ def test_cli(tmp_path, monkeypatch, capsys):
         z.writestr("demo.zil", SOURCE + '<OBJECT BROKEN (DESC "test")')
         z.writestr("demo.zap", ZAP)
     monkeypatch.setattr(zil.Cache, "resolve", lambda *_: archive)
-    monkeypatch.setattr(
-        zil.subprocess, "check_output", lambda args: json.dumps(program())
-    )
+    calls = []
+
+    def lift(args):
+        calls.append(args)
+        return json.dumps(program())
+
+    monkeypatch.setattr(dispatch.subprocess, "check_output", lift)
     args = ["planetfall", "--story", str(path), "--strict"]
     assert zil.main(args) == 1
     report = json.loads(capsys.readouterr().out)
+    assert "--routine=280" in calls[0]
+    assert {"--routine=294", "--routine=29e"} <= set(calls[1])
+    assert [site["target"] for site in report["sites"]] == ["global:0", "parent:1"]
+    assert report["sites"][1]["value"] == {"word": 0}
     assert report["partial_files"] == {"demo.zil": 7}
-    assert report["bindings"] == {"GO": 120, "RUN": 140, "TICK": 150}
+    assert report["bindings"] == {"GO": 640, "RUN": 660, "TICK": 670}
     assert report["summary"] == {"matched": 2}
-    assert report["events"] == [{"effect": 130, "update": 122}]
+    assert report["events"] == [{"effect": 650, "update": 642}]
     assert zil.main(args + ["--only", "go"]) == 0
 
 
@@ -92,11 +101,11 @@ def test_differences():
     """Guard polarity, wrong slots and aliases cannot pass by opcode alone."""
     units = {"file": zil.PARSER.parse(SOURCE)}
     ir = program()
-    function = ir["functions"]["120"]
-    function["guards"]["130"][0][1] = True
+    function = ir["functions"]["640"]
+    function["guards"]["650"][0][1] = True
     function["defs"]["1"]["args"][1]["word"] = 2
     bound = zil.grammar_bindings(units, ir)
-    assert bound == {"GO": 120}
+    assert bound == {"GO": 640}
     result = zil.compare(units, ir, bound, ({"AGE": 0}, {"BOX": 1}))
     assert result["summary"] == {"missing": 1, "guard_mismatch": 1}
     assert zil.compare(units, ir, bound, ({}, {}))["summary"] == {"unresolved": 2}
@@ -107,12 +116,12 @@ def test_differences():
 def test_layout():
     """Reject conflicting links, values, call targets and ambiguous verbs."""
     data = story()
-    assert zil.symbols("", data)[2]
-    data[82] = 1
-    assert zil.symbols(ZAP, data)[2] == "object links differ"
-    data[82] = 0
-    data[101] = 1
-    assert zil.symbols(ZAP, data)[2] == "global initializers differ"
+    assert zil.symbols("", zil.inventory(data))[2]
+    data[130] = 1
+    assert zil.symbols(ZAP, zil.inventory(data))[2] == "object links differ"
+    data[130] = 0
+    data[145] = 1
+    assert zil.symbols(ZAP, zil.inventory(data))[2] == "global initializers differ"
     with pytest.raises(ValueError, match="conflicting"):
         zil.addresses(ZAP.replace("RUN,TICK", "RUN,RUN"), data, program())
     assert zil.unique([("x", 1), ("x", 2)]) == {}

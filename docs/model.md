@@ -63,19 +63,42 @@ and captures resolved. Turn zero is boot. A trace may add routines to the model.
   roots are found. These are candidate bindings. `exits` retains directional
   properties, including blocked directions, doors, routines and flag tests.
 
-## Global value sets
+## Guarded value sets
 
-For each `global:SLOT`, a domain is a union of modular classes. A word belongs
-if its remainder modulo any row's `step` is among that row's `residues`.
-Step 65536 lists individual values. Step 1 admits every word.
+Version 2 uses the same set encoding for global `domain`, the computed
+`value_domain` of a write and its target `bounds`. A set is the union of its
+rows. To test a word, take its unsigned remainder modulo each row's `step`.
+A row either lists allowed `residues`, inclusive `ranges` or the `excluded`
+remainders. For example, step 4 and residues [2] match 2, 6, 10 and every
+subsequent word with those low bits. Use `tools.domains.contains` for queries.
 
-The model takes the closure of initial values, literal assignments, copies
-and constant translations under 16-bit wrapping. For each strongly connected
-component it computes relative offsets and the greatest common divisor of
-cycle displacements and 65536. This covers arbitrary repetitions without
-stepping through every counter value. Offset classes flow to downstream
-components. An unsupported assignment or overlapping global admits every word.
-The calculation ignores guards and execution order. Opaque code, dynamic
+Each key of `bounds` is a zero-based position in the target after the field
+kind. Position 0 in `attribute:*:7` is the receiver. Position 1 in
+`array:90:*:2` is the index. An omitted bound or value domain leaves the word
+unrestricted. The full transition list preserves all sites. `--field` filters
+the list by these bounds and includes physical aliases and tree relinking.
+`--object` lists matching instruction PCs under `possible_writes`. Selector
+indexes and `candidates` remain broad evidence. `stats.bounded_targets` counts
+symbolic sites with at least one inferred restriction, including exclusions.
+
+The analysis propagates values through direct calls, argument defaults, return
+values, SSA joins, copies and constant translations under 16-bit wrapping.
+Each formal and return joins all direct calling contexts. External entry points
+admit unknown arguments. V3 locals beyond the three available arguments start
+at their header defaults. Indirect results and unsupported expressions remain
+open. Overlapping storage widens the affected global slots.
+
+Dominating comparisons against literal words filter the corresponding use.
+These include equality, zero and signed order tests with either polarity.
+Global reads must share a memory version for the restriction to carry across
+instructions. A join uses the guards of its incoming predecessor. Independent
+operand bounds can still admit infeasible combinations.
+
+The solver processes strongly connected components in dependency order.
+Unguarded cycles use the greatest common divisor of cycle displacements and
+65536. Guarded components propagate word sets until stable. For a counter
+loop, doubling the number of consecutive guarded steps avoids simulating each
+increment. The analysis omits general execution order. Opaque code, dynamic
 memory writes, input buffers and unobserved dispatch can escape the model.
 Use `stats.domain_violations` to find observed global changes outside the
 computed sets. Never prune solver states from this diagnostic alone.

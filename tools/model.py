@@ -6,7 +6,8 @@ import json
 from pathlib import Path
 
 from tools.dispatch import expand
-from tools.domains import solve, violations
+from tools.domains import solve, violations, domain, contains
+from tools.flow import ALL
 from tools.transitions import LINKS, enrich, accesses
 from tools.world import inventory
 
@@ -119,6 +120,57 @@ def action_index(ir):
     return actions
 
 
+def specialize(row, flow):
+    """Annotate guarded writes without discarding their original selectors."""
+    routine = flow.routines[str(row["routine"])]
+
+    def possible(atom):
+        term = routine.transfer(atom, row["pc"])
+        if term.node and term.node not in flow.values:
+            return ALL
+        return term.apply(flow.values)
+
+    if "word" not in row["value"]:
+        bits = possible(row["value"])
+        if bits != ALL:
+            row["value_domain"] = domain(bits)
+    kind, *parts = row["target"].split(":")
+    if "*" not in parts:
+        return
+    if kind == "table":
+        base, idx = (possible(arg) for arg in row["args"][:2])
+        if base.bit_count() == idx.bit_count() == 1:
+            address = (
+                base.bit_length() - 1 + int(parts[1]) * (idx.bit_length() - 1)
+            ) % 65536
+            row["bounds"] = {"0": domain(1 << address)}
+        return
+    for i, part in enumerate(parts):
+        if part == "*":
+            bits = possible(row["args"][i])
+            if bits != ALL:
+                row.setdefault("bounds", {})[str(i)] = domain(bits)
+
+
+def affects(row, keys):
+    """Match an indirect selector and its argument restrictions to storage."""
+    if row["target"] in keys:
+        return True
+    kind, *pattern = row["target"].split(":")
+    for key in keys:
+        family, *args = key.split(":")
+        if family in LINKS and family + ":*" in row.get("relinks", []):
+            return True
+        if family != kind or "*" not in pattern:
+            continue
+        if all(p in ("*", a) for p, a in zip(pattern, args, strict=True)) and all(
+            contains(bounds, int(args[int(i)]))
+            for i, bounds in row.get("bounds", {}).items()
+        ):
+            return True
+    return False
+
+
 def build(story, fields, ir):
     """Combine initial storage, access indexes, SSA and runtime witnesses."""
     writes, access, copies = accesses(ir)
@@ -127,12 +179,14 @@ def build(story, fields, ir):
         row["actions"] = sorted(actions[row["pc"]])
     materialize(fields, access, story)
     overlaps(fields)
+    flow = solve(fields, writes, ir)
+    for row in writes:
+        specialize(row, flow)
     enrich(fields, access, copies, len(ir["objects"]))
     trace = ir.get("trace", {})
     observe(fields, trace)
-    solve(fields, writes, ir["functions"])
     return {
-        "version": 1,
+        "version": 2,
         "story_sha256": ir["story_sha256"],
         "objects": ir["objects"],
         "stats": {
@@ -140,6 +194,7 @@ def build(story, fields, ir):
             "fields": Counter(k.split(":")[0] for k in fields),
             "transitions": len(writes),
             "symbolic_targets": sum(w["target"] not in fields for w in writes),
+            "bounded_targets": sum("bounds" in w for w in writes),
             "domain_violations": list(violations(fields)),
             "observed_fields": sum("changes" in f for f in fields.values()),
         },
@@ -163,15 +218,12 @@ def build(story, fields, ir):
 def focus(model, key):
     """Find potential writes, including symbolic targets and physical aliases."""
     field = model["fields"][key]
-    targets = {key, *field.get("overlaps", [])}
+    keys = {key, *field.get("overlaps", [])}
+    targets = set(keys)
     targets.update(
         s for k in list(targets) for s in model["fields"][k].get("selectors", [])
     )
-    writes = [
-        w
-        for w in model["transitions"]
-        if w["target"] in targets or targets.intersection(w.get("relinks", []))
-    ]
+    writes = [w for w in model["transitions"] if affects(w, keys)]
     return {
         "field": key,
         "storage": field,
@@ -207,6 +259,7 @@ def object_view(report, number):
         },
         "exits": [row for row in report["exits"] if str(row["object"]) == number],
         "direct": [w for w in report["transitions"] if w["target"] in keys],
+        "possible_writes": [w["pc"] for w in report["transitions"] if affects(w, keys)],
         "indirect": {name: report["selectors"][name] for name in sorted(selectors)},
     }
 

@@ -3,16 +3,17 @@
 import argparse
 from collections import Counter, defaultdict
 from dataclasses import dataclass
-import hashlib
 import json
 from pathlib import Path
 import re
-import subprocess
 from zipfile import ZipFile
 
 from fixturecache import Cache, Manifest
 from lark import Lark, Transformer, UnexpectedInput
 from tqdm import tqdm
+from tools.dispatch import expand
+from tools.transitions import transition
+from tools.world import inventory
 from tools.zil_ablation import ablate
 
 
@@ -111,28 +112,23 @@ def word(data, offset):
     return int.from_bytes(data[offset : offset + 2], "big")
 
 
-def symbols(zap, story):
+def symbols(zap, fields):
     """Check compiler object links and literal globals against V3 memory."""
     rows = [s.split(",") for s in re.findall(r"\.OBJECT\s+(\S+)", zap)]
     objects = {row[0]: i for i, row in enumerate(rows, 1)}
-    base = word(story, 10) + 62
-    if (
-        not rows
-        or len(objects) != len(rows)
-        or word(story, base + 7) != base + 9 * len(rows)
-    ):
+    count = sum(key.startswith("parent:") for key in fields)
+    if not rows or len(objects) != len(rows) or count != len(rows):
         return {}, {}, "object count or layout unavailable"
-    for i, row in enumerate(rows):
-        offset = base + 9 * i + 4
-        if [objects.get(x, 0 if x == "0" else None) for x in row[3:6]] != list(
-            story[offset : offset + 3]
-        ):
+    for i, row in enumerate(rows, 1):
+        if [objects.get(x, 0 if x == "0" else None) for x in row[3:6]] != [
+            fields[f"{link}:{i}"]["initial"] for link in ("parent", "sibling", "child")
+        ]:
             return {}, {}, "object links differ"
     slots = {}
     for i, (name, value) in enumerate(re.findall(r"\.GVAR\s+([^\s=]+)=([^\s]+)", zap)):
-        if (
+        if f"global:{i}" not in fields or (
             re.fullmatch("-?[0-9]+", value)
-            and word(story, word(story, 12) + 2 * i) != int(value) % 65536
+            and fields[f"global:{i}"]["initial"] != int(value) % 65536
         ):
             return {}, {}, "global initializers differ"
         slots[name] = i
@@ -281,13 +277,19 @@ def match(node, guards, bindings, function, used):
             or expected != [lifted(x, function) for x in effect["args"]]
         ):
             continue
+        update = transition(function, effect)
         actual = [
-            (lifted(function["tests"][str(t)]["value"], function), truth)
-            for t, truth in function["guards"].get(str(pc), [])
+            (lifted(guard["value"], function), guard["nonzero"])
+            for guard in update["guards"]
         ]
         if all(pair in actual for pair in required):
             used.add(pc)
-            return {"status": "matched", "pc": pc}
+            return {
+                "status": "matched",
+                "pc": pc,
+                "target": update["target"],
+                "value": update["value"],
+            }
         status = "guard_mismatch"
     return {"status": status}
 
@@ -381,37 +383,27 @@ def grammar_bindings(units, ir):
     )
 
 
-def lift(solver, story, roots):
-    """Request only static roots from the independent Rust lifter."""
-    args = [
-        solver,
-        story,
-        "--ir",
-        "--handlers",
-        *(f"--routine={pc:x}" for pc in sorted(roots)),
-    ]
-    return json.loads(subprocess.check_output(args))
+def handlers(solver, path, story, fields, zap):
+    """Expand dispatch targets and any additional verified compiler roots."""
+    options = ["--handlers"]
+    ir, roots = expand(solver, path, story, fields, options)
+    compiler = {}
+    if zap and "entry" in roots.get(word(story, 6) - 1, ()):
+        compiler = addresses(zap, story, ir)
+        extra = set(compiler.values()) - set(map(int, ir["functions"]))
+        if extra:
+            options.extend(f"--routine={pc:x}" for pc in sorted(extra))
+            ir, _ = expand(solver, path, story, fields, options)
+    return ir, compiler
 
 
 def audit(solver, path, units, zap, only):
     """Cross-check compiler metadata before following procedure pointers."""
     story = path.read_bytes()
-    if story[0] != 3:
-        raise ValueError("expected a V3 story")
-    slots, constants, issue = symbols(zap, story)
-    roots = set()
-    if not issue and word(story, 6) > 0 and story[word(story, 6) - 1] == 0:
-        roots.add(word(story, 6) - 1)
-    ir = lift(solver, path, roots)
-    bound = grammar_bindings(units, ir)
-    if roots:
-        compiler = addresses(zap, story, ir)
-        bound.update(compiler)
-        extra = set(compiler.values()) - set(map(int, ir["functions"]))
-        if extra:
-            ir = lift(solver, path, roots | extra)
-    if ir["story_sha256"] != hashlib.sha256(story).hexdigest():
-        raise ValueError("IR story mismatch")
+    fields = inventory(story)
+    slots, constants, issue = symbols(zap, fields)
+    ir, compiler = handlers(solver, path, story, fields, "" if issue else zap)
+    bound = grammar_bindings(units, ir) | compiler
     report = compare(units, ir, bound, (slots, constants), only)
     report.update(
         story_sha256=ir["story_sha256"],
