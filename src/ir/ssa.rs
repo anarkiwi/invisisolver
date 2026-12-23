@@ -51,6 +51,8 @@ pub(super) enum Op {
     Move,
     Remove,
     StoreGlobal(u8),
+    IndexedGlobal,
+    StoreIndexedGlobal,
     StoreWord,
     StoreByte,
     StoreProperty,
@@ -180,7 +182,7 @@ impl Function {
         self.effects.push(Expr { pc, op, args });
         Result(pc)
     }
-    pub(super) fn lower(&mut self, i: &Instruction, f: &mut Frame) -> Result<Edge> {
+    pub(super) fn lower(&mut self, i: &Instruction, f: &mut Frame, indexed: bool) -> Result<Edge> {
         let pc = i.addr;
         let mut args = i
             .operands
@@ -215,6 +217,12 @@ impl Function {
             VAR_232 => {
                 f.values.push(args[0]);
                 return Ok(Edge::Pc(i.next));
+            }
+            OP1_142 if indexed && dis::literal(&i.operands[0]).is_none() => {
+                self.def(pc, IndexedGlobal, args)
+            }
+            OP2_13 if indexed && dis::literal(&i.operands[0]).is_none() => {
+                self.emit(pc, StoreIndexedGlobal, args)
             }
             OP2_4 | OP2_5 | OP1_133 | OP1_134 | OP2_13 | OP1_142 | VAR_233 => {
                 let Word(var) = args[0] else {
@@ -334,7 +342,10 @@ impl Function {
 }
 
 // Live stack slots form a suffix. Dead words below it can differ at joins.
-fn required_stack(code: &BTreeMap<usize, Instruction>) -> Result<BTreeMap<usize, usize>> {
+fn required_stack(
+    code: &BTreeMap<usize, Instruction>,
+    indexed: bool,
+) -> Result<BTreeMap<usize, usize>> {
     let mut pred = BTreeMap::<usize, Vec<usize>>::new();
     let mut need = BTreeMap::new();
     let mut work = VecDeque::new();
@@ -356,7 +367,10 @@ fn required_stack(code: &BTreeMap<usize, Instruction>) -> Result<BTreeMap<usize,
         let peek = matches!(
             i.opcode,
             OP2_4 | OP2_5 | OP1_133 | OP1_134 | OP2_13 | OP1_142 | VAR_233
-        ) && dis::literal(&i.operands[0]).is_none_or(|v| v as u8 == 0);
+        ) && dis::literal(&i.operands[0])
+            .map_or(!indexed || !matches!(i.opcode, OP1_142 | OP2_13), |v| {
+                v as u8 == 0
+            });
         let pushes = usize::from(i.store == Some(0) || i.opcode == VAR_232);
         let live = dis::edges(i).map(|to| need[&to]).max().unwrap_or(0);
         let required = pops + live.saturating_sub(pushes).max(usize::from(peek));
@@ -376,6 +390,10 @@ fn required_stack(code: &BTreeMap<usize, Instruction>) -> Result<BTreeMap<usize,
 
 impl Function {
     pub fn lift(vm: &Vm, story: &[u8], base: usize) -> Result<Self> {
+        Self::lift_paths(vm, story, base, false)
+    }
+
+    pub(super) fn lift_paths(vm: &Vm, story: &[u8], base: usize, indexed: bool) -> Result<Self> {
         let routine = Routine::decode(vm, story, base, &mut Vec::new());
         let entry = dis::entry_pc(story, base);
         let defaults = story[base + 1..entry]
@@ -389,7 +407,7 @@ impl Function {
             defaults,
             ..Default::default()
         };
-        let live = required_stack(&routine.code)?;
+        let live = required_stack(&routine.code, indexed)?;
         let mut inputs = BTreeMap::<usize, usize>::from([(entry, 1)]);
         for i in routine.code.values() {
             for to in dis::edges(i) {
@@ -442,7 +460,7 @@ impl Function {
                 ir.blocks.entry(first).or_default().push(pc);
                 let i = &routine.code[&pc];
                 let exit = ir
-                    .lower(i, &mut frame)
+                    .lower(i, &mut frame, indexed)
                     .with_context(|| format!("instruction {pc}"))?;
                 if let Edge::Pc(dest) = exit
                     && i.branch.is_none()

@@ -22,10 +22,9 @@ def _inputs(fn, atom):
                 pending.extend(expr["args"])
 
 
-def parser_roles(functions, roles):
-    """Recognize the dispatcher storing action, direct and indirect arguments."""
-    slots = set()
-    for fn in functions.values():
+def dispatchers(functions, roles):
+    """Find routines storing the direct and indirect arguments in parser slots."""
+    for root, fn in functions.items():
         stores = defaultdict(set)
         for effect in fn["effects"]:
             op = effect["op"]
@@ -36,7 +35,13 @@ def parser_roles(functions, roles):
             any(roles.get(s) == name for s in stores[n])
             for n, name in [(1, "direct"), (2, "indirect")]
         ):
-            slots.update(stores[0])
+            for slot in stores[0]:
+                yield root, slot
+
+
+def parser_roles(functions, roles):
+    """Recognize the dispatcher storing action, direct and indirect arguments."""
+    slots = {slot for _, slot in dispatchers(functions, roles)}
     result = {
         f"global:{s}": name
         for s, name in roles.items()

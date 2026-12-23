@@ -103,6 +103,7 @@ fn predict(vm: &Vm, i: &mut Instruction, ir: &mut ssa::Function) -> Option<Predi
             locals: 0,
             values: Vec::new(),
         },
+        false,
     )
     .ok()?;
     let [effect] = ir.effects.as_slice() else {
@@ -429,6 +430,7 @@ pub(super) fn collect(
     seed: u32,
     commands: &[String],
     forks: Option<&[String]>,
+    prompt_bytes: bool,
 ) -> Result<Trace> {
     ensure!(story.len() >= 64 && story[0] == 3, "expected V3 story");
     let new_vm = || {
@@ -449,6 +451,7 @@ pub(super) fn collect(
     let mut main = Recorder::default();
     let start = Instant::now();
     let dynamic = usize::from(word(story, 14));
+    let mut previous = prompt_bytes.then(|| story[..dynamic].to_vec());
     for (turn, command) in std::iter::once(None)
         .chain(commands.iter().map(Some))
         .enumerate()
@@ -465,6 +468,22 @@ pub(super) fn collect(
             turn == commands.len() || prompt,
             "story ended at turn {turn}"
         );
+        if let Some(prev) = previous.as_mut() {
+            let updates = prev
+                .iter_mut()
+                .zip(vm.debug_memory())
+                .enumerate()
+                .filter_map(|(offset, (a, b))| {
+                    if a == b {
+                        return None;
+                    }
+                    *a = *b;
+                    Some((offset, *b))
+                })
+                .collect::<Vec<_>>();
+            main.turns[turn]["bytes"] = json!(updates);
+            main.turns[turn]["rng"] = json!(vm.options.rand_seed);
+        }
         let instructions = main.instructions
             + branch
                 .as_ref()
@@ -518,7 +537,7 @@ mod tests {
         commands.extend(vec!["wait".to_string(); 7]);
         commands.extend(["w".to_string(), "get into webbing".to_string()]);
         commands.extend(vec!["wait".to_string(); 9]);
-        let trace = collect(&story, 1, &commands, None)?;
+        let trace = collect(&story, 1, &commands, None, false)?;
         let report = &trace.report;
         assert_eq!(report["checks"]["mismatches"], json!([]));
         assert!(report["checks"]["verified"]["insert_obj"].as_u64().unwrap() > 0);
@@ -577,7 +596,7 @@ mod tests {
         story[helper..helper + 16].copy_from_slice(&[
             0, 0x0e, 102, 52, 0x99, 102, 0x0e, 102, 240, 0x0b, 102, 29, 0x0b, 102, 29, 0xb0,
         ]);
-        let trace = collect(&story, 1, &[], None)?;
+        let trace = collect(&story, 1, &[], None, false)?;
         let turn = &trace.report["turns"][0];
         assert_eq!(trace.report["checks"]["mismatches"], json!([]));
         let writes = turn["writes"].as_array().unwrap();
@@ -630,9 +649,9 @@ mod tests {
         let story = std::fs::read("target/planetfall.z3")?;
         let commands = vec!["wait".to_owned(); 8];
         let probes = vec!["get card".to_owned(); 8];
-        assert!(collect(&story, 1, &commands, Some(&probes[..7])).is_err());
-        let baseline = collect(&story, 1, &commands, None)?;
-        let mut paired = collect(&story, 1, &commands, Some(&probes))?;
+        assert!(collect(&story, 1, &commands, Some(&probes[..7]), false).is_err());
+        let baseline = collect(&story, 1, &commands, None, false)?;
+        let mut paired = collect(&story, 1, &commands, Some(&probes), false)?;
         let fields = paired.report.as_object_mut().unwrap();
         let checks = fields.remove("fork_checks").unwrap();
         assert_eq!(checks["mismatches"], json!([]));
@@ -647,11 +666,11 @@ mod tests {
     fn counter_expiry() -> Result<()> {
         let story = std::fs::read("target/counter.z3")?;
         let commands = vec!["wait".to_owned(); 9];
-        let trace = collect(&story, 1, &commands[..8], None)?;
+        let trace = collect(&story, 1, &commands[..8], None, false)?;
         let checks = &trace.report["checks"];
         assert_eq!(checks["verified"]["inc_chk"], 8);
         assert_eq!(checks["mismatches"], json!([]));
-        assert!(collect(&story, 1, &commands, None).is_err());
+        assert!(collect(&story, 1, &commands, None, false).is_err());
         Ok(())
     }
 }

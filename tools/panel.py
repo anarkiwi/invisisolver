@@ -13,7 +13,7 @@ from tools.routes import append_move, route, topology
 from tools.world import inventory
 
 
-def trace_report(solver, story, seed, commands, forks_path=None):
+def trace_report(solver, story, seed, commands, options=()):
     """Verify the mainline trace while optionally recording isolated probes."""
     with NamedTemporaryFile(dir=story.parent, mode="w", encoding="utf8") as stream:
         stream.writelines(f"{cmd}\n" for cmd in commands)
@@ -27,7 +27,7 @@ def trace_report(solver, story, seed, commands, forks_path=None):
                     "--trace-only",
                     f"--seed={seed}",
                     f"--trace={stream.name}",
-                    *([f"--forks={forks_path}"] if forks_path is not None else []),
+                    *options,
                 ],
                 stderr=subprocess.PIPE,
             )

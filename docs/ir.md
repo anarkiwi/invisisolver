@@ -170,3 +170,9 @@ arbitrary timers, multiple coordinated actors or all possible schedules.
 See [ZIL source audits](zil.md) for fixture-based checks of state changes and guards.
 
 See the [object and transition inventory](model.md) for field domains, guarded writes and dispatch recovery.
+
+## Command paths
+
+Use `--ir --handlers --paths` to export functions, opaque routines and object names for [command composition](composition.md). This view skips summary analysis and retains computed variable loads and stores. The concrete evaluator supports selectors for globals only.
+
+Use `--ir --trace=FILE --trace-only --prompt-bytes` to record private prompt state. Apply each turn's byte pairs in order, starting with the story image and boot record. Each record includes the generator's initial seed, state, period and index. Use the preceding record for a command prediction. These records contain story data.

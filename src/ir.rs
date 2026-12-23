@@ -150,7 +150,7 @@ fn program(
     story: &[u8],
     roots: &[usize],
     observed: &Calls,
-    verbose: bool,
+    view: Option<View>,
 ) -> Result<(Program, BTreeMap<usize, String>)> {
     let mut functions = BTreeMap::new();
 
@@ -169,7 +169,7 @@ fn program(
                         .is_some_and(|&n| n <= 15 && base + 1 + 2 * usize::from(n) < story.len()),
                 "invalid routine at {base:#x}"
             );
-            match Function::lift(vm, story, base) {
+            match Function::lift_paths(vm, story, base, view == Some(View::Paths)) {
                 Ok(function) => {
                     let s = summary(&function, observed);
                     pending.extend(s.calls.values().flatten().copied().filter(|&pc| pc != 0));
@@ -181,7 +181,7 @@ fn program(
                 }
             }
             let done = functions.len() + opaque.len();
-            if verbose && (done.is_power_of_two() || pending.is_empty()) {
+            if view.is_some() && (done.is_power_of_two() || pending.is_empty()) {
                 eprintln!(
                     "ir {done} routines, {} pending, {:.1} routines/s",
                     pending.len(),
@@ -262,6 +262,7 @@ fn summarize(
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum View {
     Full,
+    Paths,
     Trace,
     Stats,
     Explain(usize),
@@ -276,8 +277,13 @@ fn analyze(
     view: View,
     trace: &Value,
 ) -> Result<Value> {
-    let (functions, opaque) = program(vm, story, roots, observed, true)?;
+    let (functions, opaque) = program(vm, story, roots, observed, Some(view))?;
     match view {
+        View::Paths => {
+            return Ok(
+                json!({"functions":functions,"opaque":opaque,"objects":object_names(vm,story)?}),
+            );
+        }
         View::Explain(pc) => {
             return Ok(json!({"explanation":report::explain(&functions,pc,trace)?}));
         }
@@ -307,30 +313,39 @@ fn analyze(
         .flat_map(|(base, f)| events::rules(*base, f))
         .collect::<Vec<_>>();
     let mut result = json!({"event_rules":event_rules,"stats":stats,"memory":memory,"operators":operators,"functions":functions,"summaries":summaries,"opaque":opaque});
-    if let Ok(world) = World::read(story) {
-        result["objects"] = json!(
-            (1..=world.objects.len() / 9)
-                .map(|id| (id, vm.get_object_name(id as u16)))
-                .collect::<BTreeMap<_, _>>()
-        );
+    if let Ok(names) = object_names(vm, story) {
+        result["objects"] = names;
     }
     Ok(result)
+}
+
+fn object_names(vm: &Vm, story: &[u8]) -> Result<Value> {
+    let world = World::read(story)?;
+    Ok(json!(
+        (1..=world.objects.len() / 9)
+            .map(|id| (id, vm.get_object_name(id as u16)))
+            .collect::<BTreeMap<_, _>>()
+    ))
 }
 
 pub fn run(story: &[u8], args: &[String]) -> Result<()> {
     let mut roots = BTreeSet::new();
     let mut path = None;
     let mut forks = None;
+    let mut prompt_bytes = false;
     let mut seed = 1;
     let mut handlers = false;
     let mut view = View::Full;
     for arg in args {
-        if matches!(arg.as_str(), "--stats" | "--dot" | "--trace-only")
-            || arg.starts_with("--explain=")
+        if matches!(
+            arg.as_str(),
+            "--stats" | "--dot" | "--trace-only" | "--paths"
+        ) || arg.starts_with("--explain=")
         {
             ensure!(view == View::Full, "choose only one IR view");
             view = match arg.as_str() {
                 "--stats" => View::Stats,
+                "--paths" => View::Paths,
                 "--trace-only" => View::Trace,
                 "--dot" => View::Dot,
                 _ => View::Explain(usize::from_str_radix(
@@ -344,6 +359,8 @@ pub fn run(story: &[u8], args: &[String]) -> Result<()> {
             roots.insert(usize::from_str_radix(hex.trim_start_matches("0x"), 16)?);
         } else if let Some(p) = arg.strip_prefix("--trace=") {
             ensure!(path.replace(p).is_none(), "one trace file");
+        } else if arg == "--prompt-bytes" {
+            prompt_bytes = true;
         } else if let Some(p) = arg.strip_prefix("--forks=") {
             ensure!(forks.replace(p).is_none(), "one fork file");
         } else if let Some(value) = arg.strip_prefix("--seed=") {
@@ -357,6 +374,10 @@ pub fn run(story: &[u8], args: &[String]) -> Result<()> {
     ensure!(
         view != View::Dot || (!roots.is_empty() && !handlers && path.is_none()),
         "DOT requires explicit routines only"
+    );
+    ensure!(
+        !prompt_bytes || view == View::Trace,
+        "--prompt-bytes requires --trace-only"
     );
     ensure!(
         forks.is_none() || view == View::Trace,
@@ -377,7 +398,7 @@ pub fn run(story: &[u8], args: &[String]) -> Result<()> {
                 .copied()
                 .filter(|&r| r != 0),
         );
-        if view == View::Full {
+        if matches!(view, View::Full | View::Paths) {
             report["grammar"] = syntax::report(&t, vm.entries().len());
         }
     }
@@ -393,7 +414,13 @@ pub fn run(story: &[u8], args: &[String]) -> Result<()> {
         };
         let commands = read(path)?;
         let alternatives = forks.map(read).transpose()?;
-        let trace = trace::collect(story, seed, &commands, alternatives.as_deref())?;
+        let trace = trace::collect(
+            story,
+            seed,
+            &commands,
+            alternatives.as_deref(),
+            prompt_bytes,
+        )?;
         report["trace"] = trace.report;
         if view == View::Trace {
             println!("{report}");
@@ -520,7 +547,7 @@ mod tests {
             0, 0x4a, 16, 4, 0x40, 0xb2, 0x80, 0, 0xe0, 0x2f, hi, lo, 16, 0, 0xb8,
         ]);
         let vm = machine(&story, 1);
-        let (functions, opaque) = program(&vm, &story, &[base], &Calls::new(), false)?;
+        let (functions, opaque) = program(&vm, &story, &[base], &Calls::new(), None)?;
         assert!(opaque.is_empty(), "{opaque:?}");
         let rules = writers(&functions, base, true);
         assert_eq!(

@@ -14,7 +14,7 @@ def paired(solver, story, seed, commands, alternates):
     with NamedTemporaryFile(dir=story.parent, mode="w", encoding="utf8") as stream:
         stream.writelines(f"{cmd}\n" for cmd in alternates)
         stream.flush()
-        trace = trace_report(solver, story, seed, commands, stream.name)
+        trace = trace_report(solver, story, seed, commands, [f"--forks={stream.name}"])
     probes = trace["forks"]
     if (
         trace["fork_checks"]["mismatches"]
