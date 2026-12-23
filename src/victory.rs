@@ -621,6 +621,8 @@ mod tests {
         let quiet = step(&loud, "echo")?;
         assert_eq!(crate::parent(&step(&quiet, "get bar")?.memory, bar), player);
         assert!(!generator.commands(&quiet).iter().any(|c| c == "echo"));
+        assert_eq!(generator.with_prompt_words(&loud, vec![]), ["echo"]);
+        assert!(generator.with_prompt_words(&quiet, vec![]).is_empty());
         assert_eq!(rules.context(&loud), rules.context(&quiet));
         let initial = World::read(&start.memory)?;
         let mut index = crate::Novelty::new(false);

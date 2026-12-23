@@ -243,6 +243,11 @@ impl Generator {
         if let Some(a) = &self.actors {
             actions.extend(a.actions(&state.memory));
         }
+        actions.extend_from_slice(&self.actions);
+        self.with_prompt_words(state, actions)
+    }
+
+    fn with_prompt_words(&self, state: &State, mut actions: Vec<String>) -> Vec<String> {
         if let Some(words) = self.prompt_words.get(&state.pc) {
             for word in words {
                 if !actions.contains(word) {
@@ -250,7 +255,6 @@ impl Generator {
                 }
             }
         }
-        actions.extend_from_slice(&self.actions);
         actions
     }
 }
@@ -314,6 +318,9 @@ impl Search {
         mut work: Option<&mut study::Work>,
     ) -> Result<Option<Vec<String>>> {
         let reduced = if self.mode == Mode::Iterated && mode == Mode::WidthTwo {
+            for word in self.generator.prompt_words.values().flatten() {
+                learned.remove(word);
+            }
             learned.extend(self.generator.actions.iter().cloned());
             if let Some(g) = &self.generator.grammar {
                 learned.extend(g.directions().cloned());
@@ -365,7 +372,7 @@ impl Search {
             let rules = objective.as_ref().map(|o| o.rules.clone());
             let mut edges = frontier.iter().enumerate().flat_map(|(id, state)| {
                 let mut actions = if let Some(known) = &reduced {
-                    known.clone()
+                    self.generator.with_prompt_words(state, known.clone())
                 } else {
                     self.generator.commands(state)
                 };
@@ -813,7 +820,7 @@ fn solve(
 fn run(args: &[String]) -> Result<Vec<String>> {
     ensure!(
         args.len() >= 3,
-        "usage: invisisolver STORY GOAL DEPTH [SEED [--world[=FILE]|--world-globals|--iw|--iw1|--iw2|--graph|--strong] [--compact|--symbolic|--causal] [--states=N] [--from=FILE] [--facts=FILE] [--zil|--explore|--actors] [--deps] [--frotz] [COMMAND ...]]"
+        "usage: invisisolver STORY GOAL DEPTH [SEED [--world[=FILE]|--world-globals|--iw|--iw1|--iw2|--graph|--strong] [--compact|--symbolic|--causal] [--states=N] [--from=FILE] [--facts=FILE] [--zil|--explore|--actors] [--prompt-words=ENDING] [--deps] [--frotz] [COMMAND ...]]"
     );
     solve(
         &fs::read(&args[0])?,
