@@ -110,3 +110,5 @@ python -m tools.model target/planetfall.z3 >target/planetfall-model.json
 jq '.transitions[] | select(.requires | index("global:216")) |
     {routine, pc, target, guards, actions}' target/planetfall-model.json
 ```
+
+[Relational queries](relations.md) use Z3 to check joint field goals and regress them through bounded sequences of lifted routines.

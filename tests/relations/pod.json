@@ -1,0 +1,6 @@
+{
+  "story_sha256": "94add8ed336846aad0130cd3db08a83f6e38f0a2180412b25432b6cfb8ccf80e",
+  "actions": [{"routine": 31524, "through": 32363}],
+  "watch": ["global:216", "global:0", "parent:52"],
+  "goal": {"parent:214": 167, "parent:150": 167}
+}

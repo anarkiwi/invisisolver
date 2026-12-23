@@ -34,4 +34,5 @@ COPY --from=rust-test /solver/target/release/invisisolver target/release/
 COPY --from=rust-test /solver/target/*.z3 target/
 COPY tests/study*.json tests/infocom.* tests/zil.toml tests/
 COPY tests/oracles/ tests/oracles/
-RUN pytest -n auto --dist=worksteal --cov=tools.study --cov=tools.inventory --cov=tools.zil --cov=tools.zil_ablation --cov=tools.model --cov=tools.world --cov=tools.transitions --cov=tools.domains --cov=tools.flow --cov=tools.dispatch --cov-fail-under=86
+COPY tests/relations/ tests/relations/
+RUN pytest -n auto --dist=worksteal --cov=tools.study --cov=tools.inventory --cov=tools.zil --cov=tools.zil_ablation --cov=tools.model --cov=tools.world --cov=tools.transitions --cov=tools.domains --cov=tools.flow --cov=tools.dispatch --cov=tools.symbolic --cov=tools.symbolic_memory --cov=tools.relations --cov-fail-under=86
