@@ -3,3 +3,8 @@
 /vm/Cargo.lock
 /.worktrees/
 /.deps/
+__pycache__/
+.pytest_cache/
+.coverage*
+/build/
+/.cache/
