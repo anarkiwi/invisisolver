@@ -18,7 +18,7 @@ from stoneburner import (
 )
 from tqdm import tqdm
 
-from tools import repair_study
+from tools import panel, repair_study
 from tools.endings import PANEL, PLANET, ZORK
 from tools.suspended import DIGEST
 
@@ -33,6 +33,18 @@ ENDINGS = {
     "zork3": ("completed your quest in ZORK.", "Your potential is 7 of a possible 7"),
 }
 METRICS = {"solved": "max", "length": "min", "probes": "min", "identical": "max"}
+
+
+def metrics(args):
+    """Keep lexical identity as a diagnostic for object-equivalent plans."""
+    if args.objects:
+        return {
+            "solved": "max",
+            "length": "min",
+            "probes": "min",
+            "same_objects": "max",
+        }
+    return METRICS
 
 
 def inputs(root, game):
@@ -52,6 +64,8 @@ def freeze(args, cases):
         Path(repair_study.__file__),
         *(p for pair in fixtures.values() for p in pair),
     }
+    if args.objects:
+        files.add(Path(panel.__file__))
     if args.plans:
         files.update(args.plans / f"{game}.json" for game in ENDINGS)
         files.add(args.plans / "audit.json")
@@ -59,8 +73,8 @@ def freeze(args, cases):
     stories = {
         name: hashes[str(fixtures[game][0])] for name, (game, _) in cases.items()
     }
-    paired = dict.fromkeys(("length", "probes", "identical"), "solved")
-    plan = exact_plan(cases, METRICS, paired=paired, censored=True)
+    paired = dict.fromkeys(metrics(args).keys() - {"solved"}, "solved")
+    plan = exact_plan(cases, metrics(args), paired=paired, censored=True)
     plan.update(
         project="invisisolver",
         scope="development",
@@ -102,6 +116,12 @@ def run_plan(solver, fixtures, case, plans, hashes):
     return row
 
 
+def object_digest(solver, story, seed, commands):
+    """Hash ordered prompt object deltas including boot from the pinned story."""
+    turns = panel.replay_trace(solver, story, seed, commands)
+    return sha256(encode([turn["objects"] for turn in turns])).hexdigest()
+
+
 def measure(args, plan, solver, case, candidate=False):
     """Treat rejected reports and failed replays as unsolved with a diagnostic."""
     game, seed = case
@@ -141,6 +161,9 @@ def measure(args, plan, solver, case, candidate=False):
             "length": len(commands),
             "probes": probes,
             "commands_sha256": sha256(encode(commands)).hexdigest(),
+            "objects_sha256": (
+                object_digest(solver, story, seed, commands) if args.objects else None
+            ),
             "plan_stats": row.get("plan_stats"),
         }
     except (subprocess.SubprocessError, ValueError, KeyError, TypeError) as exc:
@@ -165,6 +188,12 @@ def compare(args, plan, cases):
             bool(before["solved"])
             and before["commands_sha256"] == after.get("commands_sha256")
         )
+        if args.objects:
+            before["same_objects"] = before["solved"]
+            after["same_objects"] = int(
+                bool(before["solved"])
+                and before["objects_sha256"] == after.get("objects_sha256")
+            )
         return before, after
 
     with ThreadPoolExecutor(max_workers=2) as pool:
@@ -189,13 +218,15 @@ def summarize(cases, before, after):
                 "probes": [0, 0],
             },
         )
+        if "same_objects" in b:
+            row["same_objects"] = row.get("same_objects", 0) + b["same_objects"]
         row["cases"] += 1
         row["identical"] += b["identical"]
         row["matched_work"] += int(bool(b["solved"]) and b["probes"] == a["probes"])
         for index, r in enumerate((a, b)):
             for key in ("solved", "length", "probes"):
                 row[key][index] += r[key] or 0
-        if not b["identical"] or a["probes"] != b["probes"]:
+        if not b.get("same_objects", b["identical"]) or a["probes"] != b["probes"]:
             errors[name] = [a, b]
     return {"summary": summary, "differences": errors}
 
@@ -231,10 +262,10 @@ def score(args):
                 plan,
                 base,
                 arm,
-                pair_rows(before, after, METRICS),
+                pair_rows(before, after, metrics(args)),
                 [gate],
                 {"before": before, "after": after, "report": summary},
-                witnesses=native_witnesses(cases, METRICS),
+                witnesses=native_witnesses(cases, metrics(args)),
             )
             ledger.ingest(args.study / arm, token=lease["token"])
         result = ledger.show(study)
@@ -253,6 +284,7 @@ def main(argv=None):
         "--solver", type=Path, default=Path("target/release/invisisolver")
     )
     parser.add_argument("--plans", type=Path)
+    parser.add_argument("--objects", action="store_true")
     parser.add_argument("--target", type=Path, default=Path("target"))
     parser.add_argument("--vm", type=Path, default=Path("/usr/games/dfrotz"))
     parser.add_argument("--seeds", type=int, default=100)

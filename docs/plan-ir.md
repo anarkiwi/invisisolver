@@ -103,3 +103,42 @@ python -m tools.plan_study target/travel-study \
   --solver target/release/invisisolver --plans target/travel >target/travel-study.json
 jq '{arms,summary,differences}' target/travel-study.json
 ```
+
+## Resolve ambiguous travel with object changes
+
+Pass `--effects` to [the route compiler](../tools/route_ir.py) to add the following passes. They consume the same seed 1 demonstration. The generated plans remain optional.
+
+1. Group directions with the same source, destination, door and global condition. Prefer the shortest parser word and break ties alphabetically. A group describes one candidate transition. A direction can still trigger different game code, so replay must verify the choice.
+2. [Regress arrival effects](../tools/route_effects.py) from the object state at the start of the following action. Intersect nonempty attribute sets written on arrival to find a shared room flag. Skip this pass unless exactly one bit survives. For each unresolved interval, require visits to rooms newly marked at its end and forbid arrivals in rooms still unmarked. Skip intervals that clear previously observed flags.
+3. For Suspended, use the active robot after each guided input. Look backward from its next guided order and track only that robot's parent writes. Require movement on the starting turn and no movement on the next addressed turn. For a `go to` order, render the resulting destination from object labels and vocabulary. Preserve whether the command explicitly addressed a robot. The game handles the robot's travel between orders.
+
+The backward search stores the current room and the set of required visits still outstanding at each distance from the endpoint. Every incoming edge satisfies the visit to its destination. Drop states with more outstanding visits than remaining turns and merge equal states, counting paths up to two. Emit a path only if the starting room with no remaining obligations has exactly one solution. Intermediate room order is withheld. The final object state comes from the demonstration and can include incidental changes that the next action does not require.
+
+| Story | Positions left after static pass | Positions left with effects | Total regenerated |
+| --- | ---: | ---: | ---: |
+| Planetfall | 204 | 170 | 101 |
+| Suspended | 66 | 52 | 14 |
+| Zork I | 291 | 189 | 204 |
+| Zork II | 211 | 135 | 119 |
+| Zork III | 202 | 149 | 76 |
+| Total | 974 | 695 | 514 |
+
+Of 86 ambiguous spans, parallel exits explain 68 spans covering 198 positions. Arrival effects resolve another 13 covering 67 positions. The 14 generated robot orders are counted separately. The audit's actor duration counts movement turns, while each order replaces one guide position.
+
+Five unresolved spans cover 33 positions. In Zork I the arrival model excludes the observed path at offset 131, flags clear at 167 and multiple paths remain at 191. In Zork II the journeys at 53 and 60 produce no new visit flags. These offsets refer to the parsed guides. Missing static edges and repeated intervals also retain their references.
+
+### Verify effects and wins
+
+```sh
+umask 077
+python -m tools.route_ir target/travel-effects --effects
+python -m tools.plan_study target/effect-study \
+  --baseline-solver target/release/invisisolver \
+  --solver target/release/invisisolver --plans target/travel-effects --objects \
+  >target/effect-study.json
+jq '{arms,summary,differences}' target/effect-study.json
+```
+
+By default the study protects exact command sequences. With `--objects` it protects equality of the ordered object changes from boot and every subsequent prompt, including intermediate moves. It still reports exact command matches under `identical`. The comparison covers object changes, command counts, probes and independent dfrotz ending checks. Globals, parser output and hidden interpreter state can differ. The study excludes compilation and verification work from the solver probe counts.
+
+On the five development stories with seeds 1–100, the generated plans won all 500 cases and matched the embedded plans' object changes, command counts and probes in every case. Every command sequence differed in at least one word. Stoneburner retained the candidate under the object comparison. The common solver binary came from revision `43ae354`. These results establish reuse across seeds for the same stories, with demonstrated endpoints and schedules still supplied.

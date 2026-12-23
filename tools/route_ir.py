@@ -7,26 +7,14 @@ from pathlib import Path
 
 from tqdm import tqdm
 
-from tools import model, plan_study, world
+from tools import model, panel, plan_study, route_effects, world
 
 
 def recover(edges, start, end, duration):
-    """Keep one predecessor per layer and room, saturating path counts at two."""
-    layers = [{start: (1, None)}]
-    for _ in range(duration):
-        layer = {}
-        for room, (count, _) in layers[-1].items():
-            for dest, cmd in edges.get(room, ()):
-                layer[dest] = (2 if dest in layer else count, (room, cmd))
-        layers.append(layer)
-    count = layers[-1].get(end, (0,))[0]
-    if count != 1:
-        return "ambiguous" if count else "disconnected", []
-    result = []
-    for layer in reversed(layers[1:]):
-        end, cmd = layer[end][1]
-        result.append(cmd)
-    return "unique", result[::-1]
+    """Resolve a timed path without imposing any room effects."""
+    return route_effects.regress(
+        edges, {"start": start, "end": end, "duration": duration}
+    )
 
 
 def segments(row, directions, edges):
@@ -51,15 +39,21 @@ def segments(row, directions, edges):
     return spans
 
 
-def topology(fields, directions):
+def topology(fields, directions, group=False):
     """Preserve parallel exits and prefer compass abbreviations over aliases."""
     compass = set("n s e w ne nw se sw u d".split())
     edges = defaultdict(set)
+    parallel = defaultdict(list)
     for edge in model.exits(fields, directions):
         if edge.get("to"):
             names = edge["directions"]
             cmd = next((name for name in names if name in compass), names[0])
-            edges[edge["object"]].add((edge["to"], cmd))
+            key = (edge["object"], edge["to"], edge.get("door"), edge.get("condition"))
+            parallel[key].append(cmd)
+    for (src, dest, _, _), commands in parallel.items():
+        if group:
+            commands = [min(commands, key=lambda word: (len(word), word))]
+        edges[src].update((dest, cmd) for cmd in commands)
     return edges
 
 
@@ -118,16 +112,15 @@ def rewrite(value, changes):
     return result
 
 
-def generate(solver, root, game, output):
+def generate(solver, root, game, output, effects=False):
     """Compile once on seed one. No later seed or replay participates in selection."""
     story, guide = plan_study.inputs(root, game)
     base = [solver, story, "--" + game, guide]
     plan = json.loads(plan_study.invoke([*base, "--show-plan"]))
     row = json.loads(plan_study.invoke([*base, "1"]))
     ir = json.loads(plan_study.invoke([solver, story, "--ir", "--handlers"]))
-    directions = ir["grammar"]["directions"]
-    edges = topology(world.inventory(story.read_bytes()), directions)
-    changes, report = replacements(edges, segments(row, directions, edges))
+    turns = panel.replay_trace(solver, story, 1, row["commands"]) if effects else None
+    changes, report = compile_routes(story.read_bytes(), ir, row, turns)
     path = output / (game + ".json")
     path.write_text(json.dumps(rewrite(plan, changes)), encoding="utf8")
     return {
@@ -135,6 +128,30 @@ def generate(solver, root, game, output):
         "retained": row["plan_stats"]["retained_commands"] - len(changes),
         "spans": report,
     }
+
+
+def compile_routes(data, ir, row, turns):
+    """Separate timed paths, guarded exit aliases and observed object effects."""
+    directions = ir["grammar"]["directions"]
+    fields = world.inventory(data)
+    edges = topology(fields, directions)
+    spans = segments(row, directions, edges)
+    changes, report = replacements(edges, spans)
+    if turns is not None:
+        grouped = topology(fields, directions, group=True)
+        aliases, other = replacements(grouped, spans)
+        for span, alt in zip(report, other, strict=True):
+            if span["status"] == "ambiguous" and alt["status"] == "unique":
+                span["status"] = "parallel"
+        changes.update(aliases)
+        changes.update(
+            route_effects.refine(grouped, fields, row["guide_steps"], turns, report)
+        )
+        if row["game"] == "suspended":
+            changes.update(
+                route_effects.orders(data, ir["objects"], row, turns, report)
+            )
+    return changes, report
 
 
 def main():
@@ -145,10 +162,11 @@ def main():
         "--solver", type=Path, default=Path("target/release/invisisolver")
     )
     parser.add_argument("--target", type=Path, default=Path("target"))
+    parser.add_argument("--effects", action="store_true")
     args = parser.parse_args()
     args.output.mkdir(parents=True, mode=0o700)
     report = {
-        game: generate(args.solver, args.target, game, args.output)
+        game: generate(args.solver, args.target, game, args.output, args.effects)
         for game in tqdm(plan_study.ENDINGS)
     }
     (args.output / "audit.json").write_text(
