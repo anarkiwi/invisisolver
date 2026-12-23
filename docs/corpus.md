@@ -39,3 +39,24 @@ Before running a comparison, freeze binary digests, cases, seeds, setup inputs, 
 Report paired solves, regressions and unresolved cases per story. For a summary, average within each story over its fixed cases and seeds, then weight stories equally within each panel. Separate development, transfer and reserve results. Compare route length and executed work only on paired solves. Report timeouts, unsupported commands and crashes explicitly. Score, search depth and room counts help diagnose a single game. They have no common scale across stories.
 
 Run both checked-in Stoneburner suites with protected work for search changes. Keep native tests for generated actions, prompts and replay. A hit on a print address requires independent verification of the intended outcome.
+
+## Native subgoal comparison
+
+[The native harness](../tests/subgoals.sh) compares `--causal` and experimental `--subgoals` with the same generator per game, dfrotz seed 1, two workers, a 1,000-state graph limit and fixed depths. Use the [development environment](stoneburner.md) with Python and fixturecache on the path. Prepare the three development stories with `tests/fixtures.sh` and cache the transfer pins with `fixturecache fetch tests/infocom.toml`. Both arguments can name the same release executable for a policy comparison.
+
+```sh
+solver=target/release/invisisolver
+FIXTURECACHE_OFFLINE=1 tests/subgoals.sh "$solver" "$solver" target/subgoals
+```
+
+| Story | Intermediate goal | Joint goal | Depths |
+|---|---|---|---|
+| Zork I | Take the leaflet | Retrieve the garlic and return to the starting room | 2, 10 |
+| Planetfall | Carry the ID card | Carry it on Deck Eight | 1, 3 |
+| Suspended | Poet holds tres | Poet holds tres while Sensa holds quart | 3, 6 |
+| Hollywood Hijinx | Carry the business card | Carry both items from the same mailbox | 3, 4 |
+| The Witness | Leave the telegram on the front porch | Leave it there and finish in the front yard | 3, 5 |
+
+The harness records hashes, invocations, solver output and a TSV summary in a fresh private directory. It replays successful routes with zero additional actions allowed. Replacing the final input with `look` must fail the goal at the same command count. A budget stop has no final execution count. Report guided and fallback solves separately. The two Stoneburner suites cover literal-command regressions separately.
+
+These are short object and navigation cases. They do not measure investigation quality, survival or full endings. The Hollywood Hijinx cases exposed the need for computed exits and now count as development cases. The two reserve stories were excluded.

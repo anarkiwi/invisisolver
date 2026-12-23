@@ -1,21 +1,22 @@
 use crate::{Vm, actors, novelty::World};
 use anyhow::{Context, Result, ensure};
 
-#[derive(Clone, Copy)]
-pub struct Active {
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct Attribute {
     pub id: u8,
-    mask: u32,
+    pub mask: u32,
+    pub set: bool,
 }
 
-impl Active {
+impl Attribute {
     pub fn holds(self, mem: &[u8]) -> bool {
         let at = crate::entry(mem, self.id);
-        u32::from_be_bytes(mem[at..at + 4].try_into().unwrap()) & self.mask != 0
+        (u32::from_be_bytes(mem[at..at + 4].try_into().unwrap()) & self.mask != 0) == self.set
     }
 }
 
 pub struct Relations {
-    pub active: Vec<Active>,
+    pub attributes: Vec<Attribute>,
     pub(crate) targets: Vec<(u8, u8)>,
     carriers: [bool; 256],
 }
@@ -40,19 +41,42 @@ impl Relations {
             Ok(id)
         };
         let mut targets = Vec::new();
-        let mut active = Vec::new();
+        let mut links = [0u8; 256];
+        let mut attributes = Vec::new();
         let player = if !robots && spec.contains('(') {
             crate::causal::player(story, vm)?
         } else {
             vm.find_yourself().map(|id| id as u8)
         };
+        let mut open_mask = None;
         for pair in spec.split(';') {
             let predicate = |kind: &str| pair.strip_prefix(kind)?.strip_suffix(')');
-            if let Some(name) = predicate("on(") {
+            if let Some(name) = predicate("on(")
+                .or_else(|| predicate("open("))
+                .or_else(|| predicate("closed("))
+            {
                 let id = resolve(name)?;
-                let mask = crate::grammar::Grammar::parse(story, vm.entries())?.on_mask;
+                let mask = if pair.starts_with("on(") {
+                    crate::grammar::Grammar::parse(story, vm.entries())?.on_mask
+                } else {
+                    if open_mask.is_none() {
+                        open_mask = crate::causal::open_mask(story, vm)?;
+                    }
+                    open_mask.context("no unique open/close attribute")?
+                };
                 ensure!(mask != 0, "no activation attribute in grammar");
-                active.push(Active { id, mask });
+                let goal = Attribute {
+                    id,
+                    mask,
+                    set: !pair.starts_with("closed("),
+                };
+                ensure!(
+                    !attributes
+                        .iter()
+                        .any(|a: &Attribute| a.id == id && a.mask == mask && a.set != goal.set),
+                    "conflicting attribute goals"
+                );
+                attributes.push(goal);
                 continue;
             }
             let (child, parent) = if let Some(name) = predicate("carry(") {
@@ -62,13 +86,16 @@ impl Relations {
             } else {
                 let (a, b) = pair
                     .split_once(':')
-                    .context("expected object:parent, carry(...), at(...) or on(...)")?;
+                    .context("expected object:parent, carry(...), at(...), on(...), open(...) or closed(...)")?;
                 (resolve(a)?, resolve(b)?)
             };
-            ensure!(
-                child != parent && !targets.iter().any(|&(id, _)| id == child),
-                "invalid or repeated child"
-            );
+            ensure!(links[child as usize] == 0, "invalid or repeated child");
+            links[child as usize] = parent;
+            let mut container = parent;
+            while container != 0 {
+                ensure!(container != child, "cyclic containment goals");
+                container = links[container as usize];
+            }
             targets.push((child, parent));
         }
         let mut carriers = [false; 256];
@@ -82,12 +109,12 @@ impl Relations {
         Ok(Self {
             targets,
             carriers,
-            active,
+            attributes,
         })
     }
 
     pub fn rank(&self, mem: &[u8]) -> (usize, usize) {
-        let mut matched = self.active.iter().filter(|a| a.holds(mem)).count();
+        let mut matched = self.attributes.iter().filter(|a| a.holds(mem)).count();
         let mut held = 0;
         for &(child, dest) in &self.targets {
             let p = crate::parent(mem, child);
@@ -111,12 +138,12 @@ impl Relations {
                     },
                 ]
             })
-            .chain(self.active.iter().map(|a| u8::from(a.holds(mem))))
+            .chain(self.attributes.iter().map(|a| u8::from(a.holds(mem))))
             .collect()
     }
 
     pub fn satisfied(&self, mem: &[u8]) -> bool {
-        self.active.iter().all(|a| a.holds(mem))
+        self.attributes.iter().all(|a| a.holds(mem))
             && self
                 .targets
                 .iter()
@@ -137,6 +164,8 @@ mod tests {
             "",
             ":Living Room",
             "unknown:Living Room",
+            "open(small mailbox);closed(small mailbox)",
+            "trophy case:small mailbox;small mailbox:trophy case",
             "Maze:Living Room",
             "Living Room:Living Room",
             "trophy case:Living Room;trophy case:Kitchen",

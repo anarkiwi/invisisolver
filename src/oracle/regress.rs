@@ -301,7 +301,7 @@ fn roots(model: &Model, target: &Target, spec: &str, state: &State) -> Result<Ve
             .collect());
     }
     let rel = target.relations.as_ref().context("untrained goal")?;
-    ensure!(rel.active.is_empty(), "expected parent goals");
+    ensure!(rel.attributes.is_empty(), "expected parent goals");
     let mut roots = vec![];
     let mut depths = Vec::new();
     if model.goal.is_empty() {

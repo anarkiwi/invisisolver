@@ -585,6 +585,7 @@ fn solve(
     let mut compact = false;
     let mut symbolic = false;
     let mut guided = false;
+    let mut subgoals = false;
     let mut state_limit = 50_000;
     let mut facts = None;
     let mut prefix = None;
@@ -606,8 +607,9 @@ fn solve(
             }
             flag if flag.starts_with("--facts=") => facts = flag.strip_prefix("--facts="),
             "--compact" => compact = true,
-            "--symbolic" | "--causal" => {
-                guided |= flag == "--causal";
+            "--symbolic" | "--causal" | "--subgoals" => {
+                subgoals |= flag == "--subgoals";
+                guided |= flag != "--symbolic";
                 symbolic = true;
                 compact = true;
             }
@@ -638,7 +640,7 @@ fn solve(
     }
     ensure!(
         (facts.is_none() && !compact) || graph_mode.is_some(),
-        "--compact, --symbolic, --causal and --facts require --graph or --strong"
+        "--compact, --symbolic, --causal, --subgoals and --facts require --graph or --strong"
     );
     ensure!(
         graph_mode.is_none() || mode == Mode::Exact,
@@ -735,7 +737,7 @@ fn solve(
         goal,
     };
     if guided && let Outcome::Next(start) = &actual {
-        search.causal = causal::Plan::new(story, &live, start, &search)?;
+        search.causal = causal::Plan::new(story, &live, start, &search, subgoals)?;
         if search.causal.is_none() {
             eprintln!("no causal model for this request, using symbolic search");
         }
@@ -820,7 +822,7 @@ fn solve(
 fn run(args: &[String]) -> Result<Vec<String>> {
     ensure!(
         args.len() >= 3,
-        "usage: invisisolver STORY GOAL DEPTH [SEED [--world[=FILE]|--world-globals|--iw|--iw1|--iw2|--graph|--strong] [--compact|--symbolic|--causal] [--states=N] [--from=FILE] [--facts=FILE] [--zil|--explore|--actors] [--prompt-words=ENDING] [--deps] [--frotz] [COMMAND ...]]"
+        "usage: invisisolver STORY GOAL DEPTH [SEED [--world[=FILE]|--world-globals|--iw|--iw1|--iw2|--graph|--strong] [--compact|--symbolic|--causal|--subgoals] [--states=N] [--from=FILE] [--facts=FILE] [--zil|--explore|--actors] [--prompt-words=ENDING] [--deps] [--frotz] [COMMAND ...]]"
     );
     solve(
         &fs::read(&args[0])?,

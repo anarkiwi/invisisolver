@@ -220,7 +220,7 @@ pub fn build(
             writeln!(
                 out,
                 "{}",
-                json!({"pass":pass,"root":ROOT,"causal":search.causal.is_some(),"strong":strong,"depth":depth,"live":projection.bytes})
+                json!({"pass":pass,"root":ROOT,"causal":search.causal.is_some(),"subgoals":search.causal.as_ref().is_some_and(crate::causal::Plan::uses_subgoals),"strong":strong,"depth":depth,"live":projection.bytes})
             )?;
         }
         let mut differs = vec![false; live.len()];
@@ -249,12 +249,8 @@ pub fn build(
             let mut jobs = frontier.iter().enumerate().flat_map(|(i, s)| {
                 let mut commands = search.generator.commands(s);
                 if let Some(plan) = &search.causal {
-                    let deferred = plan.select(
-                        &search.generator,
-                        &s.memory,
-                        depth - level + 1,
-                        &mut commands,
-                    );
+                    let deferred =
+                        plan.select(&search.generator, s, depth - level + 1, &mut commands);
                     next_depth = next_depth.min(deferred.saturating_add(level - 1));
                 }
                 commands.into_iter().map(move |cmd| (i, cmd))
@@ -525,6 +521,16 @@ pub fn build(
         }
         if next_depth != usize::MAX && next_depth <= limit && next_depth > depth {
             depth = next_depth;
+            continue 'refine;
+        }
+        if depth > 1
+            && search
+                .causal
+                .as_mut()
+                .is_some_and(crate::causal::Plan::allow_detours)
+        {
+            eprintln!("shortest routes exhausted, enabling detours");
+            depth = limit;
             continue 'refine;
         }
         if !edges.is_empty()
