@@ -1,0 +1,2 @@
+stoneburner @ https://github.com/anarkiwi/stoneburner/archive/8623c8eb866f0922bd1f2a769e2b05856273ecbd.zip
+tqdm>=4

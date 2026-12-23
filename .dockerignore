@@ -4,3 +4,4 @@
 target
 .deps
 vm/target
+tools/__pycache__

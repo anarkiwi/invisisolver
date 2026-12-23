@@ -35,6 +35,7 @@ tests/layout.sh 42 43
 tests/fuzz.sh
 ```
 
+- [Stoneburner experiments and witness inspection](docs/stoneburner.md)
 - [Paired solver studies and peer review](docs/peers.md)
 - [Debugger, disassembly, parallel probes, slicing and benchmarks](docs/tools.md)
 - [Discovery and layout tests](docs/discovery.md) · [Action learning](docs/regression.md) · [Schedule fuzzing](docs/fuzz.md)
