@@ -121,5 +121,58 @@ def test_both_miss(tmp_path, capsys):
     assert arm["decision"] == "retain"
     evidence = json.loads((out / "edges/evidence.json").read_bytes())
     assert evidence["measurements"]["clock"]["executed"] == [7, 2]
+    assert evidence["measurements"]["clock"]["length"] == [None, None]
     comparison = json.loads((out / "edges/comparison.json").read_bytes())
     assert {r["key"] for r in comparison["coordinates"] if "delta" in r} == {"solved"}
+
+
+def test_resume(tmp_path, capsys):
+    """The ledger schedules the pool and preserves completed arms across runs."""
+    args = [str(tmp_path / "dev"), "tests/study.json", "edges", "globals", "all"]
+    study.main([*args, "--limit", "1"])
+    partial = json.loads(capsys.readouterr().out)
+    assert partial["spent"] == 1
+    (arm,) = partial["arms"]
+    assert arm.endswith("/all")
+    with pytest.raises(ValueError):
+        study.main([*args, "--resume", "--protect-work"])
+    study.main([*args, "--resume"])
+    complete = json.loads(capsys.readouterr().out)
+    assert complete["study"] == partial["study"]
+    assert complete["spent"] == 2
+    assert complete["arms"][arm] == partial["arms"][arm]
+    assert any(key.endswith("/globals") for key in complete["arms"])
+
+
+def test_confirm(tmp_path, capsys):
+    """Require the nominated gain to recur on a disjoint story."""
+    cases = json.loads(Path("tests/study.json").read_bytes())
+    for case in cases:
+        (tmp_path / case["name"]).write_text(json.dumps([case]), encoding="utf-8")
+    dev = str(tmp_path / "dev")
+    switches = str(tmp_path / "switches")
+    study.main([dev, switches, "edges", "globals"])
+    (nominee,) = json.loads(capsys.readouterr().out)["nominations"]
+    confirm = ["edges", "globals", "--confirm-from", dev, "--primary", "solved"]
+    with pytest.raises(ValueError, match="confirmation units already used"):
+        study.main([str(tmp_path / "overlap"), switches, *confirm])
+    study.main([str(tmp_path / "sealed"), str(tmp_path / "clock"), *confirm])
+    result = json.loads(capsys.readouterr().out)
+    assert result["arm"] == nominee
+    assert result["outcome"] == "recommend"
+    ledger = Ledger(tmp_path / "dev/study.sqlite")
+    with closing(ledger.db):
+        assert ledger.current()[1].endswith("/edges")
+        with pytest.raises(ValueError, match="no unused confirmation lock"):
+            ledger.confirm(tmp_path / "sealed/globals")
+
+
+@pytest.mark.parametrize(
+    "options", [["--limit", "0"], ["--primary", "solved"], ["--confirm-from", "dev"]]
+)
+def test_invalid_dispatch(options, tmp_path):
+    """Dispatch mistakes must fail before writing a ledger."""
+    out = tmp_path / "run"
+    with pytest.raises(SystemExit):
+        study.main([str(out), "tests/study.json", "edges", "globals", *options])
+    assert not out.exists()

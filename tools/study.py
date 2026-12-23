@@ -1,9 +1,11 @@
-"""Run paired V3 searches under a frozen Stoneburner development plan."""
+"""Run paired V3 searches under a frozen Stoneburner plan."""
 
 import argparse
 import json
 import subprocess
 from contextlib import closing
+from functools import partial
+from importlib.metadata import version
 from pathlib import Path
 
 from stoneburner import bundle, exact_bundle
@@ -27,11 +29,13 @@ def freeze(args):
     }
     return {
         "project": "invisisolver",
-        "scope": "development",
+        "scope": "confirmation" if args.confirm_from else "development",
         "budget": len(args.policies) - 1,
         "protocol": {
             "evaluator": digest(args.solver.read_bytes()),
-            "adapter": "replayed-route/v1",
+            "adapter": "replayed-route/v2",
+            "pystoneburner": version("pystoneburner"),
+            "stoneburner_censored_v1": True,
             "stoneburner_exact_v1": {
                 "solved": "max",
                 "length": "min",
@@ -64,7 +68,7 @@ def score(case, story, policy, arm):
     if length is None:
         if arm["stop"] not in {"frontier", "depth", "budget"} or arm["results"]:
             raise ValueError("inconsistent miss")
-        return {"solved": 0, "length": 0, "executed": arm["executed"]}
+        return {"solved": 0, "length": None, "executed": arm["executed"]}
     (hit,) = arm["results"]
     if (
         arm["stop"] != "goal"
@@ -116,51 +120,100 @@ def export(directory, plan, policies, report):
     )
 
 
+def evaluate(args, plan, candidate, record):
+    """Record a comparison or an invalid attempt through the reserved ledger operation."""
+    build = plan["protocol"]["evaluator"]
+    policies = (plan["policies"][0], candidate)
+    directory = args.output / candidate
+    try:
+        report = decode(
+            subprocess.check_output(
+                [args.solver, "--study", args.output / "suite.json", *policies]
+            )
+        )
+        if digest(args.solver.read_bytes()) != build:
+            raise ValueError("solver executable changed during study")
+        export(directory, plan, policies, report)
+    except (
+        OSError,
+        subprocess.CalledProcessError,
+        ValueError,
+        KeyError,
+        TypeError,
+    ) as error:
+        bundle(
+            directory,
+            plan,
+            *(f"{build}/{policy}" for policy in policies),
+            [],
+            [],
+            {"error": str(error)},
+            status="invalid",
+        )
+        record(directory)
+        raise
+    return record(directory)
+
+
+def develop(args, plan, ledger, study):
+    """Let the ledger choose among policies with no previous dispatch."""
+    build = plan["protocol"]["evaluator"]
+    attempted = {entry["proposal"]["arm"] for entry in ledger.history(study)}
+    proposals = [
+        {"arm": f"{build}/{policy}", "source": "explore", "policy": policy}
+        for policy in plan["policies"][1:]
+        if f"{build}/{policy}" not in attempted
+    ]
+    for _ in tqdm(
+        range(min(args.limit or len(proposals), len(proposals))), unit="policy"
+    ):
+        lease = ledger.ask(study, proposals)
+        if lease is None:
+            break
+        evaluate(
+            args,
+            plan,
+            lease["proposal"]["policy"],
+            partial(ledger.ingest, token=lease["token"]),
+        )
+    return ledger.show(study)
+
+
 def run(args):
-    """Reserve one attempt per policy and return the ledger's paired decisions."""
+    """Freeze inputs before dispatch and keep confirmation evidence separate."""
     plan = freeze(args)
     out = args.output
-    out.mkdir(parents=True)
-    (out / "plan.json").write_bytes(encode(plan))
+    manifest = out / "plan.json"
     suite = out / "suite.json"
-    suite.write_bytes(encode(plan["cases"]))
-    baseline, *candidates = args.policies
+    root = args.confirm_from or out
+    database = root / "study.sqlite"
+    if (args.resume or args.confirm_from) and not database.is_file():
+        raise ValueError("missing development ledger")
+    if args.resume:
+        if manifest.read_bytes() != encode(plan) or suite.read_bytes() != encode(
+            plan["cases"]
+        ):
+            raise ValueError("changed frozen study")
+    else:
+        out.mkdir(mode=0o700, parents=True)
+        manifest.write_bytes(encode(plan))
+        suite.write_bytes(encode(plan["cases"]))
+    ledger = Ledger(database)
     build = plan["protocol"]["evaluator"]
-    ledger = Ledger(out / "study.sqlite")
+    baseline = f"{build}/{args.policies[0]}"
     with closing(ledger.db):
-        study = ledger.register(out / "plan.json", f"{build}/{baseline}")
-        for candidate in tqdm(candidates, unit="policy"):
-            policies = (baseline, candidate)
-            proposal = {"arm": f"{build}/{candidate}", "source": "explore"}
-            lease = ledger.ask(study, [proposal])
-            try:
-                report = decode(
-                    subprocess.check_output([args.solver, "--study", suite, *policies])
-                )
-                if digest(args.solver.read_bytes()) != build:
-                    raise ValueError("solver executable changed during study")
-                export(out / candidate, plan, policies, report)
-            except (
-                OSError,
-                subprocess.CalledProcessError,
-                ValueError,
-                KeyError,
-                TypeError,
-            ) as error:
-                bundle(
-                    out / candidate,
-                    plan,
-                    lease["baseline"],
-                    proposal["arm"],
-                    [],
-                    [],
-                    {"error": str(error)},
-                    status="invalid",
-                )
-                ledger.ingest(out / candidate, lease["token"])
-                raise
-            ledger.ingest(out / candidate, lease["token"])
-        return ledger.show(study)
+        if args.resume or args.confirm_from:
+            study = digest((root / "plan.json").read_bytes())
+            ledger.plan(study)
+            if ledger.current()[1] != baseline:
+                raise ValueError("wrong ledger baseline")
+        else:
+            study = ledger.register(manifest, baseline)
+        if args.confirm_from:
+            candidate = args.policies[1]
+            ledger.lock(study, f"{build}/{candidate}", args.primary, manifest)
+            return evaluate(args, plan, candidate, ledger.confirm)
+        return develop(args, plan, ledger, study)
 
 
 def main(argv=None):
@@ -173,7 +226,24 @@ def main(argv=None):
         "--solver", type=Path, default=Path("target/release/invisisolver")
     )
     parser.add_argument("--protect-work", action="store_true")
+    parser.add_argument("--limit", type=int, help="maximum new development attempts")
+    parser.add_argument(
+        "--resume", action="store_true", help="continue an unchanged development plan"
+    )
+    parser.add_argument(
+        "--confirm-from",
+        type=Path,
+        help="lock a nomination from this development directory",
+    )
+    parser.add_argument("--primary", choices=("solved", "length", "executed"))
     args = parser.parse_args(argv)
+    if args.limit is not None and args.limit < 1:
+        parser.error("expected a positive limit")
+    if args.confirm_from:
+        if args.resume or args.limit or not args.primary or len(args.policies) != 2:
+            parser.error("confirmation needs one pair, --primary and a fresh run")
+    elif args.primary:
+        parser.error("--primary requires --confirm-from")
     if len(args.policies) < 2:
         parser.error("supply a baseline and at least one candidate")
     print(json.dumps(run(args), sort_keys=True))

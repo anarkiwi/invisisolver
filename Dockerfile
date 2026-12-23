@@ -23,7 +23,7 @@ RUN cargo run --release --locked -- target/zork1.z3 "The Troll Room" 11 1 --iw -
 FROM python:3.12-slim-bookworm AS study-dependencies
 WORKDIR /solver
 COPY requirements*.txt ./
-RUN pip install --no-cache-dir -r requirements-dev.txt
+RUN pip install --no-cache-dir --only-binary=pystoneburner -r requirements-dev.txt && stoneburner --help
 
 FROM study-dependencies AS test
 ENV OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2
