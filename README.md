@@ -35,6 +35,7 @@ tests/layout.sh 42 43
 tests/fuzz.sh
 ```
 
+- [Infocom fixtures and solver gap inventory](docs/infocom.md)
 - [Stoneburner scheduling, replay evidence and confirmation](docs/stoneburner.md)
 - [Paired solver studies and peer review](docs/peers.md)
 - [Debugger, disassembly, parallel probes, slicing and benchmarks](docs/tools.md)
