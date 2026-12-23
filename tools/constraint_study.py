@@ -1,7 +1,7 @@
 """Measure demonstration ordering required by the assisted development panel."""
 
 import argparse
-from functools import partial
+from functools import cache, partial
 import json
 from pathlib import Path
 import subprocess
@@ -10,36 +10,53 @@ import sys
 import networkx as nx
 
 from tools import ablation, constraints, repair_study, suspended
-from tools.endings import PANEL
 
 
-def variants(args, seed):
-    """Prepare three models with identical action and effect inventories."""
-    full = json.loads(args.model.read_text(encoding="utf8"))
-    state = constraints.boot(args.solver, args.story, seed)
-    training = full
-    if args.pairs:
-        rows = json.loads(args.pairs.read_text(encoding="utf8"))
-        training = constraints.relax(
-            full, [(r["from"], r["to"]) for r in rows if r["won"] and r["consistent"]]
-        )
-    reduced, reasons = constraints.ablate(training, state)
-    derived = constraints.recover(reduced, state)
-    return {"reference": full, "drop": reduced, "recover": derived}, reasons
+def evaluator(args, game):
+    """Keep boot-dependent models private to one frozen study."""
+
+    @cache
+    def inputs():
+        full = json.loads(args.model.read_bytes())
+        if not args.pairs:
+            return full, full
+        pairs = [
+            (r["from"], r["to"])
+            for r in json.loads(args.pairs.read_bytes())
+            if r["won"] and r["consistent"]
+        ]
+        return full, constraints.relax(full, pairs) if pairs else full
+
+    @cache
+    def variants(seed):
+        full, training = inputs()
+        state = constraints.boot(args.solver, args.story, seed)
+        reduced, reasons = constraints.ablate(training, state)
+        derived = constraints.recover(reduced, state)
+        models = {"reference": full, "drop": reduced, "recover": derived}
+        return models, [[a, b, v] for (a, b), v in sorted(reasons.items())]
+
+    return partial(evaluate, args, game, variants)
 
 
-def execute(args, fixture, seed):
+def execute(args, fixture, seed, goal, game):
     """Distinguish an exhausted native schedule from an evaluator error."""
-    if repair_study.digest(args.story) == suspended.DIGEST:
-        cmd = ["tools.suspended", fixture, "--story", args.story, "--seed", str(seed)]
+    if game == suspended.DIGEST:
+        cmd = [
+            sys.executable,
+            "-m",
+            "tools.suspended",
+            fixture,
+            "--story",
+            args.story,
+            "--seed",
+            str(seed),
+            "--solver",
+            args.solver,
+        ]
     else:
-        cmd = ["tools.panel", args.story, fixture]
-    result = subprocess.run(
-        [sys.executable, "-m", *cmd, "--solver", args.solver],
-        text=True,
-        capture_output=True,
-        check=False,
-    )
+        cmd = [args.solver, args.story, "--regress", goal, fixture, str(seed)]
+    result = subprocess.run(cmd, text=True, capture_output=True, check=False)
     if result.returncode and "Error: no schedule" in result.stderr.splitlines():
         return {
             "commands": [],
@@ -51,30 +68,31 @@ def execute(args, fixture, seed):
     return json.loads(result.stdout)
 
 
-def evaluate(args, policy, seed):
+def evaluate(args, game, variants, policy, seed):
     """Count only supplied prerequisites and retain the inferred evidence."""
-    models, reasons = variants(args, seed)
+    models, reasons = variants(seed)
     model = models[policy]
-    supplied = models["drop"] if policy == "recover" else model
     order = constraints.graph(model["rules"])
     path = args.out / f"{policy}-{seed}.rules"
     path.write_text(json.dumps(model), encoding="utf8")
-    result = execute(args, path, seed)
+    result = execute(args, path, seed, model["goal"], game)
     commands = result.pop("commands")
-    markers = PANEL.get(repair_study.digest(args.story))
     won = False
     if commands:
-        extra = [markers[1:]] if markers else []
         won, result["ending"] = repair_study.replay(
-            args.vm, args.story, seed, commands, *extra
+            args.vm, args.story, seed, commands, repair_study.markers(game)
         )
     result.update(
         chain=nx.dag_longest_path_length(order) + 1,
         expanded_edges=len(order.edges),
-        ordered_pairs=len(nx.transitive_closure_dag(order).edges),
-        reasons=[[a, b, v] for (a, b), v in sorted(reasons.items())],
+        ordered_pairs=constraints.ordered_pairs(order),
+        reasons=reasons,
     )
-    count = len(constraints.graph(supplied["rules"]).edges)
+    count = (
+        sum(len(r["requires"]) for r in models["drop"]["rules"])
+        if policy == "recover"
+        else len(order.edges)
+    )
     return {
         "solved": int(won),
         "commands": commands,
@@ -99,19 +117,15 @@ def main(argv=None):
     parser.add_argument("--pairs", type=Path)
     parser.add_argument("--vm", type=Path, default=Path("/usr/games/dfrotz"))
     args = parser.parse_args(argv)
-    frozen = {
-        k: repair_study.digest(v)
-        for k, v in vars(args).items()
-        if k != "out" and v is not None
-    }
-    frozen["target"] = "edges"
-    frozen["sources"] = {
-        p.name: repair_study.digest(p)
-        for p in Path(__file__).parent.glob("*.py")
-        if not p.name.startswith("test_")
-    }
-    seeds = [1, 2, 3, 42] if frozen["story"] == suspended.DIGEST else [1]
-    print(json.dumps(ablation.run(args.out, frozen, seeds, partial(evaluate, args))))
+    frozen = repair_study.inputs(args, target="edges")
+    game = frozen["story"]
+    print(
+        json.dumps(
+            ablation.run(
+                args.out, frozen, repair_study.seeds(game), evaluator(args, game)
+            )
+        )
+    )
 
 
 if __name__ == "__main__":

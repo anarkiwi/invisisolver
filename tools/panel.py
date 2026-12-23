@@ -5,11 +5,43 @@ import json
 import hashlib
 from pathlib import Path
 import subprocess
+from tempfile import NamedTemporaryFile
 
 from tools.endings import PANEL, ZORK, PLANET, boundary, suffix
 from tools.model import deltas
 from tools.routes import append_move, route, topology
 from tools.world import inventory
+
+
+def replay_trace(solver, story, seed, commands):
+    """Check the native prompt sequence including boot without lifting routines."""
+    with NamedTemporaryFile(dir=story.parent, mode="w", encoding="utf8") as stream:
+        stream.writelines(f"{cmd}\n" for cmd in commands)
+        stream.flush()
+        report = json.loads(
+            subprocess.check_output(
+                [
+                    solver,
+                    story,
+                    "--ir",
+                    "--trace-only",
+                    f"--seed={seed}",
+                    f"--trace={stream.name}",
+                ],
+                stderr=subprocess.PIPE,
+            )
+        )
+    trace = report["trace"]
+    turns = trace["turns"]
+    if (
+        report["story_sha256"] != hashlib.sha256(story.read_bytes()).hexdigest()
+        or trace["seed"] != seed
+        or trace["checks"]["mismatches"]
+        or len(turns) != len(commands) + 1
+        or any(t["command"] != cmd.strip() for t, cmd in zip(turns[1:], commands))
+    ):
+        raise ValueError("unverified prompt trace")
+    return turns
 
 
 def changes(turn):

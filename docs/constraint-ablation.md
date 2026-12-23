@@ -1,6 +1,6 @@
 # Ordering constraints in assisted plans
 
-Run the [development panel](ir-panel.md) first. Use the same private storage, releases, training seeds, interpreter and Python environment.
+Run the [development panel](ir-panel.md) first. Each game needs its exported `recover.rules` and independent replay evidence, including Suspended. Regenerate older panels that lack this export in a fresh directory. Use the same private storage, releases, training seeds, interpreter and Python environment.
 
 ```sh
 tests/constraints.sh target/panel target/constraints
@@ -25,10 +25,15 @@ The full experiment also probes direct precedence relations between different st
 
 The native planner then searches the combined model in a new interpreter. The training replays are diagnostics and are excluded from native scheduling work. Inspect the pair records, the number of ordered pairs, the longest chain and the scheduler trials together. The expanded graph can differ in size from the supplied graph.
 
-A successful reversal is eligible for joint relaxation only when the native VM trace also preserves the modeled object writes in the moved interval. Run the isolated comparisons after the joint experiment to distinguish individual costs from interactions.
+## Diagnose a work regression
+
+Run each eligible reversal separately. The script combines only nominated pairs and evaluates the combination in its own ledger. The `combined.json` report is produced when at least one pair qualifies.
 
 ```sh
 tests/isolate-orders.sh target/constraints planetfall >target/isolated.jsonl
+jq '.arms.recover, .measurements.recover' target/constraints/isolated/planetfall/combined.json
+study=$(jq -er .study target/constraints/planetfall.summary)
+stoneburner --db target/constraints/planetfall/study.sqlite explain "$study" recover --coordinate seed-1 executed
 ```
 
 ## Development measurements
@@ -41,6 +46,13 @@ tests/isolate-orders.sh target/constraints planetfall >target/isolated.jsonl
 
 Location recovery alone kept the order, solution length and trial count on all six cases. The unassisted removal arm could no longer schedule the goal in any case. The edge counts start with the native expanded rule model, including regenerated travel, so they differ from counts of retained demonstration dependencies in the panel.
 
-Planetfall's ten eligible reversals together reduced the number of ordered pairs from 55,559 to 55,549 and shortened the longest chain from 307 to 302. The relaxed graph required 315 supplied edges. The scheduler still won in 334 commands, but trials increased from 4,342 to 11,894. Stoneburner blocked the joint change under protected work. The training seed is also the evaluation seed here. Treat the comparison as a diagnostic.
+### Planetfall scheduling cost
 
-Seven of the ten single removals increased scheduler trials. The remaining three allowed the laser actions, the white and red button presses, and wearing the mask and pressing the white button to change order within their respective pairs. Combining these three removals gave 55,556 ordered pairs, a longest chain of 305 and 313 supplied edges. The planner won in 334 commands and 4,342 trials. Stoneburner nominated this combination against the original reference. The supplied edge gain comes from location recovery. Relative to location recovery alone, these three freedoms cost two additional supplied edges.
+| Model | Supplied edges | Ordered pairs | Longest chain | Trials | Decision |
+|---|---:|---:|---:|---:|---|
+| Reference | 365 | 55,559 | 307 | 4,342 | Baseline |
+| Location recovery | 311 | 55,559 | 307 | 4,342 | Nominated |
+| Recovery and ten removals | 315 | 55,549 | 302 | 11,894 | Blocked |
+| Recovery and three removals | 313 | 55,556 | 305 | 4,342 | Nominated |
+
+All four models won in 334 commands. Seven single removals increased trials. The other three relaxed the order of firing and discarding the laser, pressing the white and red buttons, and wearing the mask and pressing the white button. Together they cost two more supplied edges than location recovery alone. The nomination compares against the original reference. Training and evaluation share seed one, so the result still needs independent confirmation.

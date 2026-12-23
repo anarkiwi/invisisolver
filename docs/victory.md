@@ -1,5 +1,7 @@
 # Searching backward from the Zork I ending
 
+This experiment tests fresh search using a story and ending text. For the demonstration-assisted win, see the [IR panel](ir-panel.md).
+
 Build the release binary and fetch the fixtures as described in the README. The final argument sets the maximum number of retained search nodes. Omit it to produce just the backward analysis.
 
 ```sh

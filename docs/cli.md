@@ -20,10 +20,12 @@ invisisolver STORY --check-goals FIXTURE_JSON COMMAND_FILE
 invisisolver STORY --oracle GOAL COMMAND_FILE [SEED]
 invisisolver STORY --refine=PROBE GOAL COMMAND_FILE [SEED]
 invisisolver STORY --victory ENDING [STATE_BUDGET]
-invisisolver STORY --ir [--handlers] [--routine=HEX ...] [--trace=FILE] [--seed=N] [--stats|--explain=HEX|--dot]
+invisisolver STORY --ir [--handlers] [--routine=HEX ...] [--trace=FILE] [--seed=N] [--trace-only|--stats|--explain=HEX|--dot]
 invisisolver STORY --analyze [--from=FILE] [--seeds=1,2,...] [--frotz] [COMMAND ...]
 invisisolver STORY GOAL DEPTH [SEED [--world[=FILE]|--world-globals|--iw|--iw1|--iw2|--graph|--strong] [--compact|--symbolic|--causal|--subgoals|--semantic|--temporal] [--states=N] [--from=FILE] [--facts=FILE] [--zil|--explore|--actors] [--prompt-words=ENDING] [--deps] [--frotz] [COMMAND ...]]
 ```
+
+## Demonstrations and fixtures
 
 - [Reconstruct Suspended navigation](navigation.md) with `--navigate` and verify a compressed schedule.
 - [Plan a new action order](ordering.md) with `--order` from measured object transitions.
@@ -33,6 +35,9 @@ invisisolver STORY GOAL DEPTH [SEED [--world[=FILE]|--world-globals|--iw|--iw1|-
 - [Fuzz a winning schedule](fuzz.md) with `--fuzz` to recover state transitions and test outcome explanations.
 - [Compile and check human solution fixtures](goal-oracles.md) with `--goal-oracles` and `--check-goals`.
 - [Probe walkthrough graphs](inference.md) with `--oracle`.
+
+## Goals and commands
+
 - Trace [Zork I victory conditions](victory.md) and search from a fresh game with `--victory "Inside the Barrow" 50000`. Check `search.won` for completion.
 - Use an output substring, an exact status room such as `room=Kitchen`, or a hexadecimal instruction address such as `@5ae0`.
 - Use `deposit=N` to collect and place N treasures in the Zork I trophy case. See [treasure search](search.md#treasure-search) for assumptions.
@@ -43,7 +48,10 @@ invisisolver STORY GOAL DEPTH [SEED [--world[=FILE]|--world-globals|--iw|--iw1|-
 - Add `--prompt-words='Inside the Barrow'` to `--explore` for [special input prompts](victory.md#special-input-prompts) in Zork I release 119.
 - Use `--frotz` to plan and replay with the supplied dfrotz seed.
 - Learn [room-specific memory keys](refinement.md) with `--refine=look` and load them into search with `--world=FILE`.
-- Use [Stoneburner](stoneburner.md) to compare measurements from `--evaluate`. The worker runs one policy and emits replay evidence.
+
+## Search and evaluation
+
+- Use [Stoneburner](stoneburner.md) to compare measurements from `--evaluate`. The worker runs one policy and emits replay evidence. See [planner evaluation](planning.md) for `--evaluate-planner` and oracle scoring.
 - Use `--world-globals` to retain VM execution state and globals alongside the object table. See [search limitations](search.md).
 - Use `--iw` for two passes of novelty search or `--world` to merge states by room and object table. Both can miss solutions.
 - Use `--analyze` for a JSON grammar and dispatch report. Add `--compact` to graph searches to merge states and commands by their effects. See [state machine extraction](extraction.md).

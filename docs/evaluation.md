@@ -1,6 +1,5 @@
 # Paired solver experiments
 
-
 1. Freeze the story bytes, seed, goal, ordered commands and search bounds. Change one pruning rule. Compare the same cases in the same evaluator. For a fixed deterministic suite, exact differences suffice. Seeds of one story share its puzzles and provide limited evidence of generalization.
 2. Count a solution only after fresh replay. Keep route length and search work separate. A lost solution blocks promotion even if another case starts passing. An exhausted search establishes only a miss under the recorded policy and bounds.
 3. Diagnose the first divergence. For example, in `tests/timed.inf`, two waits must advance the clock after both switches are set. Replay the successful prefix in the debugger and watch global 5. Check whether the losing policy drops the second increment because execution repeats familiar edges.

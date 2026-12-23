@@ -1,11 +1,26 @@
 # Stoneburner experiments
 
-Stoneburner owns development scheduling, comparisons and promotion decisions. The standalone Rust game solver requires no Python packages. Run from the repository root after the [release build and fixture setup](../README.md). Use Python 3.12+ and the [pystoneburner release](https://pypi.org/project/pystoneburner/) pinned in `requirements.txt`. Start with a clean environment when upgrading from the GitHub archive because both distributions install the same `stoneburner` package. Use a private, fresh output directory on storage with reliable SQLite locking.
+Stoneburner schedules development runs and records paired comparisons. The project owner decides whether to accept a nomination. The standalone Rust game solver requires no Python packages. Run from the repository root after the [release build and fixture setup](../README.md). Use Python 3.12+ and the [pystoneburner release](https://pypi.org/project/pystoneburner/) pinned in `requirements.txt`. Use a private, fresh output directory on storage with reliable SQLite locking.
 
 ```sh
+umask 077
 python3 -m venv target/framework-env
 . target/framework-env/bin/activate
 python -m pip install -r requirements.txt
+```
+
+## Choose the evaluator
+
+| Input | Run | Primary evidence |
+|---|---|---|
+| Fixed commands | [Literal policies](evaluation.md) | Fresh replay, route length and executed probes |
+| Generated actions and goal fixtures | [Planner studies](planning.md) | Progress across individual and joint goals |
+| Demonstration-derived operators | [Assisted IR panel](ir-panel.md) | Retained operators and full-game replay |
+| Exported IR panel models | [Ordering constraints](constraint-ablation.md) | Supplied prerequisites and scheduling work |
+
+## Compare literal policies
+
+```sh
 python tools/study.py target/dev tests/study.json exact world-globals world --protect-work --limit 1
 python tools/study.py target/dev tests/study.json exact world-globals world --protect-work --resume >target/dev.json
 python tools/study.py target/navigation tests/study-stories.json exact world-globals world --protect-work >target/navigation.json
@@ -13,10 +28,7 @@ python tools/study.py target/navigation tests/study-stories.json exact world-glo
 
 The first policy is the baseline. Stoneburner schedules the remaining pool with a total attempt budget equal to the number of challengers. Omit `--limit` to run the entire pool. Use `--resume` with the original arguments to dispatch eligible candidates. Failed and expired attempts consume budget. The ledger can retry an arm while budget remains. A retry keeps existing evidence and writes a fresh directory with the policy name as its prefix. Inspect them with `stoneburner --db target/dev/study.sqlite history "$study"` after reading the study ID below.
 
-The runner checks the saved manifest, suite, framework version, executable, story digests and ledger before resuming. Start a fresh study for changed inputs or older archive-based plans. Each run writes a development ledger, frozen plan, suite and per-policy bundles with the complete native [paired study](peers.md) reports. Keep the binary and inputs unchanged during a run. Arm IDs include the executable SHA-256. Cases sharing a story digest count as one sampling unit. A rebuild can change a digest without adding independent evidence.
-
-See [planner evaluation](planning.md) for generated actions, human solution fixtures and separate local, milestone, joint and terminal results.
-See [hand-pruned IR studies](ir-panel.md) for the three development games, operator removal, directed recovery and independent full-game replays.
+The runner checks the saved manifest, suite, framework version, executable, story digests and ledger before resuming. Start a fresh study when any inputs change. Each run writes a development ledger, frozen plan, suite and per-policy bundles with the complete native [paired study](evaluation.md) reports. Keep the binary and inputs unchanged during a run. Arm IDs include the executable SHA-256. Cases sharing a story digest count as one sampling unit. A rebuild can change a digest without adding independent evidence.
 
 ## Direct a repair
 
@@ -32,7 +44,7 @@ jq '.repairs, .arms' target/repair.json
 
 Repeat `--repair PARENT CHILD` for additional interventions. Each child has one parent and is eligible only when that parent misses a baseline solve. If there are no such losses, its budget stays unused. Case names identify replay outcomes and story digests identify clusters. The [Repairs API](https://github.com/anarkiwi/stoneburner/blob/main/docs/usage.md#directed-repairs) ranks eligible interventions before the next exploration. The ledger leases the selected arm and stores the proposal and measurements. Resume reconstructs the history from verified replay witnesses.
 
-Read `restored`, `unresolved`, `sacrificed` and `progress` under the child. Progress requires restoring at least one target while keeping every parent solve. The ordinary paired comparison against the incumbent still governs nomination, including length and protected work. Only development accepts repair options. Start a fresh study after upgrading from 0.1.0.
+Read `restored`, `unresolved`, `sacrificed` and `progress` under the child. Progress requires restoring at least one target while keeping every parent solve. The ordinary paired comparison against the incumbent still governs nomination, including length and protected work. Only development accepts repair options.
 
 ## Compare solver revisions
 
@@ -54,7 +66,7 @@ done
 
 The reference executes only the first policy. The candidate executable defaults to `target/release/invisisolver`. Use `--solver` to change it. The frozen protocol records both executable digests and requires distinct build and policy pairs. Repeat the same executable options during resume or confirmation. Keep each run in its own directory.
 
-The Rust worker emits one policy's observations. The Python adapter checks paired case identities and sends exact measurements to Stoneburner. This replaces the former Rust `--study` scorecard. Use [the policy list](peers.md#evaluate-a-policy) to distinguish game search from diagnostic probe strategies.
+The Rust worker emits one policy's observations. The Python adapter checks paired case identities and sends exact measurements to Stoneburner. Use [the policy list](evaluation.md#evaluate-a-policy) to distinguish game search from diagnostic probe strategies.
 
 ## Read a decision
 

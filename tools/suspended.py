@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 import z3
 
 from tools.model import deltas
+from tools.panel import replay_trace
 from tools.relations import check, required
 from tools.symbolic import Compiler, ENTRY, word
 from tools.world import inventory
@@ -146,17 +147,7 @@ def schedule_repairs(solver, story, model, seed, spec):
             )
         )
         commands = schedule["commands"]
-        prefix = Path(folder) / "prefix"
-        prefix.write_text("\n".join(commands) + "\n", encoding="utf8")
-        replay = json.loads(
-            subprocess.check_output(
-                [solver, story, "--ir", f"--trace={prefix}", f"--seed={seed}"]
-            )
-        )
-    turns = replay["trace"]["turns"]
-    if len(turns) != len(commands) + 1:
-        raise ValueError("incomplete repair replay")
-    return schedule, turns
+    return schedule, replay_trace(solver, story, seed, commands)
 
 
 def plan(solver, story, model, seed):

@@ -81,6 +81,43 @@ def proposal(book):
     return book.plan([("recover", "drop", "IR", lost)], remaining=1)["proposal"]
 
 
+class History:
+    """Collect checked study evidence as Stoneburner rebuilds the repair lineage."""
+
+    def __init__(self, story):
+        self.story = story
+        self.measurements = {}
+        self.reference = None
+
+    def control(self, cases, evaluate):
+        """Reuse reference observations already verified by the ledger."""
+        if self.reference is None:
+            self.reference = measure("reference", cases, evaluate)
+        return self.reference
+
+    def __call__(self, choice, witnesses):
+        if witnesses["/native/proposal"] != choice:
+            raise ValueError("changed intervention")
+        pairs = witnesses["/measurements"]
+        if "/native/before" in witnesses:
+            control = witnesses["/native/before"]
+            if control.keys() != pairs.keys() or any(
+                control[case][key] != row[key][0]
+                for case, row in pairs.items()
+                for key in METRICS
+            ):
+                raise ValueError("control differs from paired measurements")
+            self.reference = control
+        self.measurements[choice["arm"]] = pairs
+        return [
+            [
+                (name, self.story, bool(pair["solved"][side]))
+                for name, pair in pairs.items()
+            ]
+            for side in (0, 1)
+        ]
+
+
 def run(out, frozen, seeds, evaluate):
     """Resume matching evidence, then compare removal and recovery to one control."""
     cases = {f"seed-{seed}": seed for seed in seeds}
@@ -88,29 +125,17 @@ def run(out, frozen, seeds, evaluate):
         raise ValueError("expected distinct seeds")
     plan = freeze(out, frozen, cases)
 
-    def population(choice, witnesses):
-        if witnesses["/native/proposal"] != choice:
-            raise ValueError("changed intervention")
-        return [
-            [
-                (name, frozen["story"], bool(pair["solved"][side]))
-                for name, pair in witnesses["/measurements"].items()
-            ]
-            for side in (0, 1)
-        ]
-
+    history = History(frozen["story"])
     with Ledger(out / "study.sqlite") as ledger:
         study = ledger.register(out / "plan.json", "reference")
-        before = None
-        while True:
-            state = ledger.resume(study, gate="replay", population=population)
-            if state.active:
-                raise ValueError("ablation attempt already active")
-            if not state.remaining:
-                break
-            if before is None:
-                before = measure("reference", cases, evaluate)
+        state = ledger.resume(study, gate="replay", population=history)
+        if state.active:
+            raise ValueError("ablation attempt already active")
+        for _ in range(state.remaining):
+            before = history.control(cases, evaluate)
             lease = ledger.ask(study, [proposal(state.book)], revision=state.revision)
+            if lease is None:
+                raise ValueError("ablation attempt unavailable")
             arm = lease["proposal"]["arm"]
             after = measure(arm, cases, evaluate)
             exact_bundle(
@@ -123,17 +148,26 @@ def run(out, frozen, seeds, evaluate):
                     {
                         "key": "replay",
                         "verdict": "pass",
-                        "witnesses": ["/native/proposal", "/measurements"],
+                        "witnesses": [
+                            "/native/proposal",
+                            "/measurements",
+                            "/native/before",
+                        ],
                     }
                 ],
-                {"before": before, "after": after, "proposal": lease["proposal"]},
+                {
+                    "before": before,
+                    "after": after,
+                    "proposal": lease["proposal"],
+                },
                 witnesses=native_witnesses(cases, METRICS),
             )
             ledger.ingest(out / arm, token=lease["token"])
+            state.observe(
+                lease["proposal"],
+                ledger.explain(study, arm, gate="replay")["witnesses"],
+            )
         result = ledger.show(study)
         result["repairs"] = state.book.history if state.book else {}
-        result["measurements"] = {
-            arm: ledger.explain(study, arm, gate="replay")["witnesses"]["/measurements"]
-            for arm in result["repairs"]
-        }
+        result["measurements"] = history.measurements
         return result

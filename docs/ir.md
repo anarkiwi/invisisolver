@@ -18,6 +18,15 @@ Add `--handlers` to include the grammar with explicit roots or a trace.
 Turn zero runs through boot. Replay stops on early termination or a million
 instructions within one turn.
 
+## Replay without static analysis
+
+Use `--trace-only` with `--trace=FILE` to check a schedule, inspect object changes or read the initial prompt from an empty file. It emits the same `version`, `story_sha256` and `trace` fields as the full report and skips routine lifting. Omit `--handlers`, explicit roots and other views.
+
+```sh
+"$z" target/planetfall.z3 --ir --trace-only --trace=target/commands --seed=1 >target/prompts.json
+jq '.trace | {seed, turns: (.turns | length), mismatches: .checks.mismatches}' target/prompts.json
+```
+
 ## Inspecting a specific effect
 
 ```sh

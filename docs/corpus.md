@@ -1,6 +1,6 @@
 # Evaluating planning across Infocom stories
 
-Use Zork I for development. A change that wins there earns a Zork I result. To test transfer, vary the author, setting and kind of goal independently where the catalog allows it.
+Use Zork I, Planetfall and Suspended for development. Report each result separately. To test transfer, vary the author, setting and kind of goal independently where the catalog allows it.
 
 ## Sampling frame
 
@@ -30,7 +30,7 @@ The inventory selector runs existing full-game targets for catalog representativ
 
 ```sh
 fixturecache fetch tests/infocom.toml
-FIXTURECACHE_OFFLINE=1 python tools/inventory.py target/dev-peers --panel development
+FIXTURECACHE_OFFLINE=1 python tools/inventory.py target/dev-inventory --panel development
 FIXTURECACHE_OFFLINE=1 python tools/inventory.py target/transfer --panel transfer
 ```
 

@@ -4,7 +4,7 @@ Use the three [development games](corpus.md). Leave transfer and reserve stories
 
 ## Run
 
-Prepare the release solver, story fixtures and [Stoneburner environment](stoneburner.md). Install jq and dfrotz 2.54 at `/usr/games/dfrotz`. Run from the repository root with Python dependencies active.
+Prepare the release solver, story fixtures and [Stoneburner environment](stoneburner.md). Install jq, Perl and dfrotz 2.54. The scripts expect `/usr/games/dfrotz`. Run from the repository root with Python dependencies active.
 
 ```sh
 export RAYON_NUM_THREADS=2
@@ -14,7 +14,13 @@ study=$(jq -r .study target/panel/zork1.json)
 stoneburner --db target/panel/zork1/study.sqlite explain "$study" recover --coordinate seed-1 learned
 ```
 
-Repeat with the same directory to resume matching completed comparisons. Use a fresh directory for changed sources, binaries or fixtures. Keep all artifacts private. Each ledger freezes input hashes, seeds, the installed framework version and the metric roles. A failed active reservation needs inspection before continuing. The [Jericho game information](https://github.com/microsoft/jericho/blob/aa11f7724523e53a5f10adfd31089d8de8ff67d9/jericho/game_info.py) and [Planetfall walkthrough](https://www.ifarchive.org/if-archive/infocom/hints/solutions/planetfall.step1) are fetched and checksum checked by the fixture scripts. Suspended uses the [regression fixture](regression.md).
+## Files and replay
+
+Each game directory contains the exported operator model in `recover.rules`, the ledger in `study.sqlite` and paired witnesses in `recover/evidence.json`. The sibling JSON file holds the study decision. Keep all artifacts private. Use the saved model for [ordering experiments](constraint-ablation.md).
+
+Repeat with the same directory to resume. Each ledger freezes input hashes, seeds, framework version and metric roles. Resume validates earlier evidence and can reuse the reference measurements if removal finished before interruption. Inspect any active reservation before continuing. Use a fresh directory for changed sources, binaries or fixtures.
+
+The [Jericho game information](https://github.com/microsoft/jericho/blob/aa11f7724523e53a5f10adfd31089d8de8ff67d9/jericho/game_info.py) and [Planetfall walkthrough](https://www.ifarchive.org/if-archive/infocom/hints/solutions/planetfall.step1) are fetched and checksum checked by the fixture scripts. Suspended uses the [regression fixture](regression.md).
 
 The control uses demonstrated operators. The removal arm checks for missing goal producers before scheduling. Its zero trials record a structural miss. Stoneburner directs the recovery arm at those losses. Native regression runs in a fresh interpreter with just the exported rules. Successful schedules must also reach the ending and score or rank markers in dfrotz.
 
@@ -40,7 +46,7 @@ Collapse consecutive moves matching static exits into legs with fixed endpoints 
 
 The compiler keeps the order of movement and opaque actions. It allows independent local object changes to commute and retains dependencies on conflicting writes. It then sorts operators by command and exports the prerequisite graph. The planner tests the proposed order in the VM. The experiment retains most puzzle actions, timings, waypoint order and substantial information about the solution. The longest chain in the expanded graph measures this constraint.
 
-**Suspended.** Both arms use the [symbolic reset solver](regression.md#hand-pruned-ir-experiment). Remove the two learned cable exchanges, their commands, effects and incident prerequisites. Match each required wire to its object handler, room, pickup and travel. Bind the actor and objects in the SWAP handler, skip its message call, and evaluate both parent changes and the wire global write. Generate the command from the grammar and dictionary. Actual execution checks the proposed exchange. The selected slots, properties, handler and output site are release specific.
+**Suspended.** The reference and recovery arms use the [symbolic reset solver](regression.md#hand-pruned-ir-experiment). Remove the two learned cable exchanges, their commands, effects and incident prerequisites. Match each required wire to its object handler, room, pickup and travel. Bind the actor and objects in the SWAP handler, skip its message call, and evaluate both parent changes and the wire global write. Generate the command from the grammar and dictionary. Actual execution checks the proposed exchange. The selected slots, properties, handler and output site are release specific.
 
 The joint scheduling experiment requires acquiring both parts before either installation. To measure independent exchanges instead, run the following in a separate study.
 

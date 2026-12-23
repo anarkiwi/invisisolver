@@ -1,7 +1,7 @@
 """Compare hand-selected IR recoveries against demonstration-dependent models."""
 
 import argparse
-from functools import partial
+from functools import cache
 import hashlib
 import json
 from pathlib import Path
@@ -9,7 +9,7 @@ import subprocess
 
 import networkx as nx
 
-from tools import ablation, exchange, suspended, panel
+from tools import ablation, constraints, exchange, suspended, panel
 from tools.endings import PANEL
 
 
@@ -18,13 +18,34 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def replay(
-    vm,
-    story,
-    seed,
-    commands,
-    markers=("You successfully completed your task", "your ranking was 1."),
-):
+def inputs(args, **settings):
+    """Bind file inputs and analysis code to the ledger before any preparation."""
+    frozen = {
+        k: digest(v)
+        for k, v in vars(args).items()
+        if k != "out" and isinstance(v, Path)
+    }
+    frozen["sources"] = {
+        p.name: digest(p)
+        for p in Path(__file__).parent.glob("*.py")
+        if not p.name.startswith("test_")
+    }
+    return dict(frozen, **settings)
+
+
+def seeds(game):
+    """Group repeated runs of a release in one study."""
+    return [1, 2, 3, 42] if game == suspended.DIGEST else [1]
+
+
+def markers(game):
+    """Require both the terminal message and the release-specific score or rank."""
+    if game == suspended.DIGEST:
+        return ("You successfully completed your task", "your ranking was 1.")
+    return PANEL[game][1:]
+
+
+def replay(vm, story, seed, commands, required):
     """Check completion and rank in an independent interpreter."""
     result = subprocess.run(
         [vm, "-m", "-p", "-s", str(seed), story],
@@ -33,7 +54,7 @@ def replay(
         capture_output=True,
         check=True,
     )
-    return all(m in result.stdout for m in markers), result.stdout[-700:]
+    return all(m in result.stdout for m in required), result.stdout[-700:]
 
 
 def evaluate(args, arms, policy, seed):
@@ -53,9 +74,11 @@ def evaluate(args, arms, policy, seed):
     }
     if missing:
         return row
+    if seed == 1:
+        export(args.out, policy, model)
     result = suspended.plan(args.solver, args.story, model, seed)
     commands = result.pop("commands")
-    won, ending = replay(args.vm, args.story, seed, commands)
+    won, ending = replay(args.vm, args.story, seed, commands, markers(suspended.DIGEST))
     diagnostics.update(result, ending=ending)
     row.update(
         commands=commands,
@@ -103,11 +126,18 @@ def prepare(args):
     }
 
 
+def export(out, policy, model):
+    """Persist the exact operator input for independent scheduling studies."""
+    path = out / f"{policy}.rules"
+    path.write_text(json.dumps(model), encoding="utf8")
+    return path
+
+
 def single_player(args, models, policy, seed):
     """Count each retained timed leg once before expanding its intermediate moves."""
     model = models[policy]
     rules = model["rules"]
-    graph = nx.DiGraph((p, r["id"]) for r in rules for p in r["requires"])
+    graph = constraints.graph(rules)
     info = model["diagnostics"]
     synthesized = (
         info["prefix"]
@@ -127,12 +157,11 @@ def single_player(args, models, policy, seed):
     if not any(r["goal"] for r in rules):
         row["diagnostics"]["missing"] = "terminal operator"
         return row
-    path = args.out / f"{policy}.rules"
-    path.write_text(json.dumps(model), encoding="utf8")
+    path = export(args.out, policy, model)
     plan = panel.solve(args.solver, args.story, path)
     commands = plan["commands"]
     won, ending = replay(
-        args.vm, args.story, seed, commands, PANEL[digest(args.story)][1:]
+        args.vm, args.story, seed, commands, markers(digest(args.story))
     )
     row["diagnostics"].update(transcript_tail=ending)
     return dict(
@@ -179,24 +208,19 @@ def main(argv=None):
     mode.add_argument("--joint", action="store_true")
     mode.add_argument("--control", type=Path)
     args = parser.parse_args(argv)
-    frozen = {
-        k: digest(v)
-        for k, v in vars(args).items()
-        if k not in ("out", "joint") and v is not None
-    }
-    frozen["joint"] = args.joint
-    frozen["sources"] = {
-        p.name: digest(p)
-        for p in Path(__file__).parent.glob("*.py")
-        if not p.name.startswith("test_")
-    }
-    if args.control:
-        runner = partial(single_player, args, endings(args))
-        seeds = [1]
-    else:
-        runner = partial(evaluate, args, prepare(args))
-        seeds = [1, 2, 3, 42]
-    print(json.dumps(ablation.run(args.out, frozen, seeds, runner)))
+    frozen = inputs(args, joint=args.joint)
+    prepare_models, score = (
+        (endings, single_player) if args.control else (prepare, evaluate)
+    )
+
+    @cache
+    def models():
+        return prepare_models(args)
+
+    def runner(policy, seed):
+        return score(args, models(), policy, seed)
+
+    print(json.dumps(ablation.run(args.out, frozen, seeds(frozen["story"]), runner)))
 
 
 if __name__ == "__main__":

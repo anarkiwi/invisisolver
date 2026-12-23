@@ -3,35 +3,15 @@
 import argparse
 import json
 from pathlib import Path
-import subprocess
-from tempfile import NamedTemporaryFile
 
 from tqdm import tqdm
 
 from tools import constraints, repair_study, panel
-from tools.endings import PANEL
 
 
 def matches(story, trial, expected):
     """Confirm each moved operator still performs its masked object writes."""
-    with NamedTemporaryFile(dir=story.parent, mode="w", encoding="utf8") as stream:
-        stream.write("\n".join(trial) + "\n")
-        stream.flush()
-        ir = json.loads(
-            subprocess.check_output(
-                [
-                    "target/release/invisisolver",
-                    story,
-                    "--ir",
-                    "--seed=1",
-                    f"--trace={stream.name}",
-                ],
-                stderr=subprocess.PIPE,
-            )
-        )
-    turns = ir["trace"]["turns"]
-    if len(turns) != len(trial) + 1 or ir["trace"]["checks"]["mismatches"]:
-        raise ValueError("incomplete intervention trace")
+    turns = panel.replay_trace("target/release/invisisolver", story, 1, trial)
     for i, effects in expected:
         actual = list(panel.changes(turns[i + 1]))
         for effect in effects:
@@ -50,8 +30,8 @@ def moved_writes(writes, index, end):
 
 def probe(model, commands, verify, check=None):
     """Measure single reversals separately before testing their joint schedule."""
-    pairs = list(constraints.reversals(model["rules"], commands))
     positions = constraints.positions(model["rules"], commands)
+    pairs = list(constraints.reversals(model["rules"], commands, positions))
     writes = {
         positions[r["id"]]: r["changes"] for r in model["rules"] if r["id"] in positions
     }
@@ -88,7 +68,7 @@ def main(argv=None):
     sample = json.loads(args.evidence.read_text(encoding="utf8"))["native"]["after"][
         "seed-1"
     ]
-    markers = PANEL.get(repair_study.digest(args.story))
+    markers = repair_study.markers(repair_study.digest(args.story))
 
     def verify(commands):
         return repair_study.replay(
@@ -96,7 +76,7 @@ def main(argv=None):
             args.story,
             1,
             commands,
-            *([markers[1:]] if markers else []),
+            markers,
         )[0]
 
     if not sample["solved"] or not verify(sample["commands"]):

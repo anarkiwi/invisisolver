@@ -1,5 +1,6 @@
 """Recover only necessary location edges and test ordering interventions."""
 
+from itertools import combinations
 import json
 from pathlib import Path
 
@@ -151,3 +152,56 @@ def test_replayed_location():
     expected = [(0, rule(0, "n", 64, destination=137)["changes"])]
     assert interventions.matches(story, ["n"], expected)
     assert not interventions.matches(story, ["wait"], expected)
+
+
+def test_cover_subsets():
+    """Adjacent deletions preserve all indirect pairs with nonconsecutive IDs."""
+    rules = [
+        rule(42, "down", 1, [8, 3]),
+        rule(3, "up", 1, [12]),
+        rule(12, "read", 1),
+        rule(8, "open", 1, [3]),
+        rule(4, "take", 1, [3]),
+        rule(6, "look", 1),
+        rule(5, "close", 1, [42, 4]),
+    ]
+    order = constraints.graph(rules)
+    closure = set(nx.transitive_closure_dag(order).edges)
+    covers = nx.transitive_reduction(order).edges
+    assert constraints.ordered_pairs(order) == len(closure)
+    for size in range(len(covers) + 1):
+        for removed in combinations(covers, size):
+            relaxed = constraints.relax({"rules": rules}, iter(removed))
+            actual = constraints.graph(relaxed["rules"])
+            assert actual.nodes == order.nodes
+            assert set(nx.transitive_closure_dag(actual).edges) == closure.difference(
+                removed
+            )
+            assert actual.edges == nx.transitive_reduction(actual).edges
+
+
+def test_repeated_commands():
+    """A unique final command requires one of two earlier identical actions."""
+    rules = [
+        rule(9, "take", 1),
+        rule(2, "take", 1),
+        rule(7, "open", 1, [2]),
+        rule(1, "look", 1, [7]),
+    ]
+    commands = ["take", "open", "look"]
+    turns = constraints.positions(rules, commands)
+    assert turns == {2: 0, 7: 1, 1: 2}
+    assert set(constraints.reversals(rules, commands, turns)) == {
+        (0, 1, 2, 7),
+        (1, 2, 7, 1),
+    }
+    assert not list(constraints.reversals(rules, commands, {}))
+    assert constraints.positions(rules, commands + ["take"]) == {**turns, 9: 3}
+    assert not constraints.positions(rules, ["take"])
+
+
+def test_conflicting_location():
+    """A guard cannot imply an ordering opposite to an explicit prerequisite."""
+    rules = [rule(1, "go", 1, [2], 2), rule(2, "open", 2)]
+    with pytest.raises(ValueError, match="partial order"):
+        constraints.ablate({"rules": rules}, {44: 1})

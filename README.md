@@ -1,44 +1,36 @@
 # invisisolver
 
-Rust solver for trusted V3 Z-machine stories. It forks an instrumented interpreter, learns object transitions and checks plans by replay. The main benchmark is Infocom’s *Suspended*.
+Rust solver and analysis tools for trusted V3 Z-machine stories. The solver forks an instrumented interpreter, learns object transitions and checks plans by replay.
 
-| Starting information | Verified result |
-| --- | --- |
-| Suspended binary and containment goals | Joint robot movement in 2 inputs, joint inventory in 6, camera retrieval in 21 |
-| Suspended binary and a winning demonstration | A different 57-input rank-one solution at RNG seed 1 |
-| Zork I binary and victory text | Partial route with six treasures deposited |
+| Task | Inputs | Verified result |
+|---|---|---|
+| [Discovery](docs/discovery.md) | Suspended story and containment goals | Joint movement in 2 inputs, joint inventory in 6, camera retrieval in 21 |
+| [Ending search](docs/victory.md) | Zork I story and victory text | Partial route with six treasures deposited |
+| [Assisted planning](docs/ir-panel.md) | Stories, demonstration-derived operators and hand-selected IR | Zork I 350/350, Planetfall 80/80, Suspended rank 1 on four seeds |
 
-**Autonomous full-game victory remains open.** The binary-only learner assumes Suspended’s object conventions. Its strict expected-failure tests cover victory, Iris acquiring the fuse and Sensa acquiring the cutter. An unexpected success or a different failure fails the test.
+Autonomous full-game victory remains open. The assisted models retain puzzle actions, timing and ordering information.
 
-## Run
+## Build and run
 
-Use Linux with stable Rust, Git, curl, a C compiler for bundled SQLite and Inform 6. Cargo runs `prepare.sh` for the pinned interpreter. Fixtures download into ignored storage. Full tests also require Z3 and dfrotz 2.54. The experiment scripts use Bash, Perl and jq.
+Use Linux, stable Rust, Git, curl, a C compiler for bundled SQLite and Inform 6. Run from the repository root. Keep downloaded fixtures, traces and study outputs in ignored storage.
 
 ```sh
+umask 077
 ./prepare.sh
 tests/fixtures.sh
 cargo build --release --locked
+export RAYON_NUM_THREADS=2
 solver=target/release/invisisolver
 "$solver" target/suspended.z3 --discover 1 >target/model.json
 "$solver" target/suspended.z3 --regress 'in=camera:Poet' target/model.json 1
 ```
 
-Set `RAYON_NUM_THREADS` to control CPU parallelism. Keep the same game seed for discovery, planning and replay.
-
 ## Verify
+
+Full fixture tests also use Z3 and dfrotz 2.54. The experiment scripts use Bash, Perl and jq. For Python tools follow the [environment setup](docs/stoneburner.md).
 
 ```sh
 cargo test --release --locked -- --include-ignored
-tests/discover.sh
-tests/regress.sh
-tests/layout.sh 42 43
-tests/fuzz.sh
 ```
 
-- [Infocom fixtures and solver gap inventory](docs/infocom.md)
-- [Stoneburner scheduling, replay evidence and confirmation](docs/stoneburner.md)
-- [Paired solver studies and peer review](docs/peers.md)
-- [Debugger, disassembly, parallel probes, slicing and benchmarks](docs/tools.md)
-- [Discovery and layout tests](docs/discovery.md) · [Action learning](docs/regression.md) · [Schedule fuzzing](docs/fuzz.md)
-- [Search and replay](docs/search.md) · [Zork I victory analysis](docs/victory.md) · [Walkthrough probes across five games](docs/inference.md)
-- [CLI reference and further experiments](docs/cli.md)
+[Documentation index](docs/README.md) · [CLI](docs/cli.md) · [Reproduce assisted wins](docs/ir-panel.md) · [Compare policies](docs/stoneburner.md)

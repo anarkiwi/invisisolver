@@ -262,6 +262,7 @@ fn summarize(
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum View {
     Full,
+    Trace,
     Stats,
     Explain(usize),
     Dot,
@@ -323,10 +324,13 @@ pub fn run(story: &[u8], args: &[String]) -> Result<()> {
     let mut handlers = false;
     let mut view = View::Full;
     for arg in args {
-        if arg == "--stats" || arg == "--dot" || arg.starts_with("--explain=") {
+        if matches!(arg.as_str(), "--stats" | "--dot" | "--trace-only")
+            || arg.starts_with("--explain=")
+        {
             ensure!(view == View::Full, "choose only one IR view");
             view = match arg.as_str() {
                 "--stats" => View::Stats,
+                "--trace-only" => View::Trace,
                 "--dot" => View::Dot,
                 _ => View::Explain(usize::from_str_radix(
                     arg[10..].trim_start_matches("0x"),
@@ -350,6 +354,10 @@ pub fn run(story: &[u8], args: &[String]) -> Result<()> {
     ensure!(
         view != View::Dot || (!roots.is_empty() && !handlers && path.is_none()),
         "DOT requires explicit routines only"
+    );
+    ensure!(
+        view != View::Trace || (path.is_some() && roots.is_empty() && !handlers),
+        "--trace-only requires a trace file without routine roots or handlers"
     );
     let vm = machine(story, seed);
     let mut report = json!({"version":1,"story_sha256":format!("{:x}",Sha256::digest(story))});
@@ -375,9 +383,13 @@ pub fn run(story: &[u8], args: &[String]) -> Result<()> {
             .map(String::from)
             .collect::<Vec<_>>();
         let trace = trace::collect(story, seed, &commands)?;
+        report["trace"] = trace.report;
+        if view == View::Trace {
+            println!("{report}");
+            return Ok(());
+        }
         observed = trace.calls;
         roots.extend(observed.values().flatten().copied());
-        report["trace"] = trace.report;
     }
 
     let mut ir = analyze(

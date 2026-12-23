@@ -1,5 +1,7 @@
 # Planning from learned action rules
 
+For the three-game comparison, see the [assisted IR panel](ir-panel.md). This guide covers the Suspended learner and its native scheduler.
+
 The learner needs a successful trace. The planner takes a story, a goal, an unordered rule model and a seed. Its CLI accepts no walkthrough or initial snapshot. The model contains learned commands, including reset codes, object changes and prerequisite relations. It retains substantial information from the solution.
 
 ## Reproduce

@@ -478,6 +478,17 @@ fn semantic_report() -> Result<()> {
             &format!("--trace={}", file.path().display()),
         ],
     )?)?;
+    let trace = format!("--trace={}", file.path().display());
+    let compact: Value =
+        serde_json::from_str(&cli("planetfall", &["--ir", "--trace-only", &trace])?)?;
+    for field in ["trace", "story_sha256", "version"] {
+        assert_eq!(compact[field], report[field]);
+    }
+    assert!(compact.get("functions").is_none());
+    assert!(cli("planetfall", &["--ir", "--trace-only"]).is_err());
+    for other in ["--handlers", "--routine=7b24", "--stats"] {
+        assert!(cli("planetfall", &["--ir", "--trace-only", &trace, other]).is_err());
+    }
     assert_eq!(report["trace"]["checks"]["mismatches"], json!([]));
     assert!(
         report["trace"]["timer_candidates"]

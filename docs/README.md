@@ -1,0 +1,38 @@
+# Solver documentation
+
+Start with the [build and fixture setup](../README.md#build-and-run). Commands assume the repository root. Use the same story release and seed throughout a comparison. Keep generated story data, demonstrations, reports and ledgers private.
+
+## Choose an experiment
+
+| Question | Start here | Evidence |
+|---|---|---|
+| What can the solver discover from a binary? | [Suspended discovery](discovery.md) and [Zork I ending search](victory.md) | Replayed subgoals and known gaps |
+| Can one scheduler execute all three assisted models? | [Full-game IR panel](ir-panel.md) | Independent dfrotz endings, scores and ranks |
+| How much action order comes from a demonstration? | [Ordering constraints](constraint-ablation.md) | Supplied edges, ordered pairs, scheduler trials and replay |
+| Where does a planner lose progress? | [Compile human goal oracles](goal-oracles.md) and [evaluate planners](planning.md) | Local, joint, milestone and terminal outcomes |
+| Which cases support a transfer claim? | [Corpus selection](corpus.md) and [catalog inventory](infocom.md) | Development, transfer and reserve assignments |
+
+For policy changes, read the [native evaluator](evaluation.md) and run the [Stoneburner comparisons](stoneburner.md). The literal suites test search regressions. Run the relevant native or assisted experiment as well. A development nomination still requires independent confirmation.
+
+## Inspect a story
+
+1. [CLI reference](cli.md) and [debugger, disassembly and probes](tools.md)
+2. [Grammar and state extraction](extraction.md), [lifted routines and traces](ir.md), [objects and transitions](model.md)
+3. [Relational queries](relations.md), [ZIL source audit](zil.md) and [vocabulary ablation](zil-ablation.md)
+
+## Understand the planners
+
+- [Search and replay](search.md), [object goals](objects.md) and [parallel search examples](forks.md)
+- [Execution graphs](graph.md), [symbolic reuse](symbolic.md) and [backward planning for interdependent goals](causal.md)
+- [Walkthrough probes](inference.md) and [learning state keys](refinement.md)
+
+## Reproduce Suspended experiments
+
+[Travel](navigation.md), [action ordering](ordering.md) and [action selection](selection.md) prepare demonstrations for [rule learning and regression](regression.md). [Schedule fuzzing](fuzz.md) explores alternatives. [Layout tests](discovery.md#layout-fuzzing) exercise the binary reader under handler relocation.
+
+```sh
+tests/discover.sh
+tests/regress.sh
+tests/layout.sh 42 43
+tests/fuzz.sh
+```

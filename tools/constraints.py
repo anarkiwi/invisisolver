@@ -1,13 +1,10 @@
 """Recover order from location guards in the native regression model."""
 
 from collections import defaultdict
-import json
-import subprocess
-from tempfile import NamedTemporaryFile
 
 import networkx as nx
 
-from tools.panel import changes
+from tools.panel import changes, replay_trace
 from tools.world import inventory
 
 
@@ -19,13 +16,7 @@ def boot(solver, story, seed):
         for key, f in inventory(data).items()
         if key.startswith("parent:")
     }
-    with NamedTemporaryFile(dir=story.parent) as source:
-        ir = json.loads(
-            subprocess.check_output(
-                [solver, story, "--ir", f"--trace={source.name}", f"--seed={seed}"]
-            )
-        )
-    for e in changes(ir["trace"]["turns"][0]):
+    for e in changes(replay_trace(solver, story, seed, [])[0]):
         if e["field"] == 4:
             state[e["object"]] = e["after"]
     return state
@@ -49,10 +40,10 @@ def infer(rules, initial):
         obj, room = fact
         if initial[obj] == room:
             continue
+        writers = producers[fact]
         for user in users:
-            writers = producers[fact] - {user}
-            if len(writers) == 1:
-                reasons[writers.pop(), user].append(fact)
+            if len(writers) - (user in writers) == 1:
+                reasons[(writers - {user}).pop(), user].append(fact)
     return reasons
 
 
@@ -65,32 +56,59 @@ def graph(rules):
     return result
 
 
-def project(model, order):
-    """Replace prerequisites without changing the operator inventory."""
-    return {
-        **model,
-        "rules": [
-            dict(r, requires=sorted(order.predecessors(r["id"])))
-            for r in model["rules"]
-        ],
-    }
+class _Reachability:
+    """Encode each strict descendant set as bits in reverse topological order."""
+
+    def __init__(self, order):
+        self.nodes = list(nx.topological_sort(order))
+        self.nodes.reverse()
+        self.bit = {node: 1 << i for i, node in enumerate(self.nodes)}
+        self.rows = dict.fromkeys(order, 0)
+        for node in self.nodes:
+            row = 0
+            for child in order[node]:
+                row |= self.bit[child] | self.rows[child]
+            self.rows[node] = row
+
+    def covers(self):
+        """The highest remaining bit is minimal among remaining descendants."""
+        for node, row in self.rows.items():
+            # Keep NetworkX reduction iteration order for the intervention probes.
+            children = set()
+            while row:
+                child = self.nodes[row.bit_length() - 1]
+                children.add(child)
+                row &= ~(self.bit[child] | self.rows[child])
+            for child in children:
+                yield node, child
+
+    def project(self, model, skip=()):
+        """Emit cover prerequisites directly, preserving operator inventory."""
+        parents = defaultdict(list)
+        for edge in self.covers():
+            if edge not in skip:
+                left, right = edge
+                parents[right].append(left)
+        return {
+            **model,
+            "rules": [
+                dict(r, requires=sorted(parents[r["id"]])) for r in model["rules"]
+            ],
+        }
+
+
+def ordered_pairs(order):
+    """Count distinct precedence relations, including indirect ones."""
+    return sum(row.bit_count() for row in _Reachability(order).rows.values())
 
 
 def ablate(model, initial):
     """Remove precedence implied by guard producers or by other retained edges."""
-    original = graph(model["rules"])
+    order = _Reachability(graph(model["rules"]))
     reasons = infer(model["rules"], initial)
-    joint = original.copy()
-    joint.add_edges_from(reasons)
-    reduced = nx.transitive_reduction(joint)
-    if (
-        nx.transitive_closure_dag(joint).edges
-        != nx.transitive_closure_dag(original).edges
-    ):
+    if any(not order.rows[left] & order.bit[right] for left, right in reasons):
         raise ValueError("location assumptions change the partial order")
-    retained = reduced.copy()
-    retained.remove_edges_from(reasons)
-    return project(model, retained), reasons
+    return order.project(model, reasons), reasons
 
 
 def recover(model, initial):
@@ -98,38 +116,48 @@ def recover(model, initial):
     reasons = infer(model["rules"], initial)
     order = graph(model["rules"])
     order.add_edges_from(reasons)
-    return project(model, nx.transitive_reduction(order))
+    return _Reachability(order).project(model)
 
 
 def positions(rules, commands):
     """Match unique actions, including prerequisites of later mandatory actions."""
     order = graph(rules)
+    names = {r["id"]: r["cmd"] for r in rules}
     ids = defaultdict(set)
-    for r in rules:
-        ids[r["cmd"]].add(r["id"])
+    for i, name in names.items():
+        ids[name].add(i)
     needed = {next(iter(ids[c])) for c in commands if len(ids[c]) == 1}
-    for i in needed.copy():
-        needed.update(nx.ancestors(order, i))
+    for i in reversed(list(nx.topological_sort(order))):
+        if i in needed:
+            needed.update(order.pred[i])
+    blocked = dict(order.in_degree())
+    ready = defaultdict(set)
+    for i, name in names.items():
+        if not blocked[i]:
+            ready[name].add(i)
     placed = {}
     for turn, cmd in enumerate(commands):
-        ready = {
-            i
-            for i in ids[cmd]
-            if i not in placed and order.pred[i].keys() <= placed.keys()
-        }
-        if len(ready) > 1:
-            ready &= needed
-        if len(ready) == 1:
-            placed[ready.pop()] = turn
+        choices = ready[cmd]
+        if len(choices) > 1:
+            choices = choices & needed
+        if len(choices) == 1:
+            i = next(iter(choices))
+            ready[cmd].remove(i)
+            placed[i] = turn
+            for child in order[i]:
+                blocked[child] -= 1
+                if not blocked[child]:
+                    ready[names[child]].add(child)
     return placed
 
 
-def reversals(rules, commands):
+def reversals(rules, commands, turns=None):
     """Reverse one cover pair while respecting all other precedence relations."""
     order = graph(rules)
-    turns = positions(rules, commands)
+    if turns is None:
+        turns = positions(rules, commands)
     by_id = {r["id"]: r for r in rules}
-    for left, right in nx.transitive_reduction(order).edges:
+    for left, right in _Reachability(order).covers():
         if (
             left not in turns
             or right not in turns
@@ -162,9 +190,11 @@ def local_pair(left, right):
 
 def relax(model, pairs):
     """Delete only the specified cover pairs, preserving all other reachability."""
-    order = graph(model["rules"])
-    if not set(pairs) <= nx.transitive_reduction(order).edges:
+    order = _Reachability(graph(model["rules"]))
+    removed = set(pairs)
+    if removed and removed.difference(order.covers()):
         raise ValueError("expected cover edges")
-    closure = nx.transitive_closure_dag(order)
-    closure.remove_edges_from(pairs)
-    return project(model, nx.transitive_reduction(closure))
+    # Removing only covers preserves transitivity, even for adjacent deletions.
+    for left, right in removed:
+        order.rows[left] &= ~order.bit[right]
+    return order.project(model)

@@ -226,3 +226,21 @@ def test_waypoint_compilation():
     ]
     with pytest.raises(ValueError, match="no route"):
         list(routes.route(graph, 1, 4, 2))
+
+
+def test_trace_identity(monkeypatch):
+    """Do not join an operator with a different prompt at the same index."""
+    story = Path("target/planetfall.z3")
+    report = {
+        "story_sha256": endings.PLANET,
+        "trace": {
+            "seed": 1,
+            "checks": {"mismatches": []},
+            "turns": [{}, {"command": "look"}],
+        },
+    }
+    monkeypatch.setattr(
+        panel.subprocess, "check_output", lambda *_args, **_kw: json.dumps(report)
+    )
+    with pytest.raises(ValueError, match="prompt trace"):
+        panel.replay_trace(SOLVER, story, 1, ["wait"])
