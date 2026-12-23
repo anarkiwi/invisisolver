@@ -9,6 +9,7 @@ mod frotz;
 mod grammar;
 mod graph;
 mod index;
+mod ir;
 mod lift;
 mod novelty;
 mod oracle;
@@ -626,6 +627,7 @@ fn solve_measured(
     let mut symbolic = false;
     let mut guided = false;
     let mut subgoals = false;
+    let mut semantic = false;
     let mut state_limit = 50_000;
     let mut facts = None;
     let mut prefix = None;
@@ -647,8 +649,9 @@ fn solve_measured(
             }
             flag if flag.starts_with("--facts=") => facts = flag.strip_prefix("--facts="),
             "--compact" => compact = true,
-            "--symbolic" | "--causal" | "--subgoals" => {
-                subgoals |= flag == "--subgoals";
+            "--symbolic" | "--causal" | "--subgoals" | "--semantic" => {
+                semantic |= flag == "--semantic";
+                subgoals |= semantic || flag == "--subgoals";
                 guided |= flag != "--symbolic";
                 symbolic = true;
                 compact = true;
@@ -680,7 +683,7 @@ fn solve_measured(
     }
     ensure!(
         (facts.is_none() && !compact) || graph_mode.is_some(),
-        "--compact, --symbolic, --causal, --subgoals and --facts require --graph or --strong"
+        "--compact, --symbolic, --causal, --subgoals, --semantic and --facts require --graph or --strong"
     );
     ensure!(
         graph_mode.is_none() || mode == Mode::Exact,
@@ -769,7 +772,7 @@ fn solve_measured(
         goal,
     };
     if guided && let Outcome::Next(start) = &actual {
-        search.causal = causal::Plan::new(story, &live, start, &search, subgoals)?;
+        search.causal = causal::Plan::new(story, &live, start, &search, subgoals, semantic)?;
         if search.causal.is_none() {
             eprintln!("no causal model for this request, using symbolic search");
         }
@@ -859,7 +862,7 @@ fn solve_measured(
 fn run(args: &[String]) -> Result<Vec<String>> {
     ensure!(
         args.len() >= 3,
-        "usage: invisisolver STORY GOAL DEPTH [SEED [--world[=FILE]|--world-globals|--iw|--iw1|--iw2|--graph|--strong] [--compact|--symbolic|--causal|--subgoals] [--states=N] [--from=FILE] [--facts=FILE] [--zil|--explore|--actors] [--prompt-words=ENDING] [--deps] [--frotz] [COMMAND ...]]"
+        "usage: invisisolver STORY GOAL DEPTH [SEED [--world[=FILE]|--world-globals|--iw|--iw1|--iw2|--graph|--strong] [--compact|--symbolic|--causal|--subgoals|--semantic] [--states=N] [--from=FILE] [--facts=FILE] [--zil|--explore|--actors] [--prompt-words=ENDING] [--deps] [--frotz] [COMMAND ...]]"
     );
     solve(
         &fs::read(&args[0])?,
@@ -885,6 +888,7 @@ pub fn cli() -> Result<()> {
     if let [file, flag, rest @ ..] = args.as_slice() {
         let tool: fn(&[u8], &[String]) -> Result<()> = match flag.as_str() {
             "--debug" => debug::run,
+            "--ir" => ir::run,
             "--disasm" => dis::run,
             "--probe" => probe::run,
             "--bench" => probe::bench,

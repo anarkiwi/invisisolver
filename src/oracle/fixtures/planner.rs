@@ -223,7 +223,7 @@ impl Case {
 
 pub(crate) fn run(path: &str, policy: &str) -> Result<()> {
     ensure!(
-        matches!(policy, "symbolic" | "causal" | "subgoals")
+        matches!(policy, "symbolic" | "causal" | "subgoals" | "semantic")
             || assistance::POLICIES.contains(&policy),
         "unknown planning policy"
     );

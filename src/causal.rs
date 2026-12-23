@@ -127,6 +127,7 @@ impl Plan {
         start: &State,
         search: &Search,
         subgoals: bool,
+        semantic: bool,
     ) -> Result<Option<Self>> {
         let g = &search.generator;
         let player_id = if subgoals && g.grammar.is_some() && g.expedition.is_none() {
@@ -269,7 +270,7 @@ impl Plan {
             (row[0] == 0 && tables.verbs[&verb].contains(&"wait"))
                 .then(|| tables.verbs[&verb][0].to_owned())
         });
-        let operators = subgoals.then(|| subgoals::Operators::read(story, vm, &tables));
+        let operators = subgoals.then(|| subgoals::Operators::read(story, vm, &tables, semantic));
         Ok(Some(Self {
             operators,
             joint: search.relations.is_some(),

@@ -48,7 +48,7 @@ pub(crate) fn literal(o: &Operand) -> Option<u16> {
     }
 }
 
-fn edges(i: &Instruction) -> impl Iterator<Item = usize> {
+pub(crate) fn edges(i: &Instruction) -> impl Iterator<Item = usize> {
     match i.opcode {
         OP0_176 | OP0_177 | OP0_179 | OP0_183 | OP0_184 | OP0_186 | OP1_139 => [None, None],
         OP1_140 => [
@@ -464,7 +464,7 @@ pub(crate) fn branch_joins(vm: &Vm, start: usize) -> BTreeMap<usize, Option<usiz
     joins
 }
 
-fn dominators(
+pub(crate) fn dominators(
     code: &BTreeMap<usize, Instruction>,
     start: usize,
 ) -> BTreeMap<usize, (usize, Option<bool>)> {

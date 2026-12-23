@@ -60,11 +60,11 @@ pub(super) struct Operators {
 
 pub(crate) fn open_mask(story: &[u8], vm: &Vm) -> Result<Option<u32>> {
     let tables = syntax::parse(story, vm.entries())?;
-    Ok(Operators::read(story, vm, &tables).open)
+    Ok(Operators::read(story, vm, &tables, false).open)
 }
 
 impl Operators {
-    pub(super) fn read(story: &[u8], vm: &Vm, tables: &syntax::Tables<'_>) -> Self {
+    pub(super) fn read(story: &[u8], vm: &Vm, tables: &syntax::Tables<'_>, semantic: bool) -> Self {
         let mut forms = BTreeMap::<usize, BTreeSet<_>>::new();
         for &(verb, row) in &tables.rows {
             if row[0] == 1
@@ -79,40 +79,33 @@ impl Operators {
         let mut effects = BTreeMap::<(u8, Bit), Vec<Writer>>::new();
         let mut opens = BTreeSet::new();
         let mut closes = BTreeSet::new();
+        let lifted = semantic
+            .then(|| {
+                crate::ir::operators(vm, story, &forms.keys().copied().collect::<Vec<_>>()).ok()
+            })
+            .flatten()
+            .unwrap_or_default();
         for (base, forms) in forms {
-            let routine = Routine::decode(vm, story, base, &mut Vec::new());
-            for ins in routine.code.values() {
-                let (OP2_11 | OP2_12, [Variable(slot @ 16..), arg]) =
-                    (ins.opcode, ins.operands.as_slice())
-                else {
-                    continue;
-                };
-                let Some(attr) = literal(arg).filter(|&a| a < 32) else {
-                    continue;
-                };
-                let mask = 1 << (31 - attr);
-                let set = ins.opcode == OP2_11;
+            let rules = lifted
+                .get(&base)
+                .cloned()
+                .unwrap_or_else(|| direct_writers(vm, story, base));
+            for &crate::ir::Writer {
+                slot,
+                mask,
+                set,
+                ref guards,
+            } in &rules
+            {
                 if set && forms.contains("open <direct>") {
-                    opens.insert((*slot, mask));
+                    opens.insert((slot, mask));
                 }
                 if !set && forms.contains("close <direct>") {
-                    closes.insert((*slot, mask));
+                    closes.insert((slot, mask));
                 }
-                let guards = routine
-                    .guards(ins.addr)
-                    .into_iter()
-                    .filter_map(|(test, value)| {
-                        let (OP2_10, [Variable(v), bit]) = (test.opcode, test.operands.as_slice())
-                        else {
-                            return None;
-                        };
-                        let bit = literal(bit)?;
-                        (*v == *slot && bit < 32).then(|| (1 << (31 - bit), value))
-                    })
-                    .collect::<Vec<_>>();
                 for form in &forms {
                     effects
-                        .entry((*slot, (mask, set)))
+                        .entry((slot, (mask, set)))
                         .or_default()
                         .push(Writer {
                             form: form.clone(),
@@ -324,6 +317,40 @@ impl Plan {
     }
 }
 
+fn direct_writers(vm: &Vm, story: &[u8], base: usize) -> Vec<crate::ir::Writer> {
+    let mut rules = Vec::new();
+    let routine = Routine::decode(vm, story, base, &mut Vec::new());
+    for ins in routine.code.values() {
+        let (OP2_11 | OP2_12, [Variable(slot @ 16..), arg]) = (ins.opcode, ins.operands.as_slice())
+        else {
+            continue;
+        };
+        let Some(attr) = literal(arg).filter(|&a| a < 32) else {
+            continue;
+        };
+        let mask = 1 << (31 - attr);
+        let set = ins.opcode == OP2_11;
+        let guards = routine
+            .guards(ins.addr)
+            .into_iter()
+            .filter_map(|(test, value)| {
+                let (OP2_10, [Variable(v), bit]) = (test.opcode, test.operands.as_slice()) else {
+                    return None;
+                };
+                let bit = literal(bit)?;
+                (*v == *slot && bit < 32).then(|| (1 << (31 - bit), value))
+            })
+            .collect::<Vec<_>>();
+        rules.push(crate::ir::Writer {
+            slot: *slot - 16,
+            mask,
+            set,
+            guards,
+        });
+    }
+    rules
+}
+
 #[cfg(test)]
 mod tests {
     use crate::{Goal, solve};
@@ -346,6 +373,44 @@ mod tests {
             .map(String::from)
             .into(),
         )
+    }
+
+    #[test]
+    fn semantic_joint_goal() -> Result<()> {
+        let story = std::fs::read("target/zork1.z3")?;
+        let vm = crate::machine(&story, 1);
+        let tables = crate::syntax::parse(&story, vm.entries())?;
+        let handlers = tables
+            .rows
+            .iter()
+            .filter_map(|&(verb, row)| {
+                let form = tables.template(verb, &row)?;
+                matches!(form.as_str(), "open <direct>" | "close <direct>")
+                    .then_some(tables.actions[row[7] as usize])
+            })
+            .collect::<Vec<_>>();
+        let writers = crate::ir::operators(&vm, &story, &handlers)?;
+        let mask = super::open_mask(&story, &vm)?.unwrap();
+        for set in [false, true] {
+            assert!(
+                writers
+                    .values()
+                    .flatten()
+                    .any(|w| w.mask == mask && w.set == set)
+            );
+        }
+        let goal = "state=closed(small mailbox);carry(leaflet)";
+        let route = solve(
+            &story,
+            Goal::parse(goal)?,
+            3,
+            1,
+            ["--graph", "--semantic", "--frotz", "--states=1000", "--zil"]
+                .map(String::from)
+                .into(),
+        )?;
+        assert_eq!(route, plan("zork1", goal, 3, "--zil")?);
+        Ok(())
     }
 
     #[test]

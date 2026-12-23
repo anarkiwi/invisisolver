@@ -460,3 +460,75 @@ fn audit_checkpoint_transitions() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+#[ignore = "requires fixtures"]
+fn semantic_report() -> Result<()> {
+    let file = tempfile::NamedTempFile::new()?;
+    fs::write(
+        file.path(),
+        "wait\n".repeat(8) + "w\nget into webbing\n" + &"wait\n".repeat(12),
+    )?;
+    let report: Value = serde_json::from_str(&cli(
+        "planetfall",
+        &[
+            "--ir",
+            "--handlers",
+            "--seed=1",
+            &format!("--trace={}", file.path().display()),
+        ],
+    )?)?;
+    assert_eq!(report["trace"]["checks"]["mismatches"], json!([]));
+    assert!(
+        report["trace"]["timer_candidates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|event| event["global"] == 216
+                && event["turns"].as_array().unwrap().contains(&json!(22)))
+    );
+    let counter = report["trace"]["turns"][22]["counters"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["global"] == 216)
+        .unwrap();
+    assert_eq!(counter["after"], 11);
+    let callback = &report["functions"][counter["callback"]["routine"].to_string()];
+    let predicate = |pc: &str| &callback["defs"][callback["tests"][pc]["value"]["ref"].to_string()];
+    assert_eq!(predicate("32351")["op"], "eq_any");
+    assert_eq!(predicate("32351")["args"][1]["word"], 11);
+    assert_eq!(predicate("32355")["op"], "inside");
+    assert_eq!(
+        predicate("32355")["args"],
+        json!([{"word":52},{"word":230}])
+    );
+    for pc in [32360, 32363] {
+        assert!(
+            counter["subsequent_writes"]
+                .as_array()
+                .unwrap()
+                .contains(&json!(pc))
+        );
+        assert!(
+            callback["guards"][pc.to_string()]
+                .as_array()
+                .unwrap()
+                .ends_with(&[json!([32351, true]), json!([32355, true])])
+        );
+    }
+    assert_eq!(
+        report["functions"]["52224"]["guards"]["52234"],
+        json!([[52225, true], [52230, true]])
+    );
+    assert!(
+        report["operators"]
+            .as_object()
+            .unwrap()
+            .values()
+            .any(|v| !v.as_array().unwrap().is_empty())
+    );
+    assert!(cli("planetfall", &["--ir", "--routine=0xcc00"])?.contains("52224"));
+    assert!(cli("planetfall", &["--ir", "--routine=0"]).is_err());
+    Ok(())
+}
