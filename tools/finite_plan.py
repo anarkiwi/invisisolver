@@ -1,8 +1,50 @@
 """Factored domain closure and joint backward search on finite assignments."""
 
 from collections import defaultdict, deque
+from functools import cache
 
 from tqdm import tqdm
+
+from tools import flow
+from tools.domains import closure as close_translation
+
+
+@cache
+def _values(mask):
+    """Unpack dense word masks in fixed-width chunks."""
+    data = mask.to_bytes((mask.bit_length() + 7) // 8, "little")
+    return frozenset(
+        8 * i + bit
+        for i, byte in enumerate(data)
+        if byte
+        for bit in range(8)
+        if byte & (1 << bit)
+    )
+
+
+@cache
+def _mask(values):
+    """Pack normalized word guards without quadratic shifts."""
+    data = bytearray(flow.SIZE // 8)
+    for v in values:
+        data[v // 8] |= 1 << (v % 8)
+    return int.from_bytes(data, "little")
+
+
+@cache
+def _signed(op, bound, offset):
+    """Pull a signed comparison back through a wrapping translation."""
+    expr = {"op": op, "args": [{"input": 0}, {"word": bound}]}
+    ((_, bits),) = flow.predicates(expr)
+    return _values(flow.rotate(bits, -offset))
+
+
+def _guard_mask(test):
+    """Build a word mask for a normalized source constraint."""
+    if test is None:
+        return flow.ALL
+    bits = _mask(test[1])
+    return bits if test[2] else flow.ALL ^ bits
 
 
 def matches(value, test):
@@ -19,7 +61,11 @@ def normalize(tests):
     """Intersect memberships and subtract exclusions for each shared variable."""
     grouped = {}
     for key, values, positive in tests:
-        values = frozenset(values)
+        if isinstance(values, dict):
+            (op,) = values.keys() - {"offset"}
+            values = _signed(op, values[op], values.get("offset", 0))
+        else:
+            values = frozenset(values)
         if key in grouped:
             prior = grouped[key]
             if positive:
@@ -54,6 +100,9 @@ class Relation:
             params.append(("action", rule["actions"], True))
         self.params = normalize(params)
         self.effects = rule.get("effects", {})
+        self.deltas = rule.get("deltas", {})
+        if self.deltas.keys() & self.effects.keys():
+            raise ValueError("assignment and translation overlap")
         self.gaps = rule.get("gaps", ())
 
     @classmethod
@@ -72,7 +121,15 @@ class Relation:
     def forward(self, state, params=None):
         """Return every assignment on a matching input, including idempotent stores."""
         if self.accepts(params) and satisfies(self.guards, state):
-            return self.effects
+            if not self.deltas:
+                return self.effects
+            try:
+                return self.effects | {
+                    k: (state[k] + delta) % flow.SIZE
+                    for k, delta in self.deltas.items()
+                }
+            except (KeyError, IndexError):
+                return None
         return None
 
     def preimage(self, goals, domains, params=None):
@@ -85,6 +142,8 @@ class Relation:
                 if self.effects[key] not in values:
                     return None
             else:
+                if key in self.deltas:
+                    values = {(v - self.deltas[key]) % flow.SIZE for v in values}
                 before[key] = before.get(key, domains[key]).intersection(values)
         for key, test in self.guards.items():
             before[key] = intersect(before.get(key, domains[key]), test)
@@ -100,9 +159,48 @@ def compatible(rule):
     return Relation.coerce(rule).accepts()
 
 
+class _Transfers:
+    """Close each field under its enabled self translations and new constant seeds."""
+
+    def __init__(self, domains):
+        self.domains = domains
+        self.edges = defaultdict(dict)
+
+    def extend(self, key, seed=0):
+        """Take a fixed point over the activated translations of a single field."""
+        bits = _mask(frozenset(self.domains[key])) | seed
+        while True:
+            old = bits
+            for shift, mask in self.edges[key].items():
+                bits = close_translation(bits, shift, mask)
+            if bits == old:
+                break
+        if bits.bit_count() > len(self.domains[key]):
+            self.domains[key] = _values(bits)
+            yield key, self.domains[key]
+
+    def apply(self, relation):
+        """A later writer can unlock a previously exhausted translation chain."""
+        for key, value in relation.effects.items():
+            if value not in self.domains[key]:
+                if key in self.edges:
+                    yield from self.extend(key, 1 << value)
+                else:
+                    self.domains[key].add(value)
+                    yield key, self.domains[key]
+        for key, delta in relation.deltas.items():
+            edges = self.edges[key]
+            sources = _guard_mask(relation.guards.get(key))
+            destinations = flow.rotate(sources, delta)
+            if destinations & ~edges.get(delta, 0):
+                edges[delta] = edges.get(delta, 0) | destinations
+                yield from self.extend(key)
+
+
 def closure(initial, rules):
     """Fire each assignment once when its last field constraint becomes possible."""
     domains = {key: {value} for key, value in initial.items()}
+    transfers = _Transfers(domains)
     waiting = defaultdict(list)
     missing = {}
     ready = deque()
@@ -118,13 +216,13 @@ def closure(initial, rules):
         if not missing[i]:
             ready.append(i)
     while ready:
-        i = ready.popleft()
-        for key, value in relations[i].effects.items():
-            if value in domains[key]:
-                continue
-            domains[key].add(value)
+        for key, values in transfers.apply(relations[ready.popleft()]):
             for j, test in waiting[key]:
-                if key in missing[j] and matches(value, test):
+                if key in missing[j] and (
+                    not values.isdisjoint(test[1])
+                    if test[2]
+                    else not values.issubset(test[1])
+                ):
                     missing[j].remove(key)
                     if not missing[j]:
                         ready.append(j)
@@ -159,11 +257,32 @@ def witness(current, seen, rules, expanded):
     }
 
 
+def _candidates(relations):
+    """Index literal producers by value and translated producers only by field."""
+    index = defaultdict(lambda: defaultdict(set))
+    for i, relation in relations.items():
+        for key, value in relation.effects.items():
+            index[key][value].add(i)
+        for key in relation.deltas:
+            index[key][None].add(i)
+    return index
+
+
+def _choices(index, current):
+    candidates = set()
+    for key, values in current:
+        writers = index[key]
+        candidates.update(writers.get(None, ()))
+        for v in writers.keys() & values:
+            candidates.update(writers[v])
+    return sorted(candidates)
+
+
 def search(report, goal, limit):
     """Breadth-first regression with exact duplicate elimination and a work bound."""
     domains = {k: frozenset(v) for k, v in report["domains"].items()}
     relations = {i: Relation.coerce(report["rules"][i]) for i in report["enabled"]}
-    index = producers(relations, report["enabled"])
+    index = _candidates(relations)
     if absent := [k for k, v in goal.items() if v not in domains[k]]:
         return {"status": "outside domains", "fields": absent, "expanded": 0}
     queue = deque([frozenset((k, frozenset([v])) for k, v in goal.items())])
@@ -174,8 +293,7 @@ def search(report, goal, limit):
             if all(report["initial"][k] in values for k, values in current):
                 return witness(current, seen, relations, progress.n)
             progress.update()
-            choices = {i for k, values in current for v in values for i in index[k, v]}
-            for i in sorted(choices):
+            for i in _choices(index, current):
                 before = relations[i].preimage(current, domains)
                 if before is not None and before not in seen:
                     seen[before] = (current, i)

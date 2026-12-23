@@ -4,6 +4,8 @@ from itertools import product
 import json
 from pathlib import Path
 
+import pytest
+
 from tools import finite, finite_plan
 
 
@@ -43,6 +45,8 @@ def test_repair(capsys):
     )
     report = json.loads(capsys.readouterr().out)
     check_pod(report)
+    check_counter(report)
+    check_decrement(report)
     path = report["plan"]["rules"]
     steps = [report["rules"][i] for i in path]
     assert {r["pc"] for r in steps[:-1]} == {75295, 75524}
@@ -58,6 +62,57 @@ def test_repair(capsys):
         r["effects"].get("parent:84") == 52 and ["direct", [84], True] in r["params"]
         for r in report["rules"]
     )
+
+
+def check_decrement(report):
+    """Regress the repair through a draw and both decrement branches."""
+    goal = {"global:55": 1, "global:59": 1, "global:117": 1}
+    plan = finite_plan.search(report, goal, 10000)
+    state = report["initial"].copy()
+    counter = []
+    for index in plan["rules"]:
+        writes = finite_plan.Relation(report["rules"][index]).forward(state)
+        state.update(writes)
+        if "global:187" in writes:
+            counter.append(writes["global:187"])
+    assert counter == [2, 1, 0]
+    assert goal.items() <= state.items()
+    draws = [r for r in report["rules"] if r["pc"] == 72900]
+    assert {r["effects"]["global:187"] for r in draws} == {2, 3}
+    assert all(72896 in r["gaps"] for r in draws)
+
+
+def check_counter(report):
+    """The clock tests the incremented word and resets before returning."""
+    assert report["domains"]["global:158"] == list(range(24))
+    rules = [finite_plan.Relation(r) for r in report["rules"] if r["routine"] == 35422]
+    state = report["initial"] | {
+        "global:24": 1,
+        "global:192": 10,
+        "global:118": 65535,
+        "global:158": 22,
+        "global:0": 103,
+        "global:3": 1,
+        "global:113": 1,
+    }
+    (step,) = [writes for r in rules if (writes := r.forward(state))]
+    assert step == {"global:158": 23, "global:192": 5}
+    state.update(step)
+    (reset,) = [r for r in rules if r.forward(state)]
+    assert reset.forward(state) == {
+        "global:158": 0,
+        "global:192": 0,
+        "global:24": 0,
+        "global:118": 0,
+        "global:113": 0,
+        "global:3": 0,
+        "attribute:76:19": 1,
+        "attribute:76:11": 1,
+    }
+    domains = {k: frozenset(report["domains"][k]) for k in reset.guards}
+    before = dict(reset.preimage([("global:158", {0}), ("global:3", {0})], domains))
+    assert before["global:158"] == {23}
+    assert before["global:192"] == {5}
 
 
 def _enumerate(rule, state, action):
@@ -187,3 +242,91 @@ def test_robot_moves():
     binding = {"direct": 26, "actor": 152, "action": sensa["actions"][0]}
     assert rel.forward({"parent:152": 151}, binding)
     assert rel.forward({"parent:152": 151}, dict(binding, actor=149)) is None
+
+
+def test_signed_translation():
+    """Compare shifted signed guards and modular inverses against scalar V3 arithmetic."""
+    domains = {"x": frozenset([65533, 65534, 65535, 0, 1, 2, 32766, 32767, 32768])}
+    for op, bound, offset, truth in product(
+        ["signed_lt", "signed_gt"], [1, 65535], [-1, 1], [True, False]
+    ):
+        relation = finite_plan.Relation(
+            {
+                "guards": [["x", {op: bound, "offset": offset}, truth]],
+                "deltas": {"x": offset},
+                "effects": {"flag": 1},
+            }
+        )
+        expected = {}
+        signed_bound = bound if bound < 32768 else bound - 65536
+        for x in domains["x"]:
+            y = (x + offset) & 65535
+            signed_y = y if y < 32768 else y - 65536
+            comparison = (
+                signed_y < signed_bound
+                if op == "signed_lt"
+                else signed_y > signed_bound
+            )
+            if comparison == truth:
+                expected[x] = y
+            assert relation.forward({"x": x}) == (
+                {"x": y, "flag": 1} if x in expected else None
+            )
+        for target in [{0, 65535}, {32767, 32768}]:
+            preimage = relation.preimage([("x", target), ("flag", {1})], domains)
+            actual = (
+                set() if preimage is None else dict(preimage).get("x", domains["x"])
+            )
+            assert actual == {x for x, y in expected.items() if y in target}
+        assert relation.preimage([("flag", {0})], domains) is None
+
+
+def test_counter_activation():
+    """Check late seeds, negative guards, wraparound and competing translations."""
+    initial = {"x": 65534, "enable": 0, "done": 0}
+    rules = [
+        {"guards": [["x", [1], False]], "deltas": {"x": 1}},
+        {"guards": [["x", [1], True]], "effects": {"enable": 1}},
+        {"guards": [["enable", [1], True]], "effects": {"x": 65531}},
+        {"guards": [["x", [65531, 65532], True]], "deltas": {"x": 1}},
+        {"guards": [["x", [65533], True]], "effects": {"done": 1}},
+    ]
+    domains, enabled = finite_plan.closure(initial, rules)
+    assert domains == {
+        "x": {65531, 65532, 65533, 65534, 65535, 0, 1},
+        "enable": {0, 1},
+        "done": {0, 1},
+    }
+    report = {
+        "domains": domains,
+        "enabled": enabled,
+        "initial": initial,
+        "rules": rules,
+    }
+    plan = finite_plan.search(report, {"done": 1, "x": 65533}, 100)
+    assert plan["status"] == "witness"
+    state = initial.copy()
+    for idx in plan["rules"]:
+        state.update(finite_plan.Relation(rules[idx]).forward(state))
+    assert state == {"x": 65533, "enable": 1, "done": 1}
+    assert len(plan["rules"]) == 8
+
+
+def test_counter_stride():
+    """Alternating self edges must close over new residues without escaping guards."""
+    moves = [
+        {"guards": [["x", [0, 4], True]], "deltas": {"x": 2}},
+        {"guards": [["x", [2], True]], "deltas": {"x": 2}},
+        {"guards": [["x", [6], True]], "deltas": {"x": -1}},
+        {"guards": [["x", [5], True]], "deltas": {"x": 2}},
+    ]
+    for order in (moves, list(reversed(moves))):
+        domains, enabled = finite_plan.closure({"x": 0}, order)
+        assert domains["x"] == {0, 2, 4, 5, 6, 7}
+        assert len(enabled) == len(moves)
+    wide = finite_plan.Relation({"deltas": {"x": -2}})
+    assert wide.forward({}) is None
+    domain, _ = finite_plan.closure({"x": 1}, [wide])
+    assert domain["x"] == set(range(1, 65536, 2))
+    with pytest.raises(ValueError, match="overlap"):
+        finite_plan.Relation({"deltas": {"x": 1}, "effects": {"x": 0}})

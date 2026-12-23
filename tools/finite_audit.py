@@ -68,7 +68,10 @@ class Index:
             pre = relation.preimage(goals, self.domains)
             if pre is None:
                 continue
-            witness = {k: next(iter(self.domains[k])) for k in relation.guards}
+            witness = {
+                k: next(iter(self.domains[k]))
+                for k in relation.guards.keys() | relation.deltas.keys()
+            }
             witness.update((k, min(v)) for k, v in pre)
             witness.update(before)
             if relation.forward(witness) is not None:
