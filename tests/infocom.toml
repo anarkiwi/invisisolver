@@ -1,0 +1,204 @@
+[fixtures.zork2]
+filename = "zork2-r48-s840904.z3"
+sha256 = "39e3a8bda879e9296ac05c8bdcdae12a1a6fb447a1ef531838e82cfa2db210ac"
+sources = ["https://eblong.com/infocom/gamefiles/zork2-r48-s840904.z3"]
+
+[fixtures.deadline]
+filename = "deadline-r27-s831005.z3"
+sha256 = "df14b33428bff5057b6569427da5d9be3ccb92497b6d2d0ea7b1d3821739d629"
+sources = ["https://eblong.com/infocom/gamefiles/deadline-r27-s831005.z3"]
+
+[fixtures.zork3]
+filename = "zork3-r17-s840727.z3"
+sha256 = "62ced461c650265ea55b17e7f0e368724e0b43bf92af6f1a3d566e82c7608be2"
+sources = ["https://eblong.com/infocom/gamefiles/zork3-r17-s840727.z3"]
+
+[fixtures.starcross]
+filename = "starcross-r17-s821021.z3"
+sha256 = "50e595b07f563318a312b5dd05e7491e4d8bb5fe77786d0f09e909b7eaf846c3"
+sources = ["https://eblong.com/infocom/gamefiles/starcross-r17-s821021.z3"]
+
+[fixtures.suspended]
+filename = "suspended-mac-r8-s840521.z3"
+sha256 = "7deefcd1e4f335dfd7b446f0d6a1dd7e8cd40d71f135fe7c5b788ecbd4749b19"
+sources = ["https://eblong.com/infocom/gamefiles/suspended-mac-r8-s840521.z3"]
+
+[fixtures.witness]
+filename = "witness-r22-s840924.z3"
+sha256 = "f9114633540afa98c3bb97d1b07ffafd0c0aa20ce179d48aa7e5f46953e0904d"
+sources = ["https://eblong.com/infocom/gamefiles/witness-r22-s840924.z3"]
+
+[fixtures.planetfall]
+filename = "planetfall-r37-s851003.z3"
+sha256 = "fb6023561fd4a15aba5d921fc9213bacc2d99c513927a96aaa96e03ea86d9ca6"
+sources = ["https://eblong.com/infocom/gamefiles/planetfall-r37-s851003.z3"]
+
+[fixtures.enchanter]
+filename = "enchanter-r29-s860820.z3"
+sha256 = "bc9b99be980a1aa67c1aef89d4e5878f1f03edab62fe43ae23b2f7e2c41b1dc8"
+sources = ["https://eblong.com/infocom/gamefiles/enchanter-r29-s860820.z3"]
+
+[fixtures.infidel]
+filename = "infidel-r22-s830916.z3"
+sha256 = "739570dd8c998a7e9bc9fd4e016139e2c5679e47d6feab2daeb1bca0bc0c23b7"
+sources = ["https://eblong.com/infocom/gamefiles/infidel-r22-s830916.z3"]
+
+[fixtures.sorcerer]
+filename = "sorcerer-r15-s851108.z3"
+sha256 = "8f8522b06a97414d9f682a6c531cdf868b53518693429310a4089446b6012654"
+sources = ["https://eblong.com/infocom/gamefiles/sorcerer-r15-s851108.z3"]
+
+[fixtures.seastalker]
+filename = "seastalker-r16-s850603.z3"
+sha256 = "502e5c8e4cb82726ab61683f4d92afbb31f90fcb98b9b3dc3dbd4f97841c5582"
+sources = ["https://eblong.com/infocom/gamefiles/seastalker-r16-s850603.z3"]
+
+[fixtures.cutthroats]
+filename = "cutthroats-r23-s840809.z3"
+sha256 = "7b163a675a494a6373fc98742d02c11dc11d6e4178c3caeaadf6f250c90c5e1a"
+sources = ["https://eblong.com/infocom/gamefiles/cutthroats-r23-s840809.z3"]
+
+[fixtures.hitchhiker]
+filename = "hitchhiker-r59-s851108.z3"
+sha256 = "88b968cb0ab1f564fa40183e4e5fe93c41157fe7883a802ca31ae3095769acf6"
+sources = ["https://eblong.com/infocom/gamefiles/hitchhiker-r59-s851108.z3"]
+
+[fixtures.suspect]
+filename = "suspect-r14-s841005.z3"
+sha256 = "cdfc32fc1512f2fa89410656d7015204e94efff8aeda93a0c60cbda6eedfc30b"
+sources = ["https://eblong.com/infocom/gamefiles/suspect-r14-s841005.z3"]
+
+[fixtures.wishbringer]
+filename = "wishbringer-r69-s850920.z3"
+sha256 = "aced63a8dcaddc64119ce871ba0170fcdbfb07bf0fdb0eeec2b770f0b279fba1"
+sources = ["https://eblong.com/infocom/gamefiles/wishbringer-r69-s850920.z3"]
+
+[fixtures.amfv]
+filename = "amfv-r77-s850814.z4"
+sha256 = "81515840d2a3099f70fb78403dcba997f6d2d04e08cbe600be7e8603ff90582d"
+sources = ["https://eblong.com/infocom/gamefiles/amfv-r77-s850814.z4"]
+
+[fixtures.spellbreaker]
+filename = "spellbreaker-r87-s860904.z3"
+sha256 = "e274e4ea6da1224eeb1ad2050bf55c3998426b4de49daa2d04f0fccbd9f987ae"
+sources = ["https://eblong.com/infocom/gamefiles/spellbreaker-r87-s860904.z3"]
+
+[fixtures.ballyhoo]
+filename = "ballyhoo-r97-s851218.z3"
+sha256 = "05e6558febc163cb6e6ea6fb0d2af3a9238fe8cb1360a9245c3e81ff01da0b44"
+sources = ["https://eblong.com/infocom/gamefiles/ballyhoo-r97-s851218.z3"]
+
+[fixtures.trinity]
+filename = "trinity-r12-s860926.z4"
+sha256 = "cb3e868ac0d06e41ccd2522ba8e49842134146d822dec23b47dedd39070588d6"
+sources = ["https://eblong.com/infocom/gamefiles/trinity-r12-s860926.z4"]
+
+[fixtures.leathergoddesses]
+filename = "leathergoddesses-r59-s860730.z3"
+sha256 = "0528b5117c26b59e258542bbb7cf10910d9b3b260db9dc59dcde2e9028fbf901"
+sources = ["https://eblong.com/infocom/gamefiles/leathergoddesses-r59-s860730.z3"]
+
+[fixtures.moonmist]
+filename = "moonmist-r9-s861022.z3"
+sha256 = "fef340b8dbbdf86a699285806f99b3ae00dd8d44f0394de31811256ead69d539"
+sources = ["https://eblong.com/infocom/gamefiles/moonmist-r9-s861022.z3"]
+
+[fixtures.hollywoodhijinx]
+filename = "hollywoodhijinx-r37-s861215.z3"
+sha256 = "39845a4c71ed6fd97be3fec337bc49545c8ac7ddd33547128a94bc53ae6c958f"
+sources = ["https://eblong.com/infocom/gamefiles/hollywoodhijinx-r37-s861215.z3"]
+
+[fixtures.bureaucracy]
+filename = "bureaucracy-r116-s870602.z4"
+sha256 = "9acf66291e83f1b8b728dfcbd90484c60b57040380eac4d894857b7ea6ad5629"
+sources = ["https://eblong.com/infocom/gamefiles/bureaucracy-r116-s870602.z4"]
+
+[fixtures.stationfall]
+filename = "stationfall-r107-s870430.z3"
+sha256 = "55983c43da044e4b49206012c0fe536fbcd9aa1f291f60431d02b836e8cc9094"
+sources = ["https://eblong.com/infocom/gamefiles/stationfall-r107-s870430.z3"]
+
+[fixtures.lurkinghorror]
+filename = "lurkinghorror-r219-s870912.z3"
+sha256 = "79f06726be1683509501ec0d31415baa9789b2ff2a4c9993659de2bc21e6bfd7"
+sources = ["https://eblong.com/infocom/gamefiles/lurkinghorror-r219-s870912.z3"]
+
+[fixtures.nordandbert]
+filename = "nordandbert-r19-s870722.z4"
+sha256 = "da4f072f7ba694b237cbc0969842919a53b79d4d7f1568c3b222483d3a1369ec"
+sources = ["https://eblong.com/infocom/gamefiles/nordandbert-r19-s870722.z4"]
+
+[fixtures.plunderedhearts]
+filename = "plunderedhearts-r26-s870730.z3"
+sha256 = "3ca0810d1132de6fcd41ecb2c616f5f60c029ee1264e8757fcc274972af069b2"
+sources = ["https://eblong.com/infocom/gamefiles/plunderedhearts-r26-s870730.z3"]
+
+[fixtures.beyondzork]
+filename = "beyondzork-r57-s871221.z5"
+sha256 = "ca553e4d2c1f1127928beb7a0af3af066fab4d2c42f2297fd35c96b51a7ad6da"
+sources = ["https://eblong.com/infocom/gamefiles/beyondzork-r57-s871221.z5"]
+
+[fixtures.borderzone]
+filename = "borderzone-r9-s871008.z5"
+sha256 = "58bee822373119873a42d4a074ebbf495c4834365c27b0426561324ec505897e"
+sources = ["https://eblong.com/infocom/gamefiles/borderzone-r9-s871008.z5"]
+
+[fixtures.sherlock]
+filename = "sherlock-r26-s880127.z5"
+sha256 = "1ef017bf8895620586bb6000d18f1c39fcf22e136e1364260ec8974fb5255315"
+sources = ["https://eblong.com/infocom/gamefiles/sherlock-r26-s880127.z5"]
+
+[fixtures.zork0]
+filename = "zork0-r393-s890714.z6"
+sha256 = "a89c38f0072c8b2aaf9d2ce61c613d81ac79fcdec66419dfa92bda8db25affc1"
+sources = ["https://eblong.com/infocom/gamefiles/zork0-r393-s890714.z6"]
+
+[fixtures.shogun]
+filename = "shogun-r322-s890706.z6"
+sha256 = "775b2013f7a698aa51111f0ec4fe6fa70ad2d3fdfa147565ce044273ebb7df18"
+sources = ["https://eblong.com/infocom/gamefiles/shogun-r322-s890706.z6"]
+
+[fixtures.journey]
+filename = "journey-r83-s890706.z6"
+sha256 = "cd3cbaca2dd8d8afcd7dfe24f12fa8636b181d8676ac7254f42ace331e54d77f"
+sources = ["https://eblong.com/infocom/gamefiles/journey-r83-s890706.z6"]
+
+[fixtures.arthur]
+filename = "arthur-r74-s890714.z6"
+sha256 = "57bc01b8f80ec79e583b5f8c5b9fc5227af8baa770906e372d5cc538ffff511a"
+sources = ["https://eblong.com/infocom/gamefiles/arthur-r74-s890714.z6"]
+
+[fixtures.minizork]
+filename = "minizork-r34-s871124.z3"
+sha256 = "c74f01a232e8df4b05d7ebcba14870143f49b3c9a25f194f7a7d2c69e31ea4a6"
+sources = ["https://eblong.com/infocom/gamefiles/minizork-r34-s871124.z3"]
+
+[fixtures.minizork2]
+filename = "minizork2-r2-s871123.z3"
+sha256 = "29fb04d8c2cc76ff43a137258c691a59b6e9c01cf593e5f0818d24222c79eeae"
+sources = ["https://eblong.com/infocom/gamefiles/minizork2-r2-s871123.z3"]
+
+[fixtures.sampler]
+filename = "sampler-3ztl-r97-s870601.z3"
+sha256 = "7ab731bcba8dc5b3e28f825a45a6aa09097dcd79b4dd8077da7f155ce724faa1"
+sources = ["https://eblong.com/infocom/gamefiles/sampler-3ztl-r97-s870601.z3"]
+
+[fixtures.hypochondriac]
+filename = "hypochondriac-r11-s870225.z3"
+sha256 = "6f8996c5b8a86851a813fdf1ad43eb6c447573b499e4d4b89f767fbde1210071"
+sources = ["https://eblong.com/infocom/gamefiles/hypochondriac-r11-s870225.z3"]
+
+[fixtures.restaurant]
+filename = "restaurant-r184-s890412.z6"
+sha256 = "79b279ec3b14fe1ab35b0353047115261c64b154ed0917272db669f1924d9787"
+sources = ["https://eblong.com/infocom/gamefiles/restaurant-r184-s890412.z6"]
+
+[fixtures.abyss]
+filename = "abyss-r1-s890320.z6"
+sha256 = "5fe6ecb66d0fbdcf953700fdafc643b73f441ae4904ae9dac9d1d5892c5fbbce"
+sources = ["https://eblong.com/infocom/gamefiles/abyss-r1-s890320.z6"]
+
+[fixtures.minizork0]
+filename = "zork0-demo-r393-s890714.z6"
+sha256 = "5d5a025ef8540bf30c6f32ddf3873ecde1df51969f32d33a46563dbd886b5deb"
+sources = ["https://eblong.com/infocom/gamefiles/zork0-demo-r393-s890714.z6"]

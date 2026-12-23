@@ -5,3 +5,4 @@ target
 .deps
 vm/target
 tools/__pycache__
+.fixturecache
