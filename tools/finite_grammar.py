@@ -156,8 +156,9 @@ def motion_pairs(functions, roles, players):
                         )
 
 
-def moves(report, players, room):
-    """Use decoded room adjacency, recording door checks as unresolved."""
+def moves(report, players, room, sites=None):
+    """Bind door exits to the grammar's OPEN predicate when uniquely identified."""
+    open_bit = action_sites.open_bit(report, sites)
     for form in motion_forms(report):
         for row in report["exits"]:
             if not row.get("to") or str(row["to"]) not in report["objects"]:
@@ -170,6 +171,14 @@ def moves(report, players, room):
                 guards = [[key, [row["object"]], True]]
                 if "condition" in row:
                     guards.append([row["condition"], [0], False])
+                gaps = path.get("gaps", [])
+                if "door" in row:
+                    if open_bit is None or str(row["door"]) not in report["objects"]:
+                        gaps = [*gaps, field]
+                    else:
+                        guards.append(
+                            [f"attribute:{row['door']}:{open_bit}", [1], True]
+                        )
                 rule = {
                     "routine": row.get("routine", form["routine"]),
                     "pc": path.get("pc"),
@@ -179,7 +188,7 @@ def moves(report, players, room):
                     "params": [["direct", [direction], True], ["actor", [actor], True]]
                     + path.get("params", []),
                     "actions": [form["action"]],
-                    "gaps": [field] if "door" in row else path.get("gaps", []),
+                    "gaps": gaps,
                 }
                 if room:
                     rule["effects"][room] = row["to"]

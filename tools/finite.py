@@ -489,7 +489,7 @@ def ground(report, roles, nouns, flow, data):
     rooms = {pair.room for pair in pairs}
     yield from movement_calls(report, roles, pairs)
     yield from finite_grammar.moves(
-        report, players, rooms.pop() if len(rooms) == 1 else None
+        report, players, rooms.pop() if len(rooms) == 1 else None, sites
     )
     yield from finite_grammar.ground_sites(report, sites, players, nouns)
 

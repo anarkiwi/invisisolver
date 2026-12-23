@@ -246,12 +246,16 @@ def arguments(description):
     return parser
 
 
-def lift(options):
+def lift(options, *, paths=False):
     """Load the matching static model without any demonstration data."""
     data = options.story.read_bytes()
     fields = world.inventory(data)
     ir, roots = dispatch.expand(
-        options.solver, options.story, data, fields, ["--handlers"]
+        options.solver,
+        options.story,
+        data,
+        fields,
+        ["--handlers", "--paths"] if paths else ["--handlers"],
     )
     return Slice(ir, roots, fields), ir
 

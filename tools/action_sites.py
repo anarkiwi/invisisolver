@@ -188,6 +188,22 @@ def compile_sites(ir, callbacks=()):
     }
 
 
+def open_bit(ir, sites=None):
+    """Infer a unique open flag from a guarded direct-object OPEN write."""
+    if sites is None:
+        sites = compile_sites(ir)
+    bits = {
+        e["value"]
+        for form in ir["grammar"]["forms"]
+        if any(t["template"] == "open <direct>" for t in form["templates"])
+        for e in sites[form["routine"]]
+        if e["op"] == "set_attribute"
+        and e["object"] == "direct"
+        and ["direct", e["value"], 0] in e["guards"]
+    }
+    return next(iter(bits)) if len(bits) == 1 else None
+
+
 def _exchange_form(fn, form, roles):
     """A paired move sends the indirect object to the direct object's old parent."""
     moves = [e for e in fn["effects"] if e["op"] == "move"]

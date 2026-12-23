@@ -74,3 +74,34 @@ def test_release(game, pc, capsys):
         assert any(r["field"] == "parent:10" and r["values"] == [13] for r in rows)
     else:
         assert any(r["field"] == "scope" and r["values"] == [244] for r in needs)
+
+
+def test_seeded_door(capsys, monkeypatch):
+    """Derive both routes before replay, rejecting a failed independent check."""
+    options = ["target/planetfall.z3", "78302", "--seed", "3", "--wait-limit"]
+    replay = passes.panel.trace_report
+    calls = []
+
+    def observe(solver, story, seed, commands, *args):
+        calls.append(commands)
+        result = replay(solver, story, seed, commands, *args)
+        if commands and len(commands) == 10:
+            result["turns"][-1]["globals"] = []
+        return result
+
+    monkeypatch.setattr(passes.panel, "trace_report", observe)
+    passes.main([*options, "8"])
+    assert not json.loads(capsys.readouterr().out)["probes"]
+    assert calls == [[]]
+    calls.clear()
+    passes.main([*options, "12"])
+    data = json.loads(capsys.readouterr().out)
+    assert calls[0] == []
+    assert {tuple(c) for c in calls[1:]} == {
+        ("wait",) * 9 + (cmd,) for cmd in ("p", "in")
+    }
+    assert {p["exit"] for p in data["probes"]} == {"property:56:25", "property:56:21"}
+    for plan in data["probes"]:
+        assert [30308, 31233] in plan["events"]
+        assert not plan["verified"]
+    assert data["passes"] == data["baseline"]

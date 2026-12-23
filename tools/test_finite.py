@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from tools import bindings, finite, finite_plan
+from tools import bindings, finite, finite_grammar, finite_plan
 from tools.test_producers import lift
 
 
@@ -243,6 +243,17 @@ def test_sparse_conditions():
 
 def check_pod(report):
     """UP shares an exit routine with EAST but takes a different branch."""
+    for direction in (21, 25):
+        (entry,) = [
+            r for r in report["rules"] if r.get("exit") == f"property:56:{direction}"
+        ]
+        assert not entry["gaps"]
+        rel = finite_plan.Relation(entry)
+        assert rel.forward({"parent:52": 56, "attribute:182:11": 0}) is None
+        assert rel.forward({"parent:52": 56, "attribute:182:11": 1}) == {
+            "parent:52": 167,
+            "global:0": 167,
+        }
     (up,) = [r for r in report["rules"] if r.get("exit") == "property:167:23"]
     assert up["effects"] == {"parent:52": 96, "global:0": 96, "global:133": 30}
     assert ["attribute:182:11", [1], True] in up["guards"]
@@ -251,6 +262,34 @@ def check_pod(report):
         for r in report["rules"]
         if r.get("exit") == "property:167:29"
     )
+
+
+def test_ambiguous_open_bit():
+    """An ambiguous OPEN handler leaves door checks unresolved."""
+    report = {
+        "grammar": {
+            "forms": [
+                {"routine": 7, "templates": [{"template": "open <direct>"}]},
+                {"routine": 8, "templates": [{"template": "go <direct>"}], "action": 2},
+            ]
+        },
+        "exits": [{"object": 1, "to": 2, "door": 3, "field": "property:1:25"}],
+        "objects": {"2": {}, "3": {}},
+    }
+    sites = {
+        7: [
+            {
+                "op": "set_attribute",
+                "object": "direct",
+                "value": bit,
+                "guards": [["direct", bit, 0]],
+            }
+            for bit in (0, 1)
+        ]
+    }
+    (move,) = finite_grammar.moves(report, [4], None, sites)
+    assert move["gaps"] == ["property:1:25"]
+    assert move["guards"] == [["parent:4", [1], True]]
 
 
 def test_cellar():

@@ -4,7 +4,7 @@ from collections import defaultdict, deque
 from dataclasses import asdict, dataclass
 import json
 
-from tools import action_sites, model, panel, victory_slice
+from tools import action_sites, compose, model, panel, transition_memory, victory_slice
 
 
 @dataclass(frozen=True, order=True)
@@ -112,20 +112,6 @@ def _scope(objects):
     return Fact("scope", tuple(sorted(set(objects))))
 
 
-def _open_bit(ir):
-    sites = action_sites.compile_sites(ir)
-    bits = {
-        e["value"]
-        for form in ir["grammar"]["forms"]
-        if any(t["template"] == "open <direct>" for t in form["templates"])
-        for e in sites[form["routine"]]
-        if e["op"] == "set_attribute"
-        and e["object"] == "direct"
-        and ["direct", e["value"], 0] in e["guards"]
-    }
-    return next(iter(bits)) if len(bits) == 1 else None
-
-
 class Compiler:
     """Expand each requested guard once, including alternate producers."""
 
@@ -133,7 +119,7 @@ class Compiler:
         self.analysis = analysis
         self.state = state
         self.rooms = set()
-        self.open_bit = _open_bit(ir)
+        self.open_bit = action_sites.open_bit(ir)
         self.routes = defaultdict(list)
         for row in model.exits(analysis.fields, ir["grammar"]["directions"]):
             self.rooms.add(row["object"])
@@ -311,42 +297,107 @@ def _doors(compiler, rules):
         for row in rows:
             if "door" in row and row["object"] == compiler.state["global:0"]:
                 field = f"attribute:{row['door']}:{compiler.open_bit}"
-                doors[field].append(
-                    (dest, min(row["directions"], key=lambda x: (len(x), x)))
-                )
+                if compiler.state.get(field) == 0:
+                    doors[field].append(row)
     return doors
 
 
-def _openings(args, doors):
-    if not doors:
+def _crosses(machine, memory, rng, row, field):
+    """Intervene on one attribute at the same prompt and execute the exit IR."""
+    (action,) = machine.verbs[None, "<direction>"]
+    args = (action, int(row["field"].split(":")[2]), 0)
+    for opened, expected in enumerate((row["object"], row["to"])):
+        branch = transition_memory.Memory(memory.data, memory.fields)
+        branch.write(field, opened)
+        _, gap = machine.dispatch(branch, None, args, rng)
+        if gap or branch.read("global:0") != expected:
+            return False
+    return True
+
+
+def _waits(machine, memory, rng, wait, limit):
+    """Carry one shared dynamic image and random stream through clock calls."""
+    source = memory.read("global:0")
+    for turn in range(1, limit + 1):
+        execution, gap = machine.dispatch(memory, None, (wait, 0, 0), rng)
+        if gap or memory.read("global:0") != source:
+            return
+        rng = execution.rng
+        yield turn, execution
+
+
+def _wait_actions(grammar):
+    return {
+        form["action"]
+        for form in grammar["forms"]
+        if not form["arity"]
+        and any("wait" in grammar["verbs"][str(t["verb"])] for t in form["templates"])
+    }
+
+
+def _openings(args, compiler, ir, doors, boot):
+    """Compose the lifted WAIT and parser continuation from one boot snapshot."""
+    actions = _wait_actions(ir["grammar"])
+    if not doors or len(actions) != 1:
         return
-    waits = ["wait"] * args.wait_limit
-    turns = panel.replay_trace(args.solver, args.story, args.seed, waits)
-    for turn in turns[1:]:
-        for field, _, value in model.deltas(turn):
-            if value:
-                for dest, cmd in doors.get(field, ()):
-                    yield field, dest, waits[: turn["turn"]] + [cmd]
+    memory = transition_memory.Memory(args.story.read_bytes(), compiler.analysis.fields)
+    for offset, value in boot["bytes"]:
+        memory.data[offset] = value
+    machine = compose.Model(
+        ir, memory.fields, (args.solver, args.story, ir["story_sha256"])
+    )
+    if len(machine.verbs[None, "<direction>"]) != 1:
+        return
+    for turn, execution in _waits(
+        machine, memory, boot["rng"], actions.pop(), args.wait_limit
+    ):
+        for field in list(doors):
+            if not memory.read(field):
+                continue
+            for row in doors.pop(field):
+                if _crosses(machine, memory, execution.rng, row, field):
+                    cmd = min(row["directions"], key=lambda x: (len(x), x))
+                    yield {
+                        "door": field,
+                        "exit": row["field"],
+                        "destination": row["to"],
+                        "commands": ["wait"] * turn + [cmd],
+                        "events": execution.trace.events,
+                    }
+        if not doors:
+            return
 
 
-def probe(args, compiler, ir, rules):
-    """Replay newly opened starting exits and inject observed arrivals."""
+def _verify(args, source, plan):
+    """Require the predicted opening, arrival and a blocked earlier attempt."""
+    commands = plan["commands"]
+    turns = panel.replay_trace(args.solver, args.story, args.seed, commands)
+    opening = (plan["door"], 0, 1)
+    if opening not in model.deltas(turns[-2]) or (
+        "global:0",
+        source,
+        plan["destination"],
+    ) not in model.deltas(turns[-1]):
+        return False
+    control = panel.replay_trace(
+        args.solver, args.story, args.seed, commands[:-2] + commands[-1:]
+    )
+    return not any(k == "global:0" for k, _, _ in model.deltas(control[-1]))
+
+
+def probe(args, compiler, ir, rules, boot=None):
+    """Add only independently verified IR plans to the relaxed graph."""
     if args.wait_limit < 0:
         raise ValueError("negative wait limit")
-    if not any("wait" in verbs for verbs in ir["grammar"]["verbs"].values()):
-        return []
-    source = compiler.state["global:0"]
-    probes = []
-    for field, dest, commands in _openings(args, _doors(compiler, rules)):
-        arrival = panel.replay_trace(args.solver, args.story, args.seed, commands)[-1]
-        ok = ("global:0", source, dest) in model.deltas(arrival)
-        site = f"probe:{len(probes)}"
-        rules[Fact(field)].append(Rule(site, frozenset()))
-        if ok:
-            rules[_scope([dest])].append(Rule(site, frozenset([Fact(field)])))
-        probes.append(
-            {"commands": commands, "door": field, "destination": dest, "verified": ok}
-        )
+    doors = _doors(compiler, rules)
+    probes = list(_openings(args, compiler, ir, doors, boot))
+    for index, plan in enumerate(probes):
+        plan["verified"] = _verify(args, compiler.state["global:0"], plan)
+        if plan["verified"]:
+            site = f"probe:{index}"
+            door = Fact(plan["door"])
+            rules[door].append(Rule(site, frozenset()))
+            rules[_scope([plan["destination"]])].append(Rule(site, frozenset([door])))
     return probes
 
 
@@ -356,15 +407,17 @@ def main(argv=None):
     parser.add_argument("--wait-limit", type=int, default=0)
     parser.add_argument("--seed", type=int, default=1)
     args = parser.parse_args(argv)
-    analysis, ir = victory_slice.lift(args)
-    (boot,) = panel.replay_trace(args.solver, args.story, args.seed, [])
+    analysis, ir = victory_slice.lift(args, paths=bool(args.wait_limit))
+    (boot,) = panel.trace_report(
+        args.solver, args.story, args.seed, [], ["--prompt-bytes"]
+    )["turns"]
     state = {k: v["initial"] for k, v in analysis.fields.items()}
     state.update({k: v for k, _, v in model.deltas(boot)})
     compiler = Compiler(analysis, ir, state)
     problem = compiler.compile(args.output)
     result = report(*problem)
     if args.wait_limit:
-        probes = probe(args, compiler, ir, problem[0])
+        probes = probe(args, compiler, ir, problem[0], boot)
         baseline = result["passes"]
         result = report(*problem)
         result.update(probes=probes, baseline=baseline)

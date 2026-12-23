@@ -1,6 +1,6 @@
 # Bidirectional passes over V3 predicates
 
-This experiment asks whether the story and one [terminal instruction](victory-slice.md) can connect the opening prompt to the goal. Inference uses the binary, seed and first VM prompt. An optional probe replays waits and exits. Only the separate audit sees a winning sequence.
+This experiment asks whether the story and one [terminal instruction](victory-slice.md) can connect the opening prompt to the goal. Inference uses the binary, seed and first VM prompt. An optional pass composes waits and exits in the IR and replays its predictions. Only the separate audit sees a winning sequence.
 
 ## Reproduce
 
@@ -29,10 +29,24 @@ Each `predicates` index names one condition. A physical condition tests field me
 1. Collect the producer closure of the goal from the lifted handlers. Include constant returns from direction routines, exits, door tests, initial containment, parser object arguments and dispatch owners. Infer the open bit from the grammar's opening handler. Use global zero as the room on this panel.
 2. Start forward propagation with boot facts and backward propagation with the goal. Each layer visits new demands in reverse and decrements the outstanding prerequisite counts of producers in the forward direction. An unsupported cycle cannot seed itself. An option with an unresolved condition or conflicting field requirements cannot fire.
 3. Assign each supported predicate the minimum over producers of one plus the maximum prerequisite level. Boot facts have level zero. Follow `earliest` options to see the tied minimum-depth derivations. The levels measure dependency depth. They omit travel duration, resource consumption and interference across branches.
-4. With `--wait-limit`, observe door openings during the requested wait prefix and replay candidate starting exits from boot. Verify the room transition on the exit turn. Add observations to the graph and repeat propagation. Compare `baseline` and `passes`. The bound of ten waits was chosen with knowledge of the development case. Neither the trigger turn nor the direction is an inference input.
+4. With `--wait-limit`, predict timed openings of relevant starting exits in the IR. Verify each plan independently before adding its door and arrival to the graph. Repeat propagation. Compare `baseline` and `passes`. The bound of ten waits was chosen with knowledge of the development case. Neither the trigger turn nor the direction is an inference input.
 5. Audit against VM prompt deltas from the supplied panel commands. A match means a predicate became true on that turn. Several predicates can match one turn. A match cannot establish which producer ran or whether its effect was necessary. The audit checks the report digest and seed. The panel evidence lacks an independent story digest.
 
 Per layer, `joined` counts predicates reached from both ends, including scope, returns and boot facts. `missing_producers` counts noninitial demands with no options. `alternatives` counts demands with multiple options. `unresolved` and `incompatible` count options with gaps and conflicting tests respectively. The two sets may overlap. Reverse propagation includes blocked options to expose their requirements. All counts are restricted to the backward closure.
+
+## Timed door check
+
+The planner starts from closed doors in the backward closure. It obtains the direction, destination and door object from each five-byte exit property. The [finite compiler](finite.md) and this pass share OPEN flag inference. Each predicted wait executes the grammar action and parser continuation on the same lifted memory image with the random stream from boot. The bound limits IR turns. A missing action, unresolved execution or departure from the starting room prevents further predictions. The pass considers only the first opening of each door.
+
+When a door opens, the pass forks the predicted prompt twice. Setting the door flag to zero must prevent movement. Setting it to one must reach the decoded destination. Both branches use the same random state. The pass generates all candidate plans before replay. The VM must reproduce the opening and arrival, and attempting the exit one turn early must leave the room unchanged. Only verified plans add facts. Each `probes` record gives the exit property, door flag, commands, destination, verification result and callback/write PC pairs for object changes on the opening turn.
+
+### Planetfall
+
+Release 37 encodes `property:56:25` as `a7 b6 00 00 00`. The destination is 167 and the door is 182. The OPEN handler identifies bit 11. Property 21 provides another direction to the same destination. The release 39 ZIL fixture corroborates both guarded routes in `globals.zil` lines 502–503 and the explosion counter's first-stage door write at lines 1243–1245. The releases differ, so the source serves only as a semantic check.
+
+At seed 1 the first wait dispatches routine 22562, which registers routine 30308 with a random delay. The resulting countdown is 281. Subsequent waits subtract 40 until the signed result reaches the threshold of 1. Callback 30308 increments global 39 and sets the door flag at PC 31233 when the incremented value is 1. The projected exit now requires both the actor in room 56 and the open flag.
+
+With a limit of 12, seeds 1, 2 and 42 required eight waits. Seed 3 required nine. Both `p` and `in` passed independent replay for each seed. This is a bounded IR prediction from a concrete prompt. The pass still evaluates successive waits and does not derive a general symbolic schedule or rank the resulting state in the native search.
 
 ## Development results
 
