@@ -1,0 +1,9 @@
+@actors
+poet,w
+poet,w
+poet,get tres
+@milestone poet in=tres:Poet
+sensa,w
+sensa,w
+sensa,get quart
+@milestone robots all=poet in=tres:Poet;quart:Sensa

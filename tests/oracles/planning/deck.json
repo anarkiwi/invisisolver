@@ -1,0 +1,62 @@
+{
+  "version": 2,
+  "story_sha256": "94add8ed336846aad0130cd3db08a83f6e38f0a2180412b25432b6cfb8ccf80e",
+  "seed": 1,
+  "goals": [
+    {
+      "turn": 1,
+      "goal": "in=ID card:player",
+      "required": false
+    },
+    {
+      "id": "card",
+      "prefix_sha256": "f5f6414d1295b412e59f54ab191fff902dced4d80719faf128118bcf54798568",
+      "turn": 1,
+      "goal": "state=carry(ID card)",
+      "required": false
+    },
+    {
+      "turn": 2,
+      "goal": "room=Gangway",
+      "required": false
+    },
+    {
+      "turn": 2,
+      "goal": "in=player:Gangway",
+      "required": false
+    },
+    {
+      "turn": 3,
+      "goal": "room=Deck Eight",
+      "required": false
+    },
+    {
+      "turn": 3,
+      "goal": "in=player:Deck Eight",
+      "required": false
+    },
+    {
+      "turn": 3,
+      "goal": "in=Ensign First Class:Deck Eight",
+      "required": false
+    },
+    {
+      "id": "deck",
+      "requires": {
+        "all": [
+          "card"
+        ]
+      },
+      "prefix_sha256": "bfbdca89fdb23ea7f417121b498dbf83edddbfabf36dc5e3d82d050c37465c7a",
+      "deletion_losses": [
+        "card"
+      ],
+      "wait_losses": [
+        "card"
+      ],
+      "turn": 3,
+      "goal": "state=carry(ID card);at(Deck Eight)",
+      "required": false
+    }
+  ]
+}

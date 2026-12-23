@@ -1,0 +1,63 @@
+{
+  "actors": true,
+  "version": 2,
+  "story_sha256": "e499cef6be2af274937591bf05ba275f4b383fb35ee8f0e1e9f47b940275d655",
+  "seed": 1,
+  "goals": [
+    {
+      "turn": 1,
+      "goal": "room=Poet",
+      "required": false
+    },
+    {
+      "turn": 1,
+      "goal": "in=Poet:Weather Monitors",
+      "required": false
+    },
+    {
+      "turn": 2,
+      "goal": "in=Poet:Main Supply Room",
+      "required": false
+    },
+    {
+      "id": "poet",
+      "prefix_sha256": "eb8e8f0953c848ce90bd3cfa5999ad325067108075d0816614cda06e2a6ab3f5",
+      "turn": 3,
+      "goal": "in=tres:Poet",
+      "required": false
+    },
+    {
+      "turn": 4,
+      "goal": "room=Sensa",
+      "required": false
+    },
+    {
+      "turn": 4,
+      "goal": "in=Sensa:Weather Monitors",
+      "required": false
+    },
+    {
+      "turn": 5,
+      "goal": "in=Sensa:Main Supply Room",
+      "required": false
+    },
+    {
+      "id": "robots",
+      "requires": {
+        "all": [
+          "poet"
+        ]
+      },
+      "prefix_sha256": "ebd8ba58e594f474b93a97b552028700edc4c491ab882e0aab3c18a33e166565",
+      "deletion_losses": [
+        "poet"
+      ],
+      "wait_losses": [
+        "poet"
+      ],
+      "turn": 6,
+      "goal": "in=tres:Poet;quart:Sensa",
+      "required": false
+    }
+  ]
+}

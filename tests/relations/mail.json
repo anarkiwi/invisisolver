@@ -1,0 +1,7 @@
+{
+  "story_sha256": "37084966477dff679282de42974b2077156b1bd68fad92a65d4ea94d8eb64d79",
+  "actions": [{"routine":34888, "through":34919}],
+  "before": {"attribute:230:11":0},
+  "watch": ["global:72","attribute:230:18","property:230:10"],
+  "goal": {"attribute:230:11":1}
+}

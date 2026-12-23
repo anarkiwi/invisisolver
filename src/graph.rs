@@ -175,15 +175,56 @@ fn mark_objects(mem: &[u8], live: &mut [bool]) -> Result<()> {
     Ok(())
 }
 
+#[derive(Default)]
+pub struct Work {
+    pub executed: usize,
+    pub states: usize,
+    pub execution_cap: Option<usize>,
+}
+
+#[derive(Debug)]
+pub enum Stop {
+    States,
+    Executions,
+    Depth(usize),
+}
+
+impl std::fmt::Display for Stop {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::States => write!(f, "graph state budget exceeded"),
+            Self::Executions => write!(f, "graph execution budget exceeded"),
+            Self::Depth(depth) => write!(
+                f,
+                "no winning policy within {depth} moves for the modeled commands and outcomes"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for Stop {}
+
+pub struct Options<'a> {
+    pub strong: bool,
+    pub path: Option<&'a str>,
+    pub compact: bool,
+    pub symbolic: bool,
+}
+
 pub fn build(
     search: &mut Search,
     start: &State,
     limit: usize,
-    strong: bool,
-    path: Option<&str>,
-    compact: bool,
-    symbolic: bool,
+    options: Options<'_>,
+    work: &mut Work,
 ) -> Result<Graph> {
+    let Options {
+        strong,
+        path,
+        compact,
+        symbolic,
+    } = options;
+    work.states = 1;
     let mut log = path.map(File::create_new).transpose()?.map(BufWriter::new);
     let export = log.is_some();
     let begin = Instant::now();
@@ -200,6 +241,7 @@ pub fn build(
 
     let mut reused = 0usize;
     let mut runs = 0usize;
+    let mut tracker = crate::ir::Tracker::default();
     let mut pass = 0;
     let mut depth = if search.causal.is_some() && search.treasures.is_some() {
         1
@@ -220,9 +262,14 @@ pub fn build(
             writeln!(
                 out,
                 "{}",
-                json!({"pass":pass,"root":ROOT,"causal":search.causal.is_some(),"strong":strong,"depth":depth,"live":projection.bytes})
+                json!({"pass":pass,"root":ROOT,"causal":search.causal.is_some(),"subgoals":search.causal.as_ref().is_some_and(crate::causal::Plan::uses_subgoals),"strong":strong,"depth":depth,"live":projection.bytes})
             )?;
         }
+        let forecasting = search
+            .causal
+            .as_ref()
+            .is_some_and(crate::causal::Plan::forecasting);
+        let mut forecasts = vec![Vec::new()];
         let mut differs = vec![false; live.len()];
         let mut ids = HashMap::from([(projection.key(start), ROOT)]);
         let mut states = vec![start.clone()];
@@ -246,15 +293,15 @@ pub fn build(
                     continue 'refine;
                 }
             }
+            let layer = std::mem::take(&mut forecasts);
             let mut jobs = frontier.iter().enumerate().flat_map(|(i, s)| {
                 let mut commands = search.generator.commands(s);
                 if let Some(plan) = &search.causal {
-                    let deferred = plan.select(
-                        &search.generator,
-                        &s.memory,
-                        depth - level + 1,
-                        &mut commands,
-                    );
+                    let deferred =
+                        plan.select(&search.generator, s, depth - level + 1, &mut commands);
+                    if forecasting && let Some(g) = &search.generator.grammar {
+                        plan.temporal_commands(&s.memory, g, &layer[i], &mut commands);
+                    }
                     next_depth = next_depth.min(deferred.saturating_add(level - 1));
                 }
                 commands.into_iter().map(move |cmd| (i, cmd))
@@ -269,7 +316,12 @@ pub fn build(
             };
             loop {
                 let batch: Vec<_> = if symbolic {
-                    pending.drain(..workers.min(pending.len())).collect()
+                    let mut count = workers.min(pending.len());
+                    if let Some(cap) = work.execution_cap {
+                        count = count.min(cap - work.executed);
+                        ensure!(pending.is_empty() || count > 0, Stop::Executions);
+                    }
+                    pending.drain(..count).collect()
                 } else {
                     jobs.by_ref()
                         .take(if strong { workers } else { workers * 64 })
@@ -313,6 +365,12 @@ pub fn build(
                             .collect::<Vec<_>>()
                     })
                     .collect::<Vec<_>>();
+                work.executed += results
+                    .iter()
+                    .flatten()
+                    .filter_map(|group| group.as_ref().ok())
+                    .map(Vec::len)
+                    .sum::<usize>();
                 for (mut job, group) in batch.into_iter().zip(results.into_iter().flatten()) {
                     let paths = group?;
                     job.split(&frontier, &paths, &mut pending);
@@ -347,7 +405,7 @@ pub fn build(
                         for run in paths {
                             reused += usize::from(hit);
                             runs += usize::from(!hit);
-                            ensure!(runs <= 1_000_000, "graph execution budget exceeded");
+                            ensure!(runs <= 1_000_000, Stop::Executions);
                             for &a in &run.reads {
                                 if !live[a] {
                                     live[a] = true;
@@ -374,13 +432,30 @@ pub fn build(
                                         joined += 1;
                                         id
                                     } else {
-                                        ensure!(
-                                            states.len() < search.state_limit,
-                                            "graph state budget exceeded"
-                                        );
+                                        ensure!(states.len() < search.state_limit, Stop::States);
                                         let id = states.len() + ROOT;
                                         ids.insert(key, id);
+                                        if forecasting {
+                                            let events = tracker.forecast(
+                                                &search.workers[0],
+                                                &run.choices,
+                                                &state.memory,
+                                                &s.memory,
+                                                depth - level,
+                                            );
+                                            if let Some(out) = &mut log
+                                                && !events.is_empty()
+                                            {
+                                                writeln!(
+                                                    out,
+                                                    "{}",
+                                                    json!({"forecast":events,"node":id,"pass":pass})
+                                                )?;
+                                            }
+                                            forecasts.push(events);
+                                        }
                                         states.push(s.clone());
+                                        work.states = work.states.max(states.len());
                                         id
                                     }
                                 }
@@ -527,6 +602,24 @@ pub fn build(
             depth = next_depth;
             continue 'refine;
         }
+        if search
+            .causal
+            .as_mut()
+            .is_some_and(crate::causal::Plan::forecast_pass)
+        {
+            eprintln!("causal proposals exhausted, tracking callback guards");
+            continue 'refine;
+        }
+        if depth > 1
+            && search
+                .causal
+                .as_mut()
+                .is_some_and(crate::causal::Plan::allow_detours)
+        {
+            eprintln!("shortest routes exhausted, enabling detours");
+            depth = limit;
+            continue 'refine;
+        }
         if !edges.is_empty()
             && depth > 1
             && search
@@ -543,7 +636,7 @@ pub fn build(
             eprintln!("causal proposals exhausted, retrying with all generated commands");
             continue 'refine;
         }
-        bail!("no winning policy within {depth} moves for the modeled commands and outcomes")
+        bail!(Stop::Depth(depth))
     }
 }
 

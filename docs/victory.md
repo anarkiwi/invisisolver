@@ -49,4 +49,32 @@ For the fixture above, dfrotz confirmed 160 points in 104 moves with six treasur
 
 The [Stoneburner triage workflow](stoneburner.md#triage-a-missed-zork-i-ending) compares the same generated search at different state limits. With seed 1 the 5,000-state run reached 100 points, three deposits and 69 distinct retained rooms. The 50,000-state run reached 160 points, six deposits and 78 rooms. Both stopped at the state limit. The larger run improved for the last time at ordered probe 560,212 and spent another 952,625 probes without improving. Width-one novelty rejected 1,457,467 of 1,512,837 ordered probes. Rejections can include commands with no useful effect.
 
-The native test `victory::tests::loud_room_action_gap` isolates a missing action. At a reachable Loud Room prompt, `get bar` leaves the platinum bar outside the inventory. Entering `echo` first allows the pickup. The exploration commands and backward rules omit that input. The quiet state passes a width-one check seeded with the loud prompt in the same rule context. This demonstrates a gap before pruning on one route. Other ways to collect the bar and the effect of a full novelty history remain open.
+## Special input prompts
+
+The Loud Room reads commands in its own loop. The ordinary grammar omits the word that quiets the room. The victory report maps each matching `sread` instruction address to candidate commands in `prompt_words`. For a required equality guarding a treasure or exit effect, the analyzer follows the local variable back through dominating instructions to a first-word load from the same parse buffer. It resolves literal addresses through the story dictionary. This recovers `echo` from the guard on the platinum bar's attribute change.
+
+Use the following command to search from a seed-1 access prefix. The prefix drops the sword after combat to leave capacity for the Studio chimney. The solver chooses the remaining commands and checks the bar's parent during replay.
+
+```sh
+target/release/invisisolver target/zork1.z3 'in=platinum bar:trophy case' 13 1 \
+  --frotz --iw1 --explore --from=tests/loud.txt --prompt-words='Inside the Barrow'
+```
+
+The generator offers the recovered word only at the matching prompt. The analysis handles local comparisons within a routine. Conditional overwrites can give spurious candidates, and indirect comparisons or multiword responses can escape detection. The VM checks the effect of each command.
+
+The experimental Cargo feature enables these words in the full victory search. The default victory search keeps its original command order.
+
+```sh
+cargo build --locked --release --features prompt-words
+RAYON_NUM_THREADS=2 target/release/invisisolver target/zork1.z3 \
+  --victory 'Inside the Barrow' 50000 >target/prompt-victory.json
+```
+
+Run the independent replay regression with two workers.
+
+```sh
+RAYON_NUM_THREADS=2 cargo test --release --locked --features prompt-words \
+  frotz::tests::victory_prefix -- --ignored
+```
+
+The test starts from a fresh VM and searches for the ending. It sends the best route to dfrotz, checks the reported score and inspects the trophy case for the platinum bar. A successful test establishes a partial route. Only `search.won` establishes victory.

@@ -1,0 +1,7 @@
+4 @milestone kitchen room=Kitchen
+5 @milestone living all=kitchen room=Living Room
+6 @milestone lantern all=living state=carry(brass lantern)
+10 @milestone cellar all=living,lantern room=Cellar
+12 @milestone gallery all=cellar room=Gallery
+13 @milestone artwork all=gallery state=carry(painting)
+end @terminal delivery all=artwork in=painting:trophy case

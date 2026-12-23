@@ -1,6 +1,6 @@
 //! Regress containment and location goals through ZIL movement and placement rules.
 use crate::{
-    Goal, Search, State, Vm, entry, grammar::properties, lift, novelty::World, parent, syntax,
+    Goal, Search, State, Vm, entry, grammar::properties, ir, novelty::World, parent, syntax,
 };
 use anyhow::Result;
 use serde_json::{Value, json};
@@ -21,11 +21,11 @@ struct Producer {
     action: u8,
     arity: u8,
     direct: u8,
-    destination: lift::Destination,
+    destination: ir::Destination,
     template: String,
 }
 
-fn producers(tables: &syntax::Tables<'_>, analysis: &lift::Analysis) -> Vec<Producer> {
+fn producers(tables: &syntax::Tables<'_>, analysis: &ir::Analysis) -> Vec<Producer> {
     let mut result = Vec::new();
     for &(verb, row) in &tables.rows {
         let action = row[7];
@@ -44,23 +44,27 @@ fn producers(tables: &syntax::Tables<'_>, analysis: &lift::Analysis) -> Vec<Prod
     result
 }
 
-pub fn player(story: &[u8], vm: &Vm) -> Result<Option<u8>> {
-    let tables = syntax::parse(story, vm.entries())?;
-    let pickups = tables
+fn pickup_handlers(tables: &syntax::Tables<'_>) -> Vec<usize> {
+    tables
         .rows
         .iter()
         .filter(|(verb, row)| row[0] == 1 && row[1] == 0 && tables.verbs[verb].contains(&"get"))
         .map(|(_, row)| tables.actions[row[7] as usize])
-        .collect::<Vec<_>>();
-    let lifted = lift::analyze(vm, story, &pickups);
+        .collect()
+}
+
+pub fn player(story: &[u8], vm: &Vm) -> Result<Option<u8>> {
+    let tables = syntax::parse(story, vm.entries())?;
+    let pickups = pickup_handlers(&tables);
+    let lifted = ir::Analysis::new(vm, story, &pickups)?;
     let count = World::read(story)?.objects.len() / 9;
     let destinations = pickups
         .into_iter()
         .flat_map(|pc| lifted.insertions(pc))
         .filter_map(|(_, dest)| match dest {
-            lift::Destination::Object(id) => Some(id),
-            lift::Destination::Global(0) => None,
-            lift::Destination::Global(slot) => {
+            ir::Destination::Object(id) => Some(id),
+            ir::Destination::Global(0) => None,
+            ir::Destination::Global(slot) => {
                 let at = vm.globals_base() + 2 * usize::from(slot);
                 let bytes = vm.debug_memory().get(at..at + 2)?;
                 u8::try_from(u16::from_be_bytes([bytes[0], bytes[1]])).ok()
@@ -74,34 +78,48 @@ pub fn player(story: &[u8], vm: &Vm) -> Result<Option<u8>> {
     Ok(vm.find_yourself().map(|v| v as u8))
 }
 
-pub fn handlers(story: &[u8], vm: &Vm, tables: &syntax::Tables<'_>) -> Value {
-    let analysis = lift::analyze(vm, story, &tables.actions);
+pub fn handlers(story: &[u8], vm: &Vm, tables: &syntax::Tables<'_>) -> Result<Value> {
+    let analysis = ir::Analysis::new(vm, story, &tables.actions)?;
     let mut report = syntax::report(tables, vm.entries().len());
-    report["lifted"] = analysis.report();
+    report["lifted"] = crate::lift::report(vm, story, &tables.actions, &analysis);
     let insertions = producers(tables, &analysis)
         .into_iter()
         .map(|p| {
             let mut fact =
                 json!({"action":p.action,"source_global":p.direct,"template":p.template});
             match p.destination {
-                lift::Destination::Global(i) => fact["destination_global"] = json!(i),
-                lift::Destination::Object(id) => fact["destination_object"] = json!(id),
+                ir::Destination::Global(i) => fact["destination_global"] = json!(i),
+                ir::Destination::Object(id) => fact["destination_object"] = json!(id),
             }
             fact
         })
         .collect();
     report["insertions"] = Value::Array(insertions);
-    report
+    Ok(report)
 }
+
+mod subgoals;
+mod temporal;
+pub(crate) use subgoals::open_mask;
 
 struct Exit {
     to: u8,
     command: String,
     door: Option<u8>,
+    guards: Vec<crate::relations::Attribute>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Guidance {
+    Causal,
+    Subgoals,
+    Semantic,
+    Temporal,
 }
 
 pub struct Plan {
-    active: Vec<crate::relations::Active>,
+    attributes: Vec<crate::relations::Attribute>,
+    operators: Option<subgoals::Operators>,
     exits: Vec<Vec<Exit>>,
     distance: Vec<Vec<u16>>,
     actors: BTreeMap<u8, String>,
@@ -109,13 +127,29 @@ pub struct Plan {
     take: Vec<String>,
     put: Vec<String>,
     deposit: bool,
+    joint: bool,
+    detours: bool,
     wait: Option<String>,
     waiting: bool,
+    temporal: Option<temporal::Model>,
 }
 
 impl Plan {
-    pub fn new(story: &[u8], vm: &Vm, start: &State, search: &Search) -> Result<Option<Self>> {
+    pub fn new(
+        story: &[u8],
+        vm: &Vm,
+        start: &State,
+        search: &Search,
+        guidance: Guidance,
+    ) -> Result<Option<Self>> {
+        let subgoals = guidance >= Guidance::Subgoals;
+        let temporal = guidance == Guidance::Temporal;
         let g = &search.generator;
+        let player_id = if subgoals && g.grammar.is_some() && g.expedition.is_none() {
+            player(story, vm)?
+        } else {
+            g.expedition
+        };
         let (actors, n) = if let Some(a) = &g.actors {
             (
                 a.actors
@@ -124,7 +158,7 @@ impl Plan {
                     .collect::<BTreeMap<_, _>>(),
                 a.nouns.len(),
             )
-        } else if let (Some(id), Some(grammar)) = (g.expedition, &g.grammar) {
+        } else if let (Some(id), Some(grammar)) = (player_id, &g.grammar) {
             (BTreeMap::from([(id, String::new())]), grammar.nouns.len())
         } else {
             return Ok(None);
@@ -133,14 +167,24 @@ impl Plan {
         let Some((&actor, _)) = actors.first_key_value() else {
             return Ok(None);
         };
-        let current = parent(mem, actor);
+        let current = if temporal && player_id == Some(actor) {
+            let g = vm.globals_base();
+            let room = u16::from_be_bytes([mem[g], mem[g + 1]]) as usize;
+            if room > 0 && room < n {
+                room as u8
+            } else {
+                parent(mem, actor)
+            }
+        } else {
+            parent(mem, actor)
+        };
         if current == 0 {
             return Ok(None);
         }
         let root = parent(mem, current);
         let room = |id: u8| id != 0 && (id as usize) < n && parent(mem, id) == root;
         let (targets, deposit) = match &search.goal {
-            Goal::Room(name) if g.expedition.is_some() => (
+            Goal::Room(name) if player_id.is_some() => (
                 (1..n)
                     .map(|i| i as u8)
                     .filter(|&i| room(i) && vm.get_object_name(i.into()) == *name)
@@ -155,12 +199,12 @@ impl Plan {
             }
             _ => return Ok(None),
         };
-        let active = search
+        let attributes = search
             .relations
             .as_ref()
-            .map(|r| r.active.clone())
+            .map(|r| r.attributes.clone())
             .unwrap_or_default();
-        if targets.is_empty() && active.is_empty() {
+        if targets.is_empty() && attributes.is_empty() {
             return Ok(None);
         }
         let tables = syntax::parse(story, vm.entries())?;
@@ -174,6 +218,21 @@ impl Plan {
                 let Some(direction) = tables.directions.get(&p) else {
                     continue;
                 };
+                if subgoals && let [hi, lo, 0] = *data {
+                    let base = 2 * usize::from(u16::from_be_bytes([hi, lo]));
+                    for (to, guards) in ir::destinations(story, vm, base, n) {
+                        if room(to) {
+                            edges.push(Exit {
+                                to,
+                                command: direction[0].into(),
+                                door: None,
+                                guards,
+                            });
+                            incoming[to as usize].push(from);
+                        }
+                    }
+                    continue;
+                }
                 let (to, door) = match *data {
                     [to] | [to, _, _, _] => (to, None),
                     [to, d, _, _, _] if (d as usize) < n => (to, Some(d)),
@@ -184,6 +243,7 @@ impl Plan {
                         to,
                         command: direction[0].into(),
                         door,
+                        guards: Vec::new(),
                     });
                     incoming[to as usize].push(from);
                 }
@@ -208,10 +268,19 @@ impl Plan {
         }
         let mut take = Vec::new();
         let mut put = Vec::new();
-        if targets.iter().any(|(child, _)| !actors.contains_key(child)) {
-            let analysis = lift::analyze(vm, story, &tables.actions);
-            let effects = producers(&tables, &analysis);
-            for one in effects.iter().filter(|e| e.arity == 1) {
+        let needs_moves = targets.iter().any(|(child, _)| !actors.contains_key(child));
+        let analysis = (needs_moves || subgoals)
+            .then(|| ir::Analysis::new(vm, story, &tables.actions))
+            .transpose()?;
+        if needs_moves && let Some(analysis) = &analysis {
+            let effects = producers(&tables, analysis);
+            let pickups = pickup_handlers(&tables)
+                .into_iter()
+                .flat_map(|base| analysis.insertions(base))
+                .collect::<Vec<_>>();
+            for one in effects.iter().filter(|e| {
+                e.arity == 1 && (pickups.is_empty() || pickups.contains(&(e.direct, e.destination)))
+            }) {
                 for two in effects.iter().filter(|e| {
                     e.direct == one.direct && e.destination != one.destination && e.arity == 2
                 }) {
@@ -235,8 +304,25 @@ impl Plan {
             (row[0] == 0 && tables.verbs[&verb].contains(&"wait"))
                 .then(|| tables.verbs[&verb][0].to_owned())
         });
+        let operators = analysis
+            .as_ref()
+            .filter(|_| subgoals)
+            .map(|a| subgoals::Operators::read(a, &tables, guidance));
+        let temporal = if temporal
+            && player_id == Some(actor)
+            && wait.is_some()
+            && let Some(a) = analysis.as_ref()
+        {
+            Some(temporal::Model::new(&tables, a, actor, start))
+        } else {
+            None
+        };
         Ok(Some(Self {
-            active,
+            temporal,
+            operators,
+            joint: search.relations.is_some(),
+            detours: false,
+            attributes,
             wait,
             waiting: false,
             exits,
@@ -247,6 +333,18 @@ impl Plan {
             put,
             deposit,
         }))
+    }
+
+    pub fn uses_subgoals(&self) -> bool {
+        self.operators.is_some()
+    }
+
+    pub fn allow_detours(&mut self) -> bool {
+        if self.detours || !self.uses_subgoals() {
+            return false;
+        }
+        self.detours = true;
+        true
     }
 
     pub fn allow_wait(&mut self) -> bool {
@@ -270,19 +368,62 @@ impl Plan {
         None
     }
 
+    fn trip(&self, mem: &[u8], child: u8, dest: u8) -> Option<(u8, u8, usize)> {
+        let p = parent(mem, child);
+        let movement = self.actors.contains_key(&child);
+        let actor = if movement {
+            child
+        } else if self.actors.contains_key(&dest) {
+            dest
+        } else if self.actors.len() == 1 {
+            *self.actors.first_key_value().unwrap().0
+        } else {
+            return None;
+        };
+        let origin = parent(mem, actor) as usize;
+        let placement = p == actor;
+        let target = self.location(mem, if movement || placement { dest } else { child })?;
+        let mut cost = usize::from(self.distance[target as usize][origin]) + usize::from(!movement);
+        if !movement && !placement && dest != actor {
+            let room = self.location(mem, dest)?;
+            cost += usize::from(self.distance[room as usize][target as usize]) + 1;
+        }
+        Some((actor, target, cost))
+    }
+
     /// Return the least relaxed cost excluded by the current horizon.
     pub fn select(
         &self,
         g: &crate::Generator,
-        mem: &[u8],
+        state: &State,
         remaining: usize,
         commands: &mut Vec<String>,
     ) -> usize {
+        let mem = &state.memory;
         let names = match (&g.actors, &g.grammar) {
             (Some(a), _) => &a.nouns,
             (_, Some(grammar)) => &grammar.nouns,
             _ => unreachable!("causal plan requires an object vocabulary"),
         };
+        if let Some(operators) = &self.operators {
+            if self.joint
+                && self.targets.iter().any(|&(actor, target)| {
+                    self.actors.contains_key(&actor)
+                        && self.distance[target as usize]
+                            .get(parent(mem, actor) as usize)
+                            .is_some_and(|&d| d != u16::MAX && usize::from(d) > remaining)
+                })
+            {
+                commands.clear();
+                return usize::MAX;
+            }
+            let deferred = self.regress(operators, names, mem, remaining, commands);
+            if !g.prompt_words.is_empty() {
+                *commands = g.with_prompt_words(state, std::mem::take(commands));
+            }
+            self.add_wait(commands);
+            return deferred;
+        }
         let mut deferred = usize::MAX;
         let mut wanted = HashSet::new();
         let held = self.deposit
@@ -291,7 +432,7 @@ impl Plan {
                 .iter()
                 .any(|&(child, _)| self.actors.contains_key(&parent(mem, child)));
         let mut preparing = HashSet::new();
-        for item in &self.active {
+        for item in &self.attributes {
             if item.holds(mem) {
                 continue;
             }
@@ -308,31 +449,13 @@ impl Plan {
             if preparing.contains(&child) || p == dest || (held && !self.actors.contains_key(&p)) {
                 continue;
             }
-            let movement = self.actors.contains_key(&child);
-            let actor = if movement {
-                child
-            } else if self.actors.contains_key(&dest) {
-                dest
-            } else if self.actors.len() == 1 {
-                *self.actors.first_key_value().unwrap().0
-            } else {
+            let Some((actor, target, cost)) = self.trip(mem, child, dest) else {
                 continue;
             };
+            let movement = self.actors.contains_key(&child);
+            let placement = p == actor;
             let prefix = &self.actors[&actor];
             let origin = parent(mem, actor) as usize;
-            let placement = p == actor;
-            let Some(target) = self.location(mem, if movement || placement { dest } else { child })
-            else {
-                continue;
-            };
-            let mut cost =
-                usize::from(self.distance[target as usize][origin]) + usize::from(!movement);
-            if !movement && !placement && dest != actor {
-                let Some(room) = self.location(mem, dest) else {
-                    continue;
-                };
-                cost += usize::from(self.distance[room as usize][target as usize]) + 1;
-            }
             if cost > remaining {
                 deferred = deferred.min(cost);
                 continue;
@@ -374,13 +497,17 @@ impl Plan {
             }
         }
         commands.retain(|cmd| wanted.contains(cmd));
+        self.add_wait(commands);
+        deferred
+    }
+
+    fn add_wait(&self, commands: &mut Vec<String>) {
         if self.waiting
             && let Some(wait) = &self.wait
             && !commands.contains(wait)
         {
             commands.push(wait.clone());
         }
-        deferred
     }
 }
 

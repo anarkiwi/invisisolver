@@ -307,6 +307,247 @@ def test_unnecessary_repair(tmp_path, capsys):
     assert summary["spent"] == 1
 
 
+@pytest.fixture(name="planner_suite")
+def make_planner_suite(tmp_path):
+    """Bound the joint goal below its witness and copy the fixture for drift tests."""
+    source = json.loads(Path("tests/study-planning.json").read_bytes())
+    cases = [c for c in source if c["fixture"].endswith("/mail.json")]
+    fixture = tmp_path / "goals.json"
+    fixture.write_bytes(Path(cases[0]["fixture"]).read_bytes())
+    for case in cases:
+        case["fixture"] = str(fixture)
+        if case["kind"] == "joint":
+            case["depth"] = 1
+    suite = tmp_path / "suite"
+    suite.write_text(json.dumps(cases), encoding="utf-8")
+    return suite
+
+
+def test_planner(planner_suite, tmp_path, capsys):
+    """Check real replay outcomes, conditional work and the missing composition."""
+    out = tmp_path / "study"
+    args = [str(out), str(planner_suite), "causal", "subgoals", "--protect-work"]
+    study.main(args)
+    summary = json.loads(capsys.readouterr().out)
+    assert len(summary["planner"]) == 2
+    for arm in summary["planner"].values():
+        assert arm["macro"] == {"local": 1, "milestone": 1, "joint": 0}
+        assert arm["dependency_gaps"] == ["restored"]
+    plan = json.loads((out / "plan.json").read_bytes())
+    assert plan["protocol"]["rayon_threads"] == 2
+    assert {
+        c["role"] for c in plan["coordinates"] if c["group"] == "leaflet-local"
+    } == {"diagnostic"}
+    evidence = json.loads((out / "subgoals/evidence.json").read_bytes())
+    metrics = evidence["measurements"]
+    assert metrics["leaflet"]["length"] == [2, 2]
+    assert metrics["restored"]["length"] == [None, None]
+    assert min(metrics["leaflet"]["states"]) > 0
+    study.main([*args, "--resume"])
+    assert json.loads(capsys.readouterr().out) == summary
+    fixture = Path(plan["cases"][0]["fixture"])
+    fixture.write_bytes(fixture.read_bytes() + b"\n")
+    with pytest.raises(ValueError, match="changed frozen"):
+        study.main([*args, "--resume"])
+    with pytest.raises(ValueError, match="fixture changed"):
+        study.measure(
+            Path("target/release/invisisolver"),
+            plan["protocol"]["baseline"],
+            planner_suite,
+            "causal",
+            plan,
+        )
+
+
+def test_local_planner(planner_suite, tmp_path, capsys):
+    """A prefix-only evaluation cannot nominate a solver."""
+    case = next(
+        c for c in json.loads(planner_suite.read_bytes()) if c["kind"] == "local"
+    )
+    planner_suite.write_text(json.dumps([case]), encoding="utf-8")
+    study.main([str(tmp_path / "local"), str(planner_suite), "symbolic", "subgoals"])
+    result = json.loads(capsys.readouterr().out)
+    (arm,) = result["arms"].values()
+    assert arm["decision"] == "retain"
+    assert not result["nominations"]
+    with pytest.raises(ValueError, match="planner suite"):
+        study.main([str(tmp_path / "bad"), str(planner_suite), "exact", "world"])
+
+
+def test_planner_score():
+    """The state cap is independent of executed VM transitions."""
+    case = {"depth": 2, "seed": 1, "budget": 2, "kind": "joint"}
+    arm = {
+        "policy": "causal",
+        "seed": 1,
+        "story_sha256": "digest",
+        "stop": "budget",
+        "states": 2,
+        "executed": 9,
+        "verified_length": None,
+        "commands": [],
+    }
+    assert study.planner_score(case, "digest", "causal", arm)["executed"] == 9
+    for change in (
+        {"seed": 2},
+        {"states": 3},
+        {"executed": True},
+        {"commands": ["n"]},
+        {"verified_length": True},
+        {"stop": "goal", "verified_length": 1},
+    ):
+        with pytest.raises(ValueError):
+            study.planner_score(case, "digest", "causal", {**arm, **change})
+
+
+def test_planner_macro():
+    """A local hit cannot supply a missing prerequisite for a fresh search."""
+    cases = [
+        {"name": name, "target": name, "fixture": "one", "kind": "milestone"}
+        for name in ("first", "second", "joint")
+    ]
+    cases.append({**cases[0], "name": "other", "fixture": "two"})
+    cases.append({**cases[1], "name": "local", "kind": "local", "setup": ["open"]})
+    plan = {
+        "cases": cases,
+        "requires": {case["name"]: {} for case in cases},
+        "stories": {case["name"]: case["fixture"] for case in cases},
+    }
+    plan["requires"]["joint"] = {"all": ["first"], "any": ["second", "alternative"]}
+    outcomes = {
+        "first": {"solved": [1, 1]},
+        "second": {"solved": [0, 1]},
+        "joint": {"solved": [0, 0]},
+        "other": {"solved": [1, 1]},
+        "local": {"solved": [1, 1]},
+    }
+    before = study.planner_summary(plan, outcomes, 0)
+    assert before["macro"]["milestone"] == pytest.approx(2 / 3)
+    assert not before["dependency_gaps"]
+    assert study.planner_summary(plan, outcomes, 1)["dependency_gaps"] == ["joint"]
+
+
+@pytest.fixture(name="assisted")
+def mock_assistance(planner_suite, monkeypatch):
+    """Model an experiment with a genuine change in solved status."""
+    source = json.loads(planner_suite.read_bytes())
+    case = next(c for c in source if c["name"] == "leaflet")
+    planner_suite.write_text(json.dumps([case]), encoding="utf-8")
+    goal = next(c["goal"] for c in source if c["name"] == "access")
+    story = study.digest(Path(case["story"]).read_bytes())
+
+    def evaluate(command, *, env):
+        _, mode, suite, policy = command
+        assert mode == "--evaluate-planner" and env["RAYON_NUM_THREADS"] == "2"
+        assert json.loads(suite.read_bytes()) == [case]
+        hit = policy == "dependencies"
+        guided = policy != "autonomous"
+        attempts = (
+            [{"goal": goal, "stop": "goal", "states": 1, "executed": 2}]
+            if guided
+            else []
+        )
+        stop = "goal" if hit else "depth"
+        attempts.append(
+            {"goal": case["goal"], "stop": stop, "states": 2, "executed": 4}
+        )
+        result = {
+            "story_sha256": story,
+            "seed": 1,
+            "policy": policy,
+            "stop": stop,
+            "commands": ["open mailbox", "get leaflet"] if hit else [],
+            "verified_length": 2 if hit else None,
+            "progress": [goal] if guided else [],
+            "prefix": ["open mailbox"] if guided and not hit else [],
+            "attempts": attempts,
+            "states": 3 if guided else 2,
+            "executed": 6 if guided else 4,
+        }
+        return study.encode({"cases": [{"case": case, "result": result}]})
+
+    monkeypatch.setattr(subprocess, "check_output", evaluate)
+    return planner_suite
+
+
+def test_assistance(assisted, tmp_path, capsys):
+    """Retain progress on misses and prevent promotion even on a new solve."""
+    out = tmp_path / "diagnostic"
+    args = [str(out), str(assisted), "milestones", "autonomous", "dependencies"]
+    study.main([*args, "--protect-work"])
+    summary = json.loads(capsys.readouterr().out)
+    assert not summary["nominations"]
+    assert len(summary["arms"]) == 2
+    winner = next(arm for arm in summary["arms"] if arm.endswith("/dependencies"))
+    assert summary["arms"][winner]["gains"] == [["leaflet", "solved"]]
+    assert summary["arms"][winner]["gates"] == {"unassisted": "untested"}
+    assert summary["planner"][summary["baseline"]]["achieved"] == {"leaflet": 1}
+    with Ledger(out / "study.sqlite") as ledger:
+        evidence = ledger.explain(
+            summary["study"], winner, coordinate=("leaflet", "achieved")
+        )
+        assert evidence["row"]["role"] == "diagnostic"
+        assert evidence["witnesses"]["/native/cases/0/leader/prefix"] == [
+            "open mailbox"
+        ]
+        assert (
+            evidence["witnesses"]["/native/cases/0/candidate/attempts"][0]["stop"]
+            == "goal"
+        )
+    report = json.loads((out / "dependencies/evidence.json").read_bytes())
+    row = report["native"]["cases"][0]
+    case, candidate = row["case"], row["candidate"]
+    (goal,) = candidate["progress"]
+    for change in (
+        {"progress": [goal, goal]},
+        {"progress": [case["goal"]]},
+        {"attempts": [1]},
+        {"states": 4},
+        {"prefix": ["open mailbox"]},
+    ):
+        with pytest.raises(ValueError):
+            study.assistance_score(
+                case, candidate["story_sha256"], "dependencies", {**candidate, **change}
+            )
+
+
+def test_assistance_dispatch(planner_suite, tmp_path):
+    """Reject mixed policy families, supplied prefixes and confirmation."""
+    args = [str(tmp_path / "run"), str(planner_suite), "autonomous"]
+    with pytest.raises(SystemExit):
+        study.main([*args, "causal"])
+    with pytest.raises(ValueError, match="fresh development"):
+        study.main([*args, "milestones"])
+    source = json.loads(planner_suite.read_bytes())
+    planner_suite.write_text(
+        json.dumps([c for c in source if c["kind"] != "local"]), encoding="utf-8"
+    )
+    with pytest.raises(ValueError, match="fresh development"):
+        study.main(
+            [
+                *args,
+                "dependencies",
+                "--confirm-from",
+                str(tmp_path),
+                "--primary",
+                "solved",
+            ]
+        )
+
+
+def test_ir_coverage(planner_suite, tmp_path):
+    """Replay setup plus the verified route, including bounded misses."""
+    out = tmp_path / "study"
+    study.main([str(out), str(planner_suite), "subgoals", "semantic", "--ir-coverage"])
+    evidence = json.loads((out / "semantic/evidence.json").read_bytes())
+    stats = evidence["native"]["ir_coverage"]
+    assert stats["leaflet-local"]["replay"]["turns"] == 2
+    assert stats["restored"]["replay"]["turns"] == 0
+    assert stats["leaflet"]["lifted"] > 0
+    assert stats["leaflet"]["replay"]["verified"] > 0
+    assert stats["leaflet"]["replay"]["mismatches"] == 0
+
+
 def test_retry(tmp_path, monkeypatch, capsys):
     """A retry preserves its failed bundle and exhausts the dispatch allowance."""
     out = tmp_path / "retry"

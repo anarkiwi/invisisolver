@@ -1,0 +1,10 @@
+{
+  "story_sha256": "94add8ed336846aad0130cd3db08a83f6e38f0a2180412b25432b6cfb8ccf80e",
+  "actions": [{"routine":31524}, {"routine":31524,"through":32363}],
+  "before": {"global:216":0,"parent:214":0,"parent:150":0},
+  "goal": {"parent:214":167,"parent:150":167},
+  "watch": ["global:0","parent:52"],
+  "limit": 16,
+  "depth": 0,
+  "timeout_ms": 5000
+}

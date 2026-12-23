@@ -30,7 +30,7 @@ pub fn report(story: &[u8], commands: &[String]) -> Result<Value> {
     let commands = cmds;
     let vm = machine(story, 1);
     let tables = syntax::parse(story, vm.entries())?;
-    let mut result = crate::causal::handlers(story, &vm, &tables);
+    let mut result = crate::causal::handlers(story, &vm, &tables)?;
     result["objects"] = crate::causal::objects(story, &vm, &tables.directions)?;
 
     let mut handlers = HashMap::<usize, Vec<usize>>::new();

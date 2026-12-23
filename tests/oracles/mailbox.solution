@@ -1,0 +1,4 @@
+open mailbox
+get leaflet
+close mailbox
+@goal state=closed(small mailbox);carry(leaflet)

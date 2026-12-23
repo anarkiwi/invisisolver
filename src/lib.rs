@@ -9,6 +9,7 @@ mod frotz;
 mod grammar;
 mod graph;
 mod index;
+mod ir;
 mod lift;
 mod novelty;
 mod oracle;
@@ -224,6 +225,7 @@ struct Search {
 }
 
 struct Generator {
+    prompt_words: victory::PromptWords,
     actors: Option<actors::Actors>,
     actions: Vec<String>,
     grammar: Option<grammar::Grammar>,
@@ -231,6 +233,26 @@ struct Generator {
 }
 
 impl Generator {
+    fn from_story(story: &[u8], live: &Vm, generator: Option<&str>) -> Result<Self> {
+        let actors = (generator == Some("--actors"))
+            .then(|| actors::Actors::parse(story, live))
+            .transpose()?;
+        let grammar = matches!(generator, Some("--explore" | "--zil"))
+            .then(|| grammar::Grammar::parse(story, live.entries()))
+            .transpose()?;
+        let expedition = if generator == Some("--explore") {
+            Some(causal::player(story, live)?.ok_or_else(|| anyhow::anyhow!("no player object"))?)
+        } else {
+            None
+        };
+        Ok(Self {
+            actors,
+            grammar,
+            expedition,
+            prompt_words: Default::default(),
+            actions: Vec::new(),
+        })
+    }
     fn commands(&self, state: &State) -> Vec<String> {
         let mut actions = self
             .grammar
@@ -243,6 +265,17 @@ impl Generator {
             actions.extend(a.actions(&state.memory));
         }
         actions.extend_from_slice(&self.actions);
+        self.with_prompt_words(state, actions)
+    }
+
+    fn with_prompt_words(&self, state: &State, mut actions: Vec<String>) -> Vec<String> {
+        if let Some(words) = self.prompt_words.get(&state.pc) {
+            for word in words {
+                if !actions.contains(word) {
+                    actions.push(word.clone());
+                }
+            }
+        }
         actions
     }
 }
@@ -306,6 +339,9 @@ impl Search {
         mut work: Option<&mut study::Work>,
     ) -> Result<Option<Vec<String>>> {
         let reduced = if self.mode == Mode::Iterated && mode == Mode::WidthTwo {
+            for word in self.generator.prompt_words.values().flatten() {
+                learned.remove(word);
+            }
             learned.extend(self.generator.actions.iter().cloned());
             if let Some(g) = &self.generator.grammar {
                 learned.extend(g.directions().cloned());
@@ -357,7 +393,7 @@ impl Search {
             let rules = objective.as_ref().map(|o| o.rules.clone());
             let mut edges = frontier.iter().enumerate().flat_map(|(id, state)| {
                 let mut actions = if let Some(known) = &reduced {
-                    known.clone()
+                    self.generator.with_prompt_words(state, known.clone())
                 } else {
                     self.generator.commands(state)
                 };
@@ -561,14 +597,35 @@ fn solve(
     seed: u32,
     commands: Vec<String>,
 ) -> Result<Vec<String>> {
+    solve_measured(
+        story,
+        goal,
+        depth,
+        seed,
+        commands,
+        None,
+        &mut graph::Work::default(),
+    )
+}
+
+fn solve_measured(
+    story: &[u8],
+    goal: Goal,
+    depth: usize,
+    seed: u32,
+    commands: Vec<String>,
+    start: Option<State>,
+    work: &mut graph::Work,
+) -> Result<Vec<String>> {
     ensure!(story.len() >= 64 && story[0] == 3, "expected a V3 story");
     let mut mode = Mode::Exact;
     let mut projection = None;
     let mut generator = None;
+    let mut prompt_words = BTreeMap::new();
     let mut graph_mode = None;
     let mut compact = false;
     let mut symbolic = false;
-    let mut guided = false;
+    let mut guidance = None;
     let mut state_limit = 50_000;
     let mut facts = None;
     let mut prefix = None;
@@ -590,10 +647,20 @@ fn solve(
             }
             flag if flag.starts_with("--facts=") => facts = flag.strip_prefix("--facts="),
             "--compact" => compact = true,
-            "--symbolic" | "--causal" => {
-                guided |= flag == "--causal";
+            "--symbolic" | "--causal" | "--subgoals" | "--semantic" | "--temporal" => {
+                use causal::Guidance::*;
+                guidance = guidance.max(match flag.as_str() {
+                    "--temporal" => Some(Temporal),
+                    "--semantic" => Some(Semantic),
+                    "--subgoals" => Some(Subgoals),
+                    "--causal" => Some(Causal),
+                    _ => None,
+                });
                 symbolic = true;
                 compact = true;
+            }
+            flag if flag.starts_with("--prompt-words=") => {
+                prompt_words = victory::prompt_words(story, &flag["--prompt-words=".len()..])?;
             }
             "--frotz" => frotz = true,
             "--deps" => trace = true,
@@ -619,7 +686,7 @@ fn solve(
     }
     ensure!(
         (facts.is_none() && !compact) || graph_mode.is_some(),
-        "--compact, --symbolic, --causal and --facts require --graph or --strong"
+        "--compact, --symbolic, --causal, --subgoals, --semantic, --temporal and --facts require --graph or --strong"
     );
     ensure!(
         graph_mode.is_none() || mode == Mode::Exact,
@@ -634,7 +701,13 @@ fn solve(
     };
     let mut live = make();
     let mut expected = make();
-    let mut actual = bootstrap(&mut live, &goal, prefix, true)?;
+    let interactive = start.is_none();
+    let mut actual = if let Some(s) = start {
+        live.resume_prompt(&s);
+        Outcome::Next(s)
+    } else {
+        bootstrap(&mut live, &goal, prefix, true)?
+    };
     let mut predicted = if prefix.is_some() {
         actual.clone()
     } else if graph_mode.is_some() {
@@ -646,23 +719,13 @@ fn solve(
         Outcome::Next(p) if trace => Some(deps::Dependencies::new(&p.memory)),
         _ => None,
     };
-    let actors = (generator == Some("--actors"))
-        .then(|| actors::Actors::parse(story, &live))
-        .transpose()?;
-    let grammar = matches!(generator, Some("--explore" | "--zil"))
-        .then(|| grammar::Grammar::parse(story, live.entries()))
-        .transpose()?;
-    let expedition = if generator == Some("--explore") {
-        Some(causal::player(story, &live)?.ok_or_else(|| anyhow::anyhow!("no player object"))?)
-    } else {
-        None
-    };
+    let mut vocabulary = Generator::from_story(story, &live, generator)?;
     let relations = if let Goal::In(spec) = &goal {
         Some(relations::Relations::parse(
             spec,
             story,
             &live,
-            actors.is_some(),
+            vocabulary.actors.is_some(),
         )?)
     } else {
         None
@@ -698,24 +761,21 @@ fn solve(
     } else {
         BTreeMap::new()
     };
+    vocabulary.actions = actions;
+    vocabulary.prompt_words = prompt_words;
     let mut search = Search {
         offsets,
         state_limit,
         causal: None,
-        generator: Generator {
-            actors,
-            actions,
-            expedition,
-            grammar,
-        },
+        generator: vocabulary,
         relations,
         treasures,
         mode,
         workers: (0..rayon::current_num_threads()).map(|_| make()).collect(),
         goal,
     };
-    if guided && let Outcome::Next(start) = &actual {
-        search.causal = causal::Plan::new(story, &live, start, &search)?;
+    if let (Some(mode), Outcome::Next(start)) = (guidance, &actual) {
+        search.causal = causal::Plan::new(story, &live, start, &search, mode)?;
         if search.causal.is_none() {
             eprintln!("no causal model for this request, using symbolic search");
         }
@@ -753,10 +813,13 @@ fn solve(
                     &mut search,
                     &state,
                     remaining,
-                    strong,
-                    facts,
-                    compact,
-                    symbolic,
+                    graph::Options {
+                        strong,
+                        path: facts,
+                        compact,
+                        symbolic,
+                    },
+                    work,
                 )?);
             }
             strategy.as_ref().unwrap().command(&state, remaining)?
@@ -778,13 +841,15 @@ fn solve(
             predicted = play(&mut expected, &p, &command, &search.goal, false)?;
             command
         };
-        println!("> {command}");
+        if interactive {
+            println!("> {command}");
+        }
         live.resume_prompt(&state);
         if dependencies.is_some() {
             live.start_trace();
         }
         live.handle_input(command.clone());
-        actual = advance(&mut live, &search.goal, true)?;
+        actual = advance(&mut live, &search.goal, interactive)?;
         route.push(command);
         if let Some(deps) = &mut dependencies {
             let (mem, events) = live.finish_trace();
@@ -800,7 +865,7 @@ fn solve(
 fn run(args: &[String]) -> Result<Vec<String>> {
     ensure!(
         args.len() >= 3,
-        "usage: invisisolver STORY GOAL DEPTH [SEED [--world[=FILE]|--world-globals|--iw|--iw1|--iw2|--graph|--strong] [--compact|--symbolic|--causal] [--states=N] [--from=FILE] [--facts=FILE] [--zil|--explore|--actors] [--deps] [--frotz] [COMMAND ...]]"
+        "usage: invisisolver STORY GOAL DEPTH [SEED [--world[=FILE]|--world-globals|--iw|--iw1|--iw2|--graph|--strong] [--compact|--symbolic|--causal|--subgoals|--semantic|--temporal] [--states=N] [--from=FILE] [--facts=FILE] [--zil|--explore|--actors] [--prompt-words=ENDING] [--deps] [--frotz] [COMMAND ...]]"
     );
     solve(
         &fs::read(&args[0])?,
@@ -814,6 +879,11 @@ fn run(args: &[String]) -> Result<Vec<String>> {
 pub fn cli() -> Result<()> {
     let args = env::args().skip(1).collect::<Vec<_>>();
     if let [flag, manifest, policy] = args.as_slice()
+        && flag == "--evaluate-planner"
+    {
+        return oracle::fixtures::planner::run(manifest, policy);
+    }
+    if let [flag, manifest, policy] = args.as_slice()
         && flag == "--evaluate"
     {
         return study::run(manifest, policy);
@@ -821,6 +891,7 @@ pub fn cli() -> Result<()> {
     if let [file, flag, rest @ ..] = args.as_slice() {
         let tool: fn(&[u8], &[String]) -> Result<()> = match flag.as_str() {
             "--debug" => debug::run,
+            "--ir" => ir::run,
             "--disasm" => dis::run,
             "--probe" => probe::run,
             "--bench" => probe::bench,
@@ -840,6 +911,14 @@ pub fn cli() -> Result<()> {
 }
 
 fn solver_cli(args: &[String]) -> Result<()> {
+    if let [file, flag, rest @ ..] = args
+        && matches!(
+            flag.as_str(),
+            "--goal-oracles" | "--check-goals" | "--audit-transition"
+        )
+    {
+        return oracle::fixtures::run(&fs::read(file)?, flag, rest);
+    }
     if let [file, flag, seed, output] = args
         && flag == "--relocate"
     {

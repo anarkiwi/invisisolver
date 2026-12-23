@@ -1,0 +1,6 @@
+open mailbox
+@milestone access state=open(small mailbox)
+take leaflet
+@milestone leaflet all=access state=carry(leaflet)
+close mailbox
+@milestone restored all=leaflet state=closed(small mailbox);carry(leaflet)

@@ -1,0 +1,6 @@
+[
+  {"name":"business","story":"target/hollywoodhijinx.z3","seed":1,"goal":"state=carry(business card)","depth":3,"budget":1000,"generator":"explore","kind":"milestone","fixture":"tests/oracles/planning/business.json","target":"business"},
+  {"name":"mailbox","story":"target/hollywoodhijinx.z3","seed":1,"goal":"state=carry(business card);carry(yellowed piece of paper)","depth":4,"budget":1000,"generator":"explore","kind":"joint","fixture":"tests/oracles/planning/business.json","target":"mailbox"},
+  {"name":"telegram","story":"target/witness.z3","seed":1,"goal":"state=telegram:front porch","depth":3,"budget":1000,"generator":"explore","kind":"milestone","fixture":"tests/oracles/planning/telegram.json","target":"telegram"},
+  {"name":"yard","story":"target/witness.z3","seed":1,"goal":"state=telegram:front porch;at(front yard)","depth":5,"budget":1000,"generator":"explore","kind":"joint","fixture":"tests/oracles/planning/telegram.json","target":"yard"}
+]

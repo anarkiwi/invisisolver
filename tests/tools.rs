@@ -199,3 +199,443 @@ fn single_policy_evaluation() -> Result<()> {
     assert!(evaluate("1", path, "edges").is_err());
     Ok(())
 }
+
+#[test]
+#[ignore = "requires fixtures"]
+fn human_goal_oracles() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = |name: &str| dir.path().join(name).display().to_string();
+    let fixture = path("goals");
+    let candidate = path("commands");
+    let source = path("source");
+    let compile = |input: &str| cli("zork1", &["--goal-oracles", input, "1", &candidate]);
+    let check = || cli("zork1", &["--check-goals", &fixture, &candidate]);
+    let data = compile("tests/oracles/mailbox.solution")?;
+    assert_eq!(data, fs::read_to_string("tests/oracles/mailbox.json")?);
+    fs::write(&fixture, data)?;
+    check()?;
+    fs::write(&candidate, "open mailbox\nget leaflet\n")?;
+    assert!(check().is_err());
+    fs::write(
+        &candidate,
+        "north\nwest\nopen mailbox\ntake leaflet\nclose mailbox\n",
+    )?;
+    let report: Value = serde_json::from_str(&check()?)?;
+    assert_eq!(
+        report["hits"].as_array().unwrap().last().unwrap()["turn"],
+        5
+    );
+    assert!(cli("planetfall", &["--check-goals", &fixture, &candidate]).is_err());
+    fs::write(&source, "# route\nnorth\n")?;
+    fs::write(&fixture, compile(&source)?)?;
+    assert!(check().is_err());
+    fs::write(
+        &source,
+        "@capture noun 7 small {}\nopen ${noun}\n@goal state=open(small mailbox)\n",
+    )?;
+    fs::write(&fixture, compile(&source)?)?;
+    assert_eq!(fs::read_to_string(&candidate)?, "open mailbox\n");
+    check()?;
+    for bad in [
+        "north\n@goal room=West of House",
+        "@capture x 3 missing {}",
+        "open ${unknown}",
+        "@typo",
+    ] {
+        fs::write(&source, bad)?;
+        assert!(compile(&source).is_err());
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires fixtures"]
+fn planning_fixtures() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let source = dir.path().join("source");
+    let path = source.to_str().unwrap();
+    for (story, name) in [
+        ("zork1", "mail"),
+        ("zork1", "garlic"),
+        ("planetfall", "deck"),
+        ("suspended", "robots"),
+    ] {
+        let base = format!("tests/oracles/planning/{name}");
+        let actual = cli(story, &["--goal-oracles", &format!("{base}.solution")])?;
+        assert_eq!(actual, fs::read_to_string(format!("{base}.json"))?);
+    }
+    for bad in [
+        "north\n@milestone x all=x room=North of House",
+        "north\n@milestone x room=North of House\n@milestone x room=North of House",
+        "north\n@actors",
+    ] {
+        fs::write(path, bad)?;
+        assert!(cli("zork1", &["--goal-oracles", path]).is_err());
+    }
+    fs::write(
+        path,
+        "open mailbox\n@milestone access state=open(small mailbox)\nget leaflet\n@terminal done any=access state=carry(leaflet)",
+    )?;
+    let data = cli("zork1", &["--goal-oracles", path])?;
+    let fixture = dir.path().join("fixture");
+    fs::write(&fixture, &data)?;
+    let value: Value = serde_json::from_str(&data)?;
+    let last = value["goals"].as_array().unwrap().last().unwrap();
+    assert_eq!(last["deletion_losses"], json!(["access"]));
+    assert_eq!(last["swap_losses"], json!(["access"]));
+    assert_eq!(last["wait_losses"], json!(["access"]));
+    assert_eq!(last["requires"]["any"], json!(["access"]));
+    fs::write(path, "open mailbox\nget leaflet")?;
+    cli("zork1", &["--check-goals", fixture.to_str().unwrap(), path])?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires fixtures"]
+fn bounded_planner() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let suite = dir.path().join("suite");
+    let evaluate = |cases: Value| -> Result<Value> {
+        fs::write(&suite, cases.to_string())?;
+        let out = Command::new(env!("CARGO_BIN_EXE_invisisolver"))
+            .env("RAYON_NUM_THREADS", "2")
+            .arg("--evaluate-planner")
+            .arg(&suite)
+            .arg("subgoals")
+            .output()?;
+        ensure!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        Ok(serde_json::from_slice(&out.stdout)?)
+    };
+    let cases: Vec<Value> = serde_json::from_slice(&fs::read("tests/study-planning.json")?)?;
+    let get = |name: &str| cases.iter().find(|c| c["name"] == name).unwrap().clone();
+    let mut short = get("leaflet");
+    short["depth"] = json!(1);
+    let mut bounded = get("completion");
+    bounded["budget"] = json!(1);
+    let mut restored = get("restored");
+    restored["generator"] = json!("zil");
+    let result = evaluate(json!([short, bounded, get("leaflet-local"), restored]))?;
+    let rows = &result["cases"];
+    assert_eq!(rows[0]["result"]["stop"], "depth");
+    assert_eq!(rows[1]["result"]["stop"], "budget");
+    assert_eq!(rows[1]["result"]["states"], 1);
+    assert_eq!(rows[2]["result"]["verified_length"], 1);
+    assert_eq!(rows[3]["result"]["verified_length"], 3);
+    for (key, value) in [
+        ("seed", json!(2)),
+        ("setup", json!(["look"])),
+        ("setup", json!(["open mailbox", "take leaflet"])),
+        ("goal", json!("room=Kitchen")),
+        ("kind", json!("joint")),
+        ("target", json!("unknown")),
+    ] {
+        let mut bad = get("leaflet-local");
+        bad[key] = value;
+        assert!(evaluate(json!([bad])).is_err());
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires fixtures"]
+fn assistance_uses_live_prompts() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("suite");
+    let evaluate = |case: &Value, policy: &str| -> Result<Value> {
+        fs::write(&path, json!([case]).to_string())?;
+        let out = Command::new(env!("CARGO_BIN_EXE_invisisolver"))
+            .env("RAYON_NUM_THREADS", "2")
+            .arg("--evaluate-planner")
+            .arg(&path)
+            .arg(policy)
+            .output()?;
+        ensure!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        Ok(serde_json::from_slice::<Value>(&out.stdout)?["cases"][0]["result"].take())
+    };
+    let cases: Vec<Value> = serde_json::from_slice(&fs::read("tests/study-assistance.json")?)?;
+    let mut case = cases.into_iter().find(|c| c["name"] == "restored").unwrap();
+    case["generator"] = json!("zil");
+    let direct = evaluate(&case, "autonomous")?;
+    let unordered = evaluate(&case, "milestones")?;
+    let ordered = evaluate(&case, "dependencies")?;
+    assert_eq!(direct["attempts"][0]["goal"], case["goal"]);
+    assert_eq!(unordered["attempts"][0]["goal"], "state=carry(leaflet)");
+    assert_eq!(ordered["attempts"][0]["goal"], "state=open(small mailbox)");
+    for result in [&direct, &unordered, &ordered] {
+        assert_eq!(result["verified_length"], 3);
+        assert_eq!(result["progress"].as_array().unwrap().len(), 2);
+        assert_eq!(result["prefix"], json!([]));
+        assert_eq!(result["commands"], direct["commands"]);
+    }
+    let fixture = dir.path().join("fixture");
+    let mut data: Value = serde_json::from_slice(&fs::read(case["fixture"].as_str().unwrap())?)?;
+    let goals = data["goals"].as_array_mut().unwrap();
+    for g in &mut *goals {
+        g.as_object_mut().unwrap().remove("requires");
+    }
+    goals.reverse();
+    fs::write(&fixture, data.to_string())?;
+    let mut shuffled = case.clone();
+    shuffled["fixture"] = json!(fixture);
+    assert_eq!(evaluate(&shuffled, "milestones")?, unordered);
+    assert_eq!(evaluate(&shuffled, "autonomous")?, direct);
+    data["goals"].as_array_mut().unwrap().extend([
+        json!({"id":"initial","goal":"room=West of House","turn":1,"required":false}),
+        json!({"id":"closed","goal":"state=closed(small mailbox)","turn":3,"required":false}),
+    ]);
+    fs::write(&fixture, data.to_string())?;
+    let observed = evaluate(&shuffled, "milestones")?;
+    assert_eq!(
+        observed["progress"],
+        json!([
+            "state=carry(leaflet)",
+            "state=closed(small mailbox)",
+            "state=open(small mailbox)"
+        ])
+    );
+    assert_eq!(observed["commands"], direct["commands"]);
+    case["budget"] = ordered["attempts"][0]["states"].clone();
+    let bounded = evaluate(&case, "dependencies")?;
+    assert_eq!(bounded["stop"], "budget");
+    assert_eq!(bounded["prefix"].as_array().unwrap().len(), 1);
+    assert_eq!(bounded["progress"], json!(["state=open(small mailbox)"]));
+    assert_eq!(bounded["commands"], json!([]));
+    case["kind"] = json!("local");
+    case["setup"] = json!(["open mailbox"]);
+    assert!(evaluate(&case, "dependencies").is_err());
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires fixtures"]
+fn audit_checkpoint_transitions() -> Result<()> {
+    let audit =
+        |solution: &str, from: &str, to: &str, generator: &str, budget: &str| -> Result<Value> {
+            Ok(serde_json::from_str(&cli(
+                "zork1",
+                &[
+                    "--audit-transition",
+                    solution,
+                    from,
+                    to,
+                    generator,
+                    "1",
+                    budget,
+                ],
+            )?)?)
+        };
+    let mail = "tests/oracles/planning/mail.solution";
+    let close = audit(mail, "leaflet", "restored", "zil", "1000")?;
+    assert_eq!(close["planner"]["length"], 1);
+    assert_eq!(close["composed_length"], 1);
+    assert!(close["steps"][0]["immediate"].as_u64().unwrap() > 0);
+    let garlic = "tests/oracles/planning/garlic.solution";
+    let bounded = audit(garlic, "kitchen", "garlic", "explore", "1")?;
+    assert_eq!(bounded["planner"]["stop"], "budget");
+    assert_eq!(bounded["composed_length"], 2);
+    assert_eq!(bounded["steps"][0]["immediate"], 0);
+    assert!(bounded["steps"][0]["preserving"].as_u64().unwrap() > 0);
+    let alt = audit(mail, "access", "leaflet", "explore", "1000")?;
+    assert_eq!(alt["steps"][0]["literal"], false);
+    assert_eq!(alt["composed_length"], 1);
+    let missing = audit(mail, "leaflet", "restored", "explore", "1000")?;
+    assert_eq!(missing["steps"][0]["immediate"], 0);
+    assert_eq!(missing["planner"]["stop"], "depth");
+    assert!(missing["composed_length"].is_null());
+    for (before, after, gen_name) in [
+        ("leaflet", "unknown", "explore"),
+        ("restored", "leaflet", "explore"),
+        ("leaflet", "restored", "actors"),
+        ("leaflet", "restored", "invalid"),
+    ] {
+        assert!(audit(mail, before, after, gen_name, "1000").is_err());
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires fixtures"]
+fn semantic_report() -> Result<()> {
+    let file = tempfile::NamedTempFile::new()?;
+    fs::write(
+        file.path(),
+        "wait\n".repeat(8) + "w\nget into webbing\n" + &"wait\n".repeat(12),
+    )?;
+    let report: Value = serde_json::from_str(&cli(
+        "planetfall",
+        &[
+            "--ir",
+            "--handlers",
+            "--seed=1",
+            &format!("--trace={}", file.path().display()),
+        ],
+    )?)?;
+    assert_eq!(report["trace"]["checks"]["mismatches"], json!([]));
+    assert!(
+        report["trace"]["timer_candidates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|event| event["global"] == 216
+                && event["turns"].as_array().unwrap().contains(&json!(22)))
+    );
+    let counter = report["trace"]["turns"][22]["counters"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["global"] == 216)
+        .unwrap();
+    assert_eq!(counter["after"], 11);
+    let callback = &report["functions"][counter["callback"]["routine"].to_string()];
+    let predicate = |pc: &str| &callback["defs"][callback["tests"][pc]["value"]["ref"].to_string()];
+    assert_eq!(predicate("32351")["op"], "eq_any");
+    assert_eq!(predicate("32351")["args"][1]["word"], 11);
+    assert_eq!(predicate("32355")["op"], "inside");
+    assert_eq!(
+        predicate("32355")["args"],
+        json!([{"word":52},{"word":230}])
+    );
+    for pc in [32360, 32363] {
+        assert!(
+            counter["subsequent_writes"]
+                .as_array()
+                .unwrap()
+                .contains(&json!(pc))
+        );
+        assert!(
+            callback["guards"][pc.to_string()]
+                .as_array()
+                .unwrap()
+                .ends_with(&[json!([32351, true]), json!([32355, true])])
+        );
+    }
+    assert_eq!(
+        report["functions"]["52224"]["guards"]["52234"],
+        json!([[52225, true], [52230, true]])
+    );
+    assert!(
+        report["operators"]
+            .as_object()
+            .unwrap()
+            .values()
+            .any(|v| !v.as_array().unwrap().is_empty())
+    );
+    assert!(cli("planetfall", &["--ir", "--routine=0xcc00"])?.contains("52224"));
+    assert!(cli("planetfall", &["--ir", "--routine=0"]).is_err());
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires fixtures"]
+fn semantic_views() -> Result<()> {
+    let flags = ["--ir", "--routine=7b24", "--explain=0x7e68"];
+    let report: Value = serde_json::from_str(&cli("planetfall", &flags)?)?;
+    let row = &report["explanation"]["routines"]["31524"];
+    assert_eq!(row["effects"][0]["op"], "move");
+    let guard = row["guards"].as_array().unwrap().last().unwrap();
+    assert_eq!(
+        row["defs"][guard["value"]["ref"].to_string()]["op"],
+        "inside"
+    );
+    let dot = cli("planetfall", &["--ir", "--routine=7b24", "--dot"])?;
+    assert!(dot.contains("shape=oval") && dot.contains("0x7e68 Move") && dot.contains("nonzero"));
+    let stats: Value =
+        serde_json::from_str(&cli("planetfall", &["--ir", "--handlers", "--stats"])?)?;
+    assert!(stats["stats"]["lifted"].as_u64().unwrap() > 0 && stats.get("functions").is_none());
+    for args in [
+        ["--ir", "--dot", "--handlers"],
+        ["--ir", "--stats", "--dot"],
+        ["--ir", "--routine=7b24", "--explain=0"],
+    ] {
+        assert!(cli("planetfall", &args).is_err());
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires fixtures"]
+fn temporal_planning() -> Result<()> {
+    let out = Command::new(env!("CARGO_BIN_EXE_invisisolver"))
+        .env("RAYON_NUM_THREADS", "2")
+        .args([
+            "--evaluate-planner",
+            "tests/study-temporal.json",
+            "temporal",
+        ])
+        .output()?;
+    ensure!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let report: Value = serde_json::from_slice(&out.stdout)?;
+    let cases = report["cases"].as_array().unwrap();
+    assert_eq!(cases.len(), 7);
+    for row in cases {
+        let result = &row["result"];
+        assert_eq!(result["stop"], "goal", "{}", row["case"]["name"]);
+        assert!(
+            result["verified_length"].as_u64().unwrap() <= row["case"]["depth"].as_u64().unwrap()
+        );
+    }
+    let file = tempfile::tempdir()?;
+    let facts = file.path().join("graph.jsonl");
+    cli(
+        "planetfall",
+        &[
+            "room=Courtyard",
+            "31",
+            "1",
+            "--graph",
+            "--frotz",
+            "--explore",
+            "--temporal",
+            "--states=1000",
+            &format!("--facts={}", facts.display()),
+        ],
+    )?;
+    for seed in ["2", "3"] {
+        cli(
+            "planetfall",
+            &[
+                "room=Courtyard",
+                "31",
+                seed,
+                "--graph",
+                "--frotz",
+                "--explore",
+                "--temporal",
+                "--states=1000",
+            ],
+        )?;
+    }
+    let rows = fs::read_to_string(facts)?;
+    let forecasts = rows
+        .lines()
+        .filter(|line| line.contains("\"forecast\""))
+        .map(serde_json::from_str::<Value>)
+        .collect::<Result<Vec<_>, _>>()?;
+    let effects = forecasts
+        .iter()
+        .flat_map(|v| v["forecast"].as_array().unwrap())
+        .collect::<Vec<_>>();
+    assert!(
+        effects
+            .iter()
+            .any(|v| v["trigger"] == 5 && v["random"] == true && v["inside"] == false)
+    );
+    assert!(
+        effects
+            .iter()
+            .any(|v| v["trigger"] == 11 && v["inside"] == true && v["moved"] == 150)
+    );
+    Ok(())
+}

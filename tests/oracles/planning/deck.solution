@@ -1,0 +1,5 @@
+get card
+@milestone card state=carry(ID card)
+up
+up
+@milestone deck all=card state=carry(ID card);at(Deck Eight)

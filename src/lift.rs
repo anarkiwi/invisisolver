@@ -5,7 +5,7 @@ use crate::{
 };
 use encrusted_heart::instruction::{Instruction, Opcode::*, Operand};
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::BTreeMap;
 
 fn slot(n: u8) -> Value {
     match n {
@@ -124,136 +124,26 @@ fn transition(i: &Instruction, story: &[u8]) -> Value {
     t
 }
 
-#[derive(Default, Clone)]
-struct Effects {
-    globals: BTreeSet<u64>,
-    moves: BTreeSet<usize>,
-    unknown: BTreeSet<usize>,
-}
-
-impl Effects {
-    fn extend(&mut self, callee: &Self) -> bool {
-        let size = |v: &Self| v.globals.len() + v.moves.len() + v.unknown.len();
-        let before = size(self);
-        self.globals.extend(&callee.globals);
-        self.moves.extend(&callee.moves);
-        self.unknown.extend(&callee.unknown);
-        size(self) != before
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Destination {
-    Global(u8),
-    Object(u8),
-}
-
-pub struct Analysis {
-    entries: Vec<usize>,
-    code: BTreeMap<usize, Value>,
-    callees: BTreeMap<usize, BTreeSet<usize>>,
-    effects: BTreeMap<usize, Effects>,
-    inserts: BTreeMap<usize, (u8, Destination)>,
-}
-
-impl Analysis {
-    pub fn insertions(&self, handler: usize) -> impl Iterator<Item = (u8, Destination)> + '_ {
-        self.effects[&handler]
-            .moves
-            .iter()
-            .filter_map(|pc| self.inserts.get(pc).copied())
-    }
-
-    pub fn report(&self) -> Value {
-        let summaries=self.effects.iter().map(|(base,e)| {
-            (*base,json!({"callees":self.callees[base],"globals":e.globals,"moves":e.moves,"unknown":e.unknown}))
-        }).collect::<BTreeMap<_,_>>();
-        json!({"entries":self.entries,"transitions":self.code,"summaries":summaries})
-    }
-}
-
-pub fn analyze(vm: &Vm, story: &[u8], handlers: &[usize]) -> Analysis {
-    let mut inserts = BTreeMap::new();
+pub(crate) fn report(
+    vm: &Vm,
+    story: &[u8],
+    handlers: &[usize],
+    analysis: &crate::ir::Analysis,
+) -> Value {
     let entries = handlers
         .iter()
-        .map(|&r| entry_pc(story, r))
+        .map(|&base| entry_pc(story, base))
         .collect::<Vec<_>>();
-    let mut pending = handlers.to_vec();
     let mut code = BTreeMap::new();
-    let mut callers = BTreeMap::<usize, BTreeSet<usize>>::new();
-    let mut callees = BTreeMap::new();
-    let mut effects = BTreeMap::<usize, Effects>::new();
-    while let Some(base) = pending.pop() {
-        if effects.contains_key(&base) {
-            continue;
-        }
-        let summary = effects.entry(base).or_default();
-
-        let mut direct = BTreeSet::new();
+    for base in analysis.routines() {
         walk(vm, entry_pc(story, base), |i| {
-            let pc = i.addr;
-            if let (OP2_14, [Operand::Variable(a), target]) = (i.opcode, i.operands.as_slice())
-                && *a >= 16
-            {
-                let dest = match *target {
-                    Operand::Variable(b) if b >= 16 => Some(Destination::Global(b - 16)),
-                    Operand::Small(b) => Some(Destination::Object(b)),
-                    Operand::Large(b) => u8::try_from(b).ok().map(Destination::Object),
-                    _ => None,
-                };
-                if let Some(dest) = dest {
-                    inserts.insert(pc, (*a - 16, dest));
-                }
-            }
             let t = transition(&i, story);
-            if let Some(call) = t.get("call") {
-                if let Some(target) = call["routine"].as_u64() {
-                    let target = target as usize;
-                    direct.insert(target);
-                    callers.entry(target).or_default().insert(base);
-                    pending.push(target);
-                } else {
-                    summary.unknown.insert(pc);
-                }
-            }
-            if matches!(i.opcode, OP2_14 | OP1_137) {
-                summary.moves.insert(pc);
-            }
-            for dest in [&t["assign"][0], &t["call"]["destination"]] {
-                if let Some(id) = dest["global"].as_u64() {
-                    summary.globals.insert(id);
-                }
-                if dest.get("indirect").is_some() {
-                    summary.unknown.insert(pc);
-                }
-            }
-            if t.get("boundary").is_some() || matches!(i.opcode, VAR_225 | VAR_226 | VAR_227) {
-                summary.unknown.insert(pc);
-            }
             let follow = t.get("boundary").is_none();
-            code.insert(pc, t);
+            code.insert(i.addr, t);
             follow
         });
-        callees.insert(base, direct);
     }
-    let mut queue = effects.keys().copied().collect::<VecDeque<_>>();
-    let mut queued = effects.keys().copied().collect::<BTreeSet<_>>();
-    while let Some(target) = queue.pop_front() {
-        queued.remove(&target);
-        let delta = effects[&target].clone();
-        for &parent in callers.get(&target).into_iter().flatten() {
-            if effects.get_mut(&parent).unwrap().extend(&delta) && queued.insert(parent) {
-                queue.push_back(parent);
-            }
-        }
-    }
-    Analysis {
-        entries,
-        code,
-        callees,
-        effects,
-        inserts,
-    }
+    json!({"entries":entries,"transitions":code,"summaries":analysis.report()})
 }
 
 #[cfg(test)]
@@ -265,7 +155,12 @@ mod tests {
             let s = std::fs::read(format!("target/{game}.z3")).unwrap();
             let vm = crate::machine(&s, 1);
             let t = crate::syntax::parse(&s, vm.entries()).unwrap();
-            let graph = analyze(&vm, &s, &t.actions).report();
+            let graph = report(
+                &vm,
+                &s,
+                &t.actions,
+                &crate::ir::Analysis::new(&vm, &s, &t.actions).unwrap(),
+            );
             let code = graph["transitions"].as_object().unwrap();
             assert!(code.values().any(|v| v["branch"].is_object()));
             assert!(code.values().any(|v| v["effect"].is_array()));
@@ -292,7 +187,12 @@ mod tests {
             2, 0, 3, 0, 4, 0xe0, 0x3f, ah, al, 0, 0x0e, 3, 4, 0xe0, 0xbf, 1, 18, 0xb1,
         ]);
         let vm = crate::machine(&s, 1);
-        let r = analyze(&vm, &s, &[a]).report();
+        let r = report(
+            &vm,
+            &s,
+            &[a],
+            &crate::ir::Analysis::new(&vm, &s, &[a]).unwrap(),
+        );
         let call = &r["transitions"][(a + 1).to_string()]["call"];
         assert_eq!(call["locals"], json!([42, 4]));
         assert_eq!(call["destination"], json!({"global":1}));

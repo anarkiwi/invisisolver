@@ -14,7 +14,7 @@ $solver target/suspended.z3 'in=tres:Poet;quart:Sensa' 6 1 --strong --causal --a
 
 ## Recovering commands that could change a goal
 
-Starting at each action routine, the analyzer visits branch targets and follows direct V3 calls. It records argument bindings, initial locals, return destinations and continuations. A work queue propagates possible writes and unresolved effects back to callers until no summary grows. This handles recursion without unrolling the stack.
+Starting at each action routine, the [IR analyzer](ir.md) visits branch targets and follows direct V3 calls. It records argument bindings, initial locals, return destinations and continuations. A work queue propagates possible writes and unresolved effects back to callers until no summary grows. This handles recursion without unrolling the stack.
 
 The JSON report includes these fields.
 
@@ -22,7 +22,7 @@ The JSON report includes these fields.
 * `insertions` joins grammar rows to reachable `insert_obj` instructions whose source references a global and whose destination is a global or literal object. The pickup form uses globals 72 and 130 in Zork I, and 127 and 114 in Suspended. These are extracted from the two fixture releases. No global number is supplied to the planner.
 * `objects` gives initial object IDs, names, parents and raw property bytes for direction codes. The planner uses the live first prompt for its map.
 
-A one-object form moving the same source global as a two-object form, with a different destination global, suggests a pickup and placement pair. These are possible effects. An individual handler may branch away from the insertion, or another routine may intercept the command.
+A one-object form moving the same source global as a two-object form, with a different destination global, suggests a pickup and placement pair. When the grammar identifies pickup handlers, the planner also requires the one-object movement to match a source and destination from those handlers. This excludes unrelated moves of the actor. These are possible effects. An individual handler may branch away from the insertion, or another routine may intercept the command.
 
 ## Building and checking a proposal
 
@@ -45,6 +45,35 @@ The table counts VM turn executions across passes, excluding live replay. Genera
 
 The single-robot proposal encounters no random draws. The deposit run exercises synthetic outcomes. These counts measure command selection on specific goals. They give no bound on full-game search.
 
-A successful proposal can miss shorter solutions. For single-player searches with a wait verb, an exhausted nonempty guided pass can first retry with timed waits. If guided search fails, the solver restarts with all generated commands and the original horizon. Unsupported goal and generator combinations use ordinary symbolic search. Resource limits still abort the search and apply across attempts. The fallback test uses a compound command that traverses two rooms in one input.
+A successful proposal can miss shorter solutions. For single-player searches with a wait verb, an exhausted nonempty guided pass can retry with waits alongside other proposals. Experimental [temporal search](ir.md#temporal-search) also tries a separate pass using callback guards and grammar-derived actions for entering and leaving containers. This pass can run even when ordinary regression produces no commands. If guided search fails, the solver restarts with all generated commands and the original horizon. Unsupported goal and generator combinations use ordinary symbolic search. Resource limits still abort the search and apply across attempts. The fallback test uses a compound command that traverses two rooms in one input.
 
 Computed exits, lighting, hidden switches, other actors' prerequisites and novel ways of transporting objects can require commands outside the proposal. A seeded two-deposit attempt with a 25-turn budget reached the graph state limit. The existing novelty modes remain available for broader exploration.
+
+## Interdependent goals
+
+Use the experimental `--subgoals` policy with `--graph` or `--strong`. It includes symbolic execution. Each clause must hold at the same prompt. Clause order does not specify execution order.
+
+```sh
+solver=target/release/invisisolver
+"$solver" target/zork1.z3 'state=closed(small mailbox);carry(leaflet)' 3 1 \
+  --graph --subgoals --zil --frotz
+"$solver" target/zork1.z3 'state=carry(brown sack);carry(clove of garlic);closed(brown sack)' 8 1 \
+  --graph --subgoals --zil --frotz
+"$solver" target/suspended.z3 'in=tres:Poet;quart:Sensa' 6 1 \
+  --strong --subgoals --actors --frotz
+```
+
+The mailbox starts closed. Access to the leaflet introduces a temporary need to open it. Opening it makes the final closure clause unsatisfied. Taking the leaflet first and closing the mailbox afterward satisfies both. Closing too early leaves the access requirement in place. The graph preserves alternative orders and checks the entire conjunction after each command.
+
+### Discovery and regression
+
+* The planner reuses lifted object insertions, action templates and reverse room distances. For a three-byte routine exit it also considers literal room returns and the object attribute tests guarding those returns.
+* In unary action handlers it looks for a unique direct-object variable and attribute set by `open` and cleared by `close`. It indexes other writes on that variable by bit and polarity. Required tests on the same object introduce further candidate prerequisites when a writer exists.
+* Each VM prompt starts a worklist of current containment and attribute demands. Delivery can introduce a carrier, access to the object, access through nested containers, travel and placement or dropping in a room. A carrier change can require the old carrier to release an item. The worklist deduplicates shared requirements within one prompt. Moving an object or changing a flag can introduce different prerequisites at the next prompt.
+* The planner considers commands for all pending branches together. For joint goals it checks individual actor travel against the remaining horizon. It never adds the distances of overlapping trips. For alternative targets it defers trips beyond the horizon. Only VM transitions establish effects. The graph solver checks all modeled outcomes in strong mode.
+
+The first pass considers steps that shorten the relaxed room distance. If it fails, a second pass admits detours. For each alternate first step, breadth-first search checks whether a path can still reach the target in the remaining moves without revisiting the departure room. This can route around a blocked door. Real commands still have to work in the VM. Timed waits and unrestricted fallback follow if necessary.
+
+Use `--facts=FILE` to distinguish guided passes (`subgoals` is true) from unrestricted fallback. Guidance is incomplete. The planner assumes English action templates, a recognizable ZIL object layout and a mostly static room map. It can miss indirect writers, hidden global conditions, detours, timing, capacity constraints and commands absent from the generator. It handles room, relation and deposit goals. Arbitrary ending text and PC goals use the existing symbolic fallback. A state or execution limit can stop a guided pass before fallback. No whole-game policy is promoted by this option.
+
+See the [native comparison](corpus.md#native-subgoal-comparison) for case selection and replay checks.

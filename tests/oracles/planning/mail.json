@@ -1,0 +1,79 @@
+{
+  "version": 2,
+  "story_sha256": "37084966477dff679282de42974b2077156b1bd68fad92a65d4ea94d8eb64d79",
+  "seed": 1,
+  "goals": [
+    {
+      "turn": 1,
+      "goal": "in=thief:East-West Passage",
+      "required": false
+    },
+    {
+      "id": "access",
+      "prefix_sha256": "3c79d545e84e092f08f6c92cfd2e7bdd9f5ecc1db5bfd5540cf4a5a1b9575aca",
+      "turn": 1,
+      "goal": "state=open(small mailbox)",
+      "required": false
+    },
+    {
+      "turn": 2,
+      "goal": "in=leaflet:cretin",
+      "required": false
+    },
+    {
+      "turn": 2,
+      "goal": "in=thief:Atlantis Room",
+      "required": false
+    },
+    {
+      "id": "leaflet",
+      "requires": {
+        "all": [
+          "access"
+        ]
+      },
+      "prefix_sha256": "b0c0a7574de8371cbd989a036a4a7c5a733289a8c42543101762960c8ef40816",
+      "deletion_losses": [
+        "access"
+      ],
+      "wait_losses": [
+        "access"
+      ],
+      "swap_losses": [
+        "access"
+      ],
+      "turn": 2,
+      "goal": "state=carry(leaflet)",
+      "required": false
+    },
+    {
+      "turn": 3,
+      "goal": "in=thief:Twisting Passage",
+      "required": false
+    },
+    {
+      "id": "restored",
+      "requires": {
+        "all": [
+          "leaflet"
+        ]
+      },
+      "prefix_sha256": "3100f0ca9a66938d2de6e2235b0c0b39e374f2a7389608871e43a42b6b46b0e1",
+      "deletion_losses": [
+        "access",
+        "leaflet"
+      ],
+      "wait_losses": [
+        "access",
+        "leaflet"
+      ],
+      "swap_losses": [
+        "access",
+        "leaflet"
+      ],
+      "turn": 3,
+      "goal": "state=closed(small mailbox);carry(leaflet)",
+      "required": false
+    }
+  ]
+}

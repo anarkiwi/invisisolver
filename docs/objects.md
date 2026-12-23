@@ -17,6 +17,8 @@ Each clause must hold at the same prompt. Object names must resolve uniquely. Us
 | `carry(item)` | The player's object is the direct parent of the item. |
 | `at(place)` | The place is the direct parent of the player. |
 | `on(item)` | The item has the activation attribute inferred from the grammar's single-object “turn off” form. |
+| `open(item)` | The object has the open bit inferred from unary open and close handlers. |
+| `closed(item)` | The same bit is clear. This does not prove the object can be opened. |
 | `item:container` | The container is the direct parent of the item. |
 
 The activation test assumes the story follows this ZIL grammar convention. It does not measure room illumination. The causal planner proposes lighting an inactive held item before moving its carrier. The VM executes the command and the planner checks the resulting object state. A failed action or an unexpected exit can leave conditions outstanding.

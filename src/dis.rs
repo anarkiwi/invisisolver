@@ -48,7 +48,7 @@ pub(crate) fn literal(o: &Operand) -> Option<u16> {
     }
 }
 
-fn edges(i: &Instruction) -> impl Iterator<Item = usize> {
+pub(crate) fn edges(i: &Instruction) -> impl Iterator<Item = usize> {
     match i.opcode {
         OP0_176 | OP0_177 | OP0_179 | OP0_183 | OP0_184 | OP0_186 | OP1_139 => [None, None],
         OP1_140 => [
@@ -78,15 +78,22 @@ impl Routine {
         });
         Self { start, code }
     }
-    pub(crate) fn guards(&self, mut target: usize) -> Vec<(&Instruction, bool)> {
+    pub(crate) fn ancestors(
+        &self,
+        mut target: usize,
+    ) -> impl Iterator<Item = (&Instruction, Option<bool>)> {
         let idoms = dominators(&self.code, self.start);
-        let mut tests = Vec::new();
-        while let Some(&(pc, condition)) = idoms.get(&target) {
-            if let Some(required) = condition {
-                tests.push((&self.code[&pc], required));
-            }
+        std::iter::from_fn(move || {
+            let &(pc, condition) = idoms.get(&target)?;
             target = pc;
-        }
+            Some((&self.code[&pc], condition))
+        })
+    }
+    pub(crate) fn guards(&self, target: usize) -> Vec<(&Instruction, bool)> {
+        let mut tests = self
+            .ancestors(target)
+            .filter_map(|(i, b)| Some((i, b?)))
+            .collect::<Vec<_>>();
         tests.sort_unstable_by_key(|(i, _)| i.addr);
         tests
     }
@@ -457,7 +464,7 @@ pub(crate) fn branch_joins(vm: &Vm, start: usize) -> BTreeMap<usize, Option<usiz
     joins
 }
 
-fn dominators(
+pub(crate) fn dominators(
     code: &BTreeMap<usize, Instruction>,
     start: usize,
 ) -> BTreeMap<usize, (usize, Option<bool>)> {

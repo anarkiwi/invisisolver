@@ -1,0 +1,15 @@
+{
+  "actors": true,
+  "version": 2,
+  "story_sha256": "e499cef6be2af274937591bf05ba275f4b383fb35ee8f0e1e9f47b940275d655",
+  "seed": 1,
+  "goals": [
+    {
+      "id": "completion",
+      "prefix_sha256": "0182dcb4d970279247d49f0e48849ad3a60e64e0d293907ee4fd3b7001e32856",
+      "turn": 71,
+      "goal": "You successfully completed your task",
+      "required": true
+    }
+  ]
+}

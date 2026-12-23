@@ -1,3 +1,4 @@
+pub(crate) mod fixtures;
 mod fuzz;
 mod navigation;
 mod ordering;
@@ -32,6 +33,35 @@ impl Target {
         }
         outcome
     }
+    fn interventions(
+        &self,
+        vm: &mut Vm,
+        start: &State,
+        suffix: &[&str],
+    ) -> Result<(bool, bool, Option<bool>)> {
+        let drop = self.reaches(vm, start, suffix[1..].iter().copied())?;
+        let wait = suffix[0] == "wait"
+            || self.reaches(
+                vm,
+                start,
+                std::iter::once("wait").chain(suffix[1..].iter().copied()),
+            )?;
+        let swap = if suffix.len() > 1 && suffix[0] != suffix[1] {
+            Some(
+                self.reaches(
+                    vm,
+                    start,
+                    [suffix[1], suffix[0]]
+                        .into_iter()
+                        .chain(suffix[2..].iter().copied()),
+                )?,
+            )
+        } else {
+            None
+        };
+        Ok((drop, wait, swap))
+    }
+
     fn reaches<'a>(
         &self,
         vm: &mut Vm,
@@ -149,19 +179,16 @@ pub fn report(story: &[u8], spec: &str, script: &str, seed: u32, mode: Mode) -> 
     let rows = (0..n)
         .into_par_iter()
         .map_init(fresh, |v, i| -> Result<_> {
-            let test = |v: &mut Vm, prefix: &[&str], j: usize| {
-                target.reaches(v, &states[i], prefix.iter().chain(&commands[j..]).copied())
-            };
-            let drop = test(v, &[], i + 1)?;
-            let wait = commands[i] == "wait" || test(v, &["wait"], i + 1)?;
-            let swap = if i + 1 < n && commands[i] != commands[i + 1] {
-                Some(test(v, &[commands[i + 1], commands[i]], i + 2)?)
-            } else {
-                None
-            };
+            let (drop, wait, swap) = target.interventions(v, &states[i], &commands[i..])?;
             let mut suffixes = Vec::new();
             for &j in &classes[ids[i]] {
-                if j == i || (if j == i + 1 { drop } else { test(v, &[], j)? }) {
+                if j == i
+                    || (if j == i + 1 {
+                        drop
+                    } else {
+                        target.reaches(v, &states[i], commands[j..].iter().copied())?
+                    })
+                {
                     suffixes.push(j + 1)
                 }
             }

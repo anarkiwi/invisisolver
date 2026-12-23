@@ -20,6 +20,36 @@ def test_catalog():
     assert len({entry.sha256 for entry in manifest.values()}) == len(manifest)
 
 
+def test_panels(monkeypatch, tmp_path):
+    """Partition full V3 titles and keep author groups disjoint across panels."""
+    panels = json.loads(Path("tests/infocom.panels.json").read_bytes())
+    goals = json.loads(Path("tests/infocom.json").read_bytes())
+    groups = panels.pop("groups")
+    titles = [name for group in groups.values() for name in group]
+    assert len(titles) == len(set(titles))
+    assert set(titles) == goals.keys() - {"minizork", "minizork2", "sampler"}
+    selected = [name for panel in panels.values() for name in panel]
+    assert len(selected) == len(set(selected))
+    assert set(selected) <= set(titles)
+    assert set(selected).isdisjoint(groups["Blank and Lebling"])
+    for group in groups.values():
+        assert len(set(group).intersection(selected)) <= 1
+    assert set(selected).isdisjoint(
+        {"zork2", "zork3", "enchanter", "sorcerer", "spellbreaker", "wishbringer"}
+    )
+
+    monkeypatch.setenv("FIXTURECACHE_DIR", str(tmp_path / "empty"))
+    monkeypatch.delenv("FIXTURECACHE_SOURCES", raising=False)
+    monkeypatch.setenv("FIXTURECACHE_OFFLINE", "1")
+    for panel, names in panels.items():
+        out = tmp_path / panel
+        monkeypatch.setattr(sys, "argv", ["inventory", str(out), "--panel", panel])
+        inventory.main()
+        plan = json.loads((out / "plan.json").read_bytes())
+        assert list(plan["stories"]) == names
+        assert plan["goals"] == {name: goals[name] for name in names}
+
+
 def test_offline(tmp_path, monkeypatch):
     """A missing fixture cannot hide version errors, literal hits or misses."""
     monkeypatch.setenv("FIXTURECACHE_OFFLINE", "1")

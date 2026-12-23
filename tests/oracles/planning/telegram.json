@@ -1,0 +1,62 @@
+{
+  "version": 2,
+  "story_sha256": "f9114633540afa98c3bb97d1b07ffafd0c0aa20ce179d48aa7e5f46953e0904d",
+  "seed": 1,
+  "goals": [
+    {
+      "turn": 1,
+      "goal": "room=driveway",
+      "required": false
+    },
+    {
+      "turn": 2,
+      "goal": "room=front porch",
+      "required": false
+    },
+    {
+      "turn": 2,
+      "goal": "in=detective:front porch",
+      "required": false
+    },
+    {
+      "turn": 3,
+      "goal": "in=telegram:front porch",
+      "required": false
+    },
+    {
+      "id": "telegram",
+      "prefix_sha256": "e2ad63dbf4470fafa9d2f717bde39df34536c917b08ae4979d7fe5810024b607",
+      "turn": 3,
+      "goal": "state=telegram:front porch",
+      "required": false
+    },
+    {
+      "turn": 5,
+      "goal": "room=front yard",
+      "required": false
+    },
+    {
+      "turn": 5,
+      "goal": "in=detective:front yard",
+      "required": false
+    },
+    {
+      "id": "yard",
+      "requires": {
+        "all": [
+          "telegram"
+        ]
+      },
+      "prefix_sha256": "4c6018350540b84d05193e97e491debe5cb5aa0b8c447ab69a0b3b8b4f8a7526",
+      "deletion_losses": [
+        "telegram"
+      ],
+      "wait_losses": [
+        "telegram"
+      ],
+      "turn": 5,
+      "goal": "state=telegram:front porch;at(front yard)",
+      "required": false
+    }
+  ]
+}

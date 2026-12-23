@@ -1,0 +1,111 @@
+{
+  "version": 2,
+  "story_sha256": "94add8ed336846aad0130cd3db08a83f6e38f0a2180412b25432b6cfb8ccf80e",
+  "seed": 1,
+  "goals": [
+    {
+      "turn": 9,
+      "goal": "in=player:Escape Pod",
+      "required": false
+    },
+    {
+      "id": "pod",
+      "prefix_sha256": "ade74897c3ac3784a48822dbda52338c3717d21d1e3e714c8ce8ebf60bfa4b89",
+      "turn": 9,
+      "goal": "room=Escape Pod",
+      "required": false
+    },
+    {
+      "id": "web",
+      "requires": {
+        "all": [
+          "pod"
+        ]
+      },
+      "prefix_sha256": "fc08fd7963d9b8f5b63a014de0bc91d0b23eed00eb48993baf2280cf85017e69",
+      "deletion_losses": [
+        "pod"
+      ],
+      "wait_losses": [
+        "pod"
+      ],
+      "swap_losses": [
+        "pod"
+      ],
+      "turn": 10,
+      "goal": "in=player:safety web",
+      "required": false
+    },
+    {
+      "turn": 22,
+      "goal": "in=towel:Escape Pod",
+      "required": false
+    },
+    {
+      "turn": 22,
+      "goal": "in=survival kit:Escape Pod",
+      "required": false
+    },
+    {
+      "id": "arrival",
+      "requires": {
+        "all": [
+          "web"
+        ]
+      },
+      "prefix_sha256": "ebe1d0807ad237cdf1ad52fe0b4ec57171956cde2ebcda58e4cfce2616f5397b",
+      "deletion_losses": [
+        "pod",
+        "web"
+      ],
+      "wait_losses": [
+        "pod",
+        "web"
+      ],
+      "swap_losses": [
+        "pod"
+      ],
+      "turn": 22,
+      "goal": "in=player:safety web;towel:Escape Pod;survival kit:Escape Pod",
+      "required": false
+    },
+    {
+      "turn": 25,
+      "goal": "in=towel:player",
+      "required": false
+    },
+    {
+      "turn": 25,
+      "goal": "in=survival kit:player",
+      "required": false
+    },
+    {
+      "turn": 27,
+      "goal": "in=player:Underwater",
+      "required": false
+    },
+    {
+      "id": "water",
+      "requires": {
+        "all": [
+          "arrival"
+        ]
+      },
+      "prefix_sha256": "ef5754ef8ea9744a90c3747a6fcef0c5e4f0e6cf1fe0bab2f1093c629de69060",
+      "deletion_losses": [
+        "pod",
+        "web"
+      ],
+      "wait_losses": [
+        "pod",
+        "web"
+      ],
+      "swap_losses": [
+        "pod"
+      ],
+      "turn": 27,
+      "goal": "room=Underwater",
+      "required": false
+    }
+  ]
+}

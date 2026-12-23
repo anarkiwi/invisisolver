@@ -1,0 +1,12 @@
+north
+east
+open window
+west
+@milestone kitchen room=Kitchen
+open bag
+take garlic
+@milestone garlic all=kitchen state=carry(clove of garlic)
+east
+north
+west
+@milestone home all=garlic state=carry(clove of garlic);at(West of House)

@@ -1,0 +1,9 @@
+[
+  {"name":"pod","story":"target/planetfall.z3","seed":1,"goal":"room=Escape Pod","depth":9,"budget":1000,"generator":"explore","kind":"milestone","fixture":"tests/oracles/planning/temporal.json","target":"pod"},
+  {"name":"web","story":"target/planetfall.z3","seed":1,"goal":"in=player:safety web","depth":10,"budget":1000,"generator":"explore","kind":"milestone","fixture":"tests/oracles/planning/temporal.json","target":"web"},
+  {"name":"web-local","story":"target/planetfall.z3","seed":1,"goal":"in=player:safety web","depth":1,"budget":1000,"generator":"explore","kind":"local","fixture":"tests/oracles/planning/temporal.json","target":"web","setup":["wait","wait","wait","wait","wait","wait","wait","wait","w"]},
+  {"name":"arrival","story":"target/planetfall.z3","seed":1,"goal":"in=player:safety web;towel:Escape Pod;survival kit:Escape Pod","depth":22,"budget":1000,"generator":"explore","kind":"joint","fixture":"tests/oracles/planning/temporal.json","target":"arrival"},
+  {"name":"arrival-local","story":"target/planetfall.z3","seed":1,"goal":"in=player:safety web;towel:Escape Pod;survival kit:Escape Pod","depth":12,"budget":1000,"generator":"explore","kind":"local","fixture":"tests/oracles/planning/temporal.json","target":"arrival","setup":["wait","wait","wait","wait","wait","wait","wait","wait","w","get into webbing"]},
+  {"name":"water","story":"target/planetfall.z3","seed":1,"goal":"room=Underwater","depth":27,"budget":1000,"generator":"explore","kind":"milestone","fixture":"tests/oracles/planning/temporal.json","target":"water"},
+  {"name":"water-local","story":"target/planetfall.z3","seed":1,"goal":"room=Underwater","depth":17,"budget":1000,"generator":"explore","kind":"local","fixture":"tests/oracles/planning/temporal.json","target":"water","setup":["wait","wait","wait","wait","wait","wait","wait","wait","w","get into webbing"]}
+]

@@ -1,0 +1,17 @@
+[
+  {"name":"access","story":"target/zork1.z3","seed":1,"goal":"state=open(small mailbox)","depth":1,"budget":1000,"generator":"explore","kind":"milestone","fixture":"tests/oracles/planning/mail.json","target":"access"},
+  {"name":"leaflet","story":"target/zork1.z3","seed":1,"goal":"state=carry(leaflet)","depth":2,"budget":1000,"generator":"explore","kind":"milestone","fixture":"tests/oracles/planning/mail.json","target":"leaflet"},
+  {"name":"leaflet-local","story":"target/zork1.z3","seed":1,"goal":"state=carry(leaflet)","depth":1,"budget":1000,"generator":"explore","kind":"local","fixture":"tests/oracles/planning/mail.json","target":"leaflet","setup":["open mailbox"]},
+  {"name":"restored","story":"target/zork1.z3","seed":1,"goal":"state=closed(small mailbox);carry(leaflet)","depth":3,"budget":1000,"generator":"explore","kind":"joint","fixture":"tests/oracles/planning/mail.json","target":"restored"},
+  {"name":"kitchen","story":"target/zork1.z3","seed":1,"goal":"room=Kitchen","depth":4,"budget":1000,"generator":"explore","kind":"milestone","fixture":"tests/oracles/planning/garlic.json","target":"kitchen"},
+  {"name":"garlic","story":"target/zork1.z3","seed":1,"goal":"state=carry(clove of garlic)","depth":6,"budget":1000,"generator":"explore","kind":"milestone","fixture":"tests/oracles/planning/garlic.json","target":"garlic"},
+  {"name":"home","story":"target/zork1.z3","seed":1,"goal":"state=carry(clove of garlic);at(West of House)","depth":10,"budget":1000,"generator":"explore","kind":"joint","fixture":"tests/oracles/planning/garlic.json","target":"home"},
+  {"name":"home-local","story":"target/zork1.z3","seed":1,"goal":"state=carry(clove of garlic);at(West of House)","depth":3,"budget":1000,"generator":"explore","kind":"local","fixture":"tests/oracles/planning/garlic.json","target":"home","setup":["north","east","open window","west","open bag","take garlic"]},
+  {"name":"card","story":"target/planetfall.z3","seed":1,"goal":"state=carry(ID card)","depth":1,"budget":1000,"generator":"explore","kind":"milestone","fixture":"tests/oracles/planning/deck.json","target":"card"},
+  {"name":"deck","story":"target/planetfall.z3","seed":1,"goal":"state=carry(ID card);at(Deck Eight)","depth":3,"budget":1000,"generator":"explore","kind":"joint","fixture":"tests/oracles/planning/deck.json","target":"deck"},
+  {"name":"deck-local","story":"target/planetfall.z3","seed":1,"goal":"state=carry(ID card);at(Deck Eight)","depth":2,"budget":1000,"generator":"explore","kind":"local","fixture":"tests/oracles/planning/deck.json","target":"deck","setup":["get card"]},
+  {"name":"poet","story":"target/suspended.z3","seed":1,"goal":"in=tres:Poet","depth":3,"budget":1000,"generator":"actors","kind":"milestone","fixture":"tests/oracles/planning/robots.json","target":"poet"},
+  {"name":"robots","story":"target/suspended.z3","seed":1,"goal":"in=tres:Poet;quart:Sensa","depth":6,"budget":1000,"generator":"actors","kind":"joint","fixture":"tests/oracles/planning/robots.json","target":"robots"},
+  {"name":"robots-local","story":"target/suspended.z3","seed":1,"goal":"in=tres:Poet;quart:Sensa","depth":3,"budget":1000,"generator":"actors","kind":"local","fixture":"tests/oracles/planning/robots.json","target":"robots","setup":["poet,w","poet,w","poet,get tres"]},
+  {"name":"completion","story":"target/suspended.z3","seed":1,"goal":"You successfully completed your task","depth":71,"budget":1000,"generator":"actors","kind":"terminal","fixture":"tests/oracles/planning/complete.json","target":"completion"}
+]

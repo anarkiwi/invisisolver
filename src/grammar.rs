@@ -236,6 +236,14 @@ impl Grammar {
         (actions, scope)
     }
 
+    pub(crate) fn noun(&self, mem: &[u8], id: u8) -> Option<&str> {
+        self.scope(mem)
+            .1
+            .into_iter()
+            .find(|o| o.id == id)
+            .map(|o| o.name)
+    }
+
     pub fn expedition(&self, mem: &[u8], player: u8) -> Vec<String> {
         let (mut actions, scope) = self.scope(mem);
         let held: Vec<_> = scope.iter().filter(|o| o.parent == player).collect();
