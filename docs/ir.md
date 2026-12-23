@@ -149,3 +149,5 @@ when this pass exhausts its proposals within budget. The model does not cover
 arbitrary timers, multiple coordinated actors or all possible schedules.
 
 See [ZIL source audits](zil.md) for fixture-based checks of state changes and guards.
+
+See the [object and transition inventory](model.md) for field domains, guarded writes and dispatch recovery.
