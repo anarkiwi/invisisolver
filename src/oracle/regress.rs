@@ -47,6 +47,14 @@ struct Model {
     goal: String,
     rules: Vec<Rule>,
 }
+
+#[derive(Deserialize)]
+struct Request {
+    #[serde(flatten)]
+    model: Model,
+    trial_limit: Option<usize>,
+}
+
 fn locations(actors: &Actors, s: &State, cmd: &str) -> Vec<(u8, u8)> {
     let who = cmd.split(',').next().unwrap();
     actors
@@ -346,7 +354,10 @@ pub(super) fn solve(
     seed: u32,
     vm: &mut Vm,
 ) -> Result<Value> {
-    let mut model: Model = serde_json::from_str(script)?;
+    let Request {
+        mut model,
+        trial_limit,
+    } = serde_json::from_str(script)?;
     ensure!(
         model.seed == seed && model.story == refine::identity(story),
         "incompatible model"
@@ -382,6 +393,7 @@ pub(super) fn solve(
         done: vec![false; rules.len()],
         path: vec![],
         trials: 0,
+        trial_limit,
         deepest: 0,
         cutoff: false,
         start: Instant::now(),
@@ -392,7 +404,9 @@ pub(super) fn solve(
         if planner.search(vm, &state, &[], budget)? {
             break;
         }
-        ensure!(planner.cutoff, "no schedule");
+        if !planner.cutoff {
+            return Err(planner.stopped("no schedule"));
+        }
     }
     Ok(
         json!({"commands":planner.path,"trials":planner.trials,"seed":seed,
@@ -424,12 +438,18 @@ struct Planner<'a> {
     done: Vec<bool>,
     path: Vec<&'a str>,
     trials: usize,
+    trial_limit: Option<usize>,
     deepest: usize,
     cutoff: bool,
     start: Instant,
 }
 
 impl Planner<'_> {
+    fn stopped(&self, reason: &'static str) -> anyhow::Error {
+        eprintln!("trials {} depth {}", self.trials, self.deepest);
+        anyhow::anyhow!(reason)
+    }
+
     fn search(&mut self, vm: &mut Vm, s: &State, travel: &[Trip], budget: usize) -> Result<bool> {
         self.deepest = self.deepest.max(self.path.len());
         let mut tried = false;
@@ -454,6 +474,9 @@ impl Planner<'_> {
             if tried && budget == 0 {
                 self.cutoff = true;
                 break;
+            }
+            if self.trial_limit == Some(self.trials) {
+                return Err(self.stopped("trial limit"));
             }
             self.trials += 1;
             if self.trials.is_power_of_two() {
@@ -562,6 +585,33 @@ mod tests {
         assert_eq!(solve("in=Poet:Central Chamber")?["commands"], json!([]));
         assert!(solve("in=camera:Poet").is_err());
         assert!(solve("Some other ending").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn trial_limit_bounds_total_search() -> Result<()> {
+        let story = std::fs::read("target/suspended.z3")?;
+        let mut model = learn_small(&story)?;
+        let solve = |m: &Value| report(&story, "Dropped.", &m.to_string(), 1, Mode::Regress);
+        let unlimited = solve(&model)?;
+        let trials = unlimited["trials"].as_u64().unwrap();
+        model["trial_limit"] = json!(trials);
+        assert_eq!(solve(&model)?, unlimited);
+        for limit in [0, trials - 1] {
+            model["trial_limit"] = json!(limit);
+            assert_eq!(solve(&model).unwrap_err().to_string(), "trial limit");
+        }
+        model["trial_limit"] = json!(0);
+        let hit = report(
+            &story,
+            "in=Poet:Central Chamber",
+            &model.to_string(),
+            1,
+            Mode::Regress,
+        )?;
+        assert_eq!(hit["trials"], 0);
+        model["rules"] = json!([]);
+        assert_eq!(solve(&model).unwrap_err().to_string(), "no schedule");
         Ok(())
     }
 

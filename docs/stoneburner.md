@@ -17,6 +17,7 @@ python -m pip install -r requirements.txt
 | Generated actions and goal fixtures | [Planner studies](planning.md) | Progress across individual and joint goals |
 | Demonstration-derived operators | [Assisted IR panel](ir-panel.md) | Retained operators and full-game replay |
 | Exported IR panel models | [Ordering constraints](constraint-ablation.md) | Supplied prerequisites and scheduling work |
+| One withheld operator per case | [Operator recovery](operators.md) | Deletion controls and verified repairs |
 
 ## Compare literal policies
 

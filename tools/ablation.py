@@ -56,8 +56,8 @@ def freeze(out, frozen, cases):
 def measure(policy, cases, evaluate):
     """Check replay and operator counts before constructing exact pairs."""
     rows = {}
-    for key, seed in tqdm(cases.items(), desc=policy, unit="seed"):
-        row = evaluate(policy, seed)
+    for key, case in tqdm(cases.items(), desc=policy, unit="case"):
+        row = evaluate(policy, case)
         work = row["executed"]
         bad_work = bool(row["solved"]) if work is None else work < 0
         if (
@@ -123,6 +123,11 @@ def run(out, frozen, seeds, evaluate):
     cases = {f"seed-{seed}": seed for seed in seeds}
     if not cases or len(cases) != len(seeds):
         raise ValueError("expected distinct seeds")
+    return run_cases(out, frozen, cases, evaluate)
+
+
+def run_cases(out, frozen, cases, evaluate):
+    """Compare named interventions within one story sampling unit."""
     plan = freeze(out, frozen, cases)
 
     history = History(frozen["story"])

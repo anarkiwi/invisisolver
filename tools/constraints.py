@@ -56,7 +56,7 @@ def graph(rules):
     return result
 
 
-class _Reachability:
+class Reachability:
     """Encode each strict descendant set as bits in reverse topological order."""
 
     def __init__(self, order):
@@ -99,12 +99,12 @@ class _Reachability:
 
 def ordered_pairs(order):
     """Count distinct precedence relations, including indirect ones."""
-    return sum(row.bit_count() for row in _Reachability(order).rows.values())
+    return sum(row.bit_count() for row in Reachability(order).rows.values())
 
 
 def ablate(model, initial):
     """Remove precedence implied by guard producers or by other retained edges."""
-    order = _Reachability(graph(model["rules"]))
+    order = Reachability(graph(model["rules"]))
     reasons = infer(model["rules"], initial)
     if any(not order.rows[left] & order.bit[right] for left, right in reasons):
         raise ValueError("location assumptions change the partial order")
@@ -116,7 +116,7 @@ def recover(model, initial):
     reasons = infer(model["rules"], initial)
     order = graph(model["rules"])
     order.add_edges_from(reasons)
-    return _Reachability(order).project(model)
+    return Reachability(order).project(model)
 
 
 def positions(rules, commands):
@@ -157,7 +157,7 @@ def reversals(rules, commands, turns=None):
     if turns is None:
         turns = positions(rules, commands)
     by_id = {r["id"]: r for r in rules}
-    for left, right in _Reachability(order).covers():
+    for left, right in Reachability(order).covers():
         if (
             left not in turns
             or right not in turns
@@ -190,7 +190,7 @@ def local_pair(left, right):
 
 def relax(model, pairs):
     """Delete only the specified cover pairs, preserving all other reachability."""
-    order = _Reachability(graph(model["rules"]))
+    order = Reachability(graph(model["rules"]))
     removed = set(pairs)
     if removed and removed.difference(order.covers()):
         raise ValueError("expected cover edges")
