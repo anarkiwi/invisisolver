@@ -158,7 +158,8 @@ def _sites(functions, root, roles):
             }
 
 
-def _index(ir):
+def handler_index(ir):
+    """Index grammar roots and infer parser roles from transfer handlers."""
     functions = {int(k): v for k, v in ir["functions"].items()}
     templates = defaultdict(set)
     for form in ir["grammar"]["forms"]:
@@ -169,7 +170,7 @@ def _index(ir):
 
 def compile_sites(ir, callbacks=()):
     """Index candidate writes by handler address without command traces."""
-    functions, templates, roles = _index(ir)
+    functions, templates, roles = handler_index(ir)
     return {
         root: list(_sites(functions, root, roles)) if root in functions else []
         for root in templates.keys() | set(callbacks)
@@ -198,7 +199,7 @@ def _exchange_form(fn, form, roles):
 
 def exchanges(ir, callbacks):
     """Index literal containment tests in callbacks of possible replacement parts."""
-    functions, _, roles = _index(ir)
+    functions, _, roles = handler_index(ir)
     forms = ir["grammar"]["forms"]
     commands = sorted(
         {
