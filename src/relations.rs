@@ -37,7 +37,15 @@ impl Relations {
             let id = ids
                 .next()
                 .with_context(|| format!("unknown object {name}"))?;
-            ensure!(ids.next().is_none(), "ambiguous object {name}");
+            if ids.next().is_none() {
+                return Ok(id);
+            }
+            ensure!(!robots, "ambiguous object {name}");
+            let mut exact = (1..=count).filter(|&id| vm.get_object_name(id.into()) == name);
+            let id = exact
+                .next()
+                .with_context(|| format!("ambiguous object {name}"))?;
+            ensure!(exact.next().is_none(), "ambiguous object {name}");
             Ok(id)
         };
         let mut targets = Vec::new();
@@ -154,6 +162,17 @@ impl Relations {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn case_distinguishes_names() -> Result<()> {
+        let story = std::fs::read("target/planetfall.z3")?;
+        let vm = crate::machine(&story, 1);
+        let parse = |s| Relations::parse(s, &story, &vm, false);
+        assert!(parse("safety web:Escape Pod")?.satisfied(&story));
+        assert!(!parse("safety web:escape pod")?.satisfied(&story));
+        assert!(parse("safety web:ESCAPE POD").is_err());
+        Ok(())
+    }
+
     #[test]
     fn validate_goal_names() {
         let story = std::fs::read("target/zork1.z3").unwrap();

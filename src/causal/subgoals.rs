@@ -1,5 +1,5 @@
 //! Backward relevance over the current VM object tree and guarded ZIL effects.
-use super::{Plan, Vm, parent, syntax};
+use super::{Guidance, Plan, Vm, parent, syntax};
 use crate::{ir, relations::Attribute};
 use anyhow::Result;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -13,21 +13,21 @@ struct Writer {
 
 #[derive(Default)]
 pub(super) struct Operators {
-    open: Option<u32>,
+    pub(super) open: Option<u32>,
     writers: BTreeMap<Bit, Vec<Writer>>,
 }
 
 pub(crate) fn open_mask(story: &[u8], vm: &Vm) -> Result<Option<u32>> {
     let tables = syntax::parse(story, vm.entries())?;
     let analysis = ir::Analysis::new(vm, story, &tables.actions)?;
-    Ok(Operators::read(&analysis, &tables, false).open)
+    Ok(Operators::read(&analysis, &tables, Guidance::Subgoals).open)
 }
 
 impl Operators {
     pub(super) fn read(
         analysis: &ir::Analysis,
         tables: &syntax::Tables<'_>,
-        semantic: bool,
+        guidance: Guidance,
     ) -> Self {
         let mut forms = BTreeMap::<usize, BTreeSet<_>>::new();
         for &(verb, row) in &tables.rows {
@@ -44,7 +44,7 @@ impl Operators {
         let mut opens = BTreeSet::new();
         let mut closes = BTreeSet::new();
         for (base, forms) in forms {
-            let rules = analysis.writers(base, semantic);
+            let rules = analysis.writers(base, guidance >= Guidance::Semantic);
             for &crate::ir::Writer {
                 slot,
                 mask,
@@ -69,7 +69,9 @@ impl Operators {
                 }
             }
         }
-        let mut pairs = opens.intersection(&closes);
+        let mut pairs = opens.iter().filter(|key| {
+            closes.contains(key) || (guidance == Guidance::Temporal && closes.is_empty())
+        });
         let Some(&(direct, mask)) = pairs.next() else {
             return Self::default();
         };

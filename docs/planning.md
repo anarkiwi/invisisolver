@@ -9,7 +9,7 @@ python tools/study.py target/planning tests/study-planning.json causal subgoals 
 jq '.arms, .planner' target/planning.json
 ```
 
-Use `symbolic`, `causal`, `subgoals` or `semantic`. The reference comes first. Run both [literal suites](stoneburner.md) separately for policy changes. Use a fresh directory for each changed plan. The planner adapter supports the existing revision, resume, repair and confirmation options. Keep ledgers, human solutions and replay evidence private.
+Use `symbolic`, `causal`, `subgoals`, `semantic` or `temporal`. The reference comes first. Run both [literal suites](stoneburner.md) separately for policy changes. Use a fresh directory for each changed plan. The planner adapter supports the existing revision, resume, repair and confirmation options. Keep ledgers, human solutions and replay evidence private.
 
 Add `--ir-coverage` to a planner comparison to attach [IR diagnostics](ir.md)
 to `native.ir_coverage` in the candidate's evidence. Each replay includes boot,
@@ -164,3 +164,20 @@ sed '/^@milestone cellar /s/room=Cellar$/state=on(brass lantern);at(Cellar)/' \
 In the development comparison the three-move run entered the cellar in darkness. Both searches fell back to unrestricted generated commands. At depth three the fallback treats nonwinning third moves as horizon edges. At depth four it tries to retain the next layer and exceeds the state limit before finishing the third layer. The separate lit-cellar audit verified a four-move route within the vocabulary even though search exhausted its state budget.
 
 On the Planetfall escape segment, the fixed continuation failed for every generated replacement of the action leaving the webbing. On Suspended, the actor generator had no winning command at the final prompt on any of three seeds. These results identify gaps along the demonstrated solutions. They leave open other routes.
+
+## Timed transitions
+
+The [temporal suite](../tests/study-temporal.json) covers four fresh Planetfall
+goals and three local continuations. The arrival predicate requires both
+supplies in the pod while the player remains in the web. The water predicate
+only requires reaching the room. A route can leave equipment behind.
+The milestone dependencies describe the demonstration. They do not establish
+that every successful plan must pass through those states.
+
+```sh
+python tools/study.py target/time-study tests/study-temporal.json semantic temporal --protect-work --ir-coverage
+```
+
+Use the same pair on the development and transfer suites. The temporal suite
+is a development reproducer, so keep its results separate from transfer.
+See [temporal search](ir.md#temporal-search) for event diagnostics.

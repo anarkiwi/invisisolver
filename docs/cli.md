@@ -22,7 +22,7 @@ invisisolver STORY --refine=PROBE GOAL COMMAND_FILE [SEED]
 invisisolver STORY --victory ENDING [STATE_BUDGET]
 invisisolver STORY --ir [--handlers] [--routine=HEX ...] [--trace=FILE] [--seed=N] [--stats|--explain=HEX|--dot]
 invisisolver STORY --analyze [--from=FILE] [--seeds=1,2,...] [--frotz] [COMMAND ...]
-invisisolver STORY GOAL DEPTH [SEED [--world[=FILE]|--world-globals|--iw|--iw1|--iw2|--graph|--strong] [--compact|--symbolic|--causal|--subgoals|--semantic] [--states=N] [--from=FILE] [--facts=FILE] [--zil|--explore|--actors] [--prompt-words=ENDING] [--deps] [--frotz] [COMMAND ...]]
+invisisolver STORY GOAL DEPTH [SEED [--world[=FILE]|--world-globals|--iw|--iw1|--iw2|--graph|--strong] [--compact|--symbolic|--causal|--subgoals|--semantic|--temporal] [--states=N] [--from=FILE] [--facts=FILE] [--zil|--explore|--actors] [--prompt-words=ENDING] [--deps] [--frotz] [COMMAND ...]]
 ```
 
 - [Reconstruct Suspended navigation](navigation.md) with `--navigate` and verify a compressed schedule.
@@ -37,7 +37,7 @@ invisisolver STORY GOAL DEPTH [SEED [--world[=FILE]|--world-globals|--iw|--iw1|-
 - Use an output substring, an exact status room such as `room=Kitchen`, or a hexadecimal instruction address such as `@5ae0`.
 - Use `deposit=N` to collect and place N treasures in the Zork I trophy case. See [treasure search](search.md#treasure-search) for assumptions.
 - Combine ownership, activation and location in `state=carry(lamp);on(lamp);at(Menhir Room)`. See [Zork II and object effects](objects.md).
-- Use `in=object:parent` for a direct containment goal. Join simultaneous goals with `;` and quote the whole argument.
+- Use `in=object:parent` for a direct containment goal. Join simultaneous goals with `;` and quote the whole argument. For single-player goals a unique exact spelling resolves a case-insensitive name collision.
 - Without a generator or commands the solver tries individual ASCII dictionary entries. Quote commands and templates such as `'open *'`.
 - Use `--zil` for a compatible Infocom grammar, `--explore` for focused Zork I exploration or `--actors` for Suspended robot orders.
 - Add `--prompt-words='Inside the Barrow'` to `--explore` for [special input prompts](victory.md#special-input-prompts) in Zork I release 119.
@@ -47,7 +47,7 @@ invisisolver STORY GOAL DEPTH [SEED [--world[=FILE]|--world-globals|--iw|--iw1|-
 - Use `--world-globals` to retain VM execution state and globals alongside the object table. See [search limitations](search.md).
 - Use `--iw` for two passes of novelty search or `--world` to merge states by room and object table. Both can miss solutions.
 - Use `--analyze` for a JSON grammar and dispatch report. Add `--compact` to graph searches to merge states and commands by their effects. See [state machine extraction](extraction.md).
-- See [lifting V3 routines](ir.md) for `--ir` and the experimental `--semantic` planner.
+- See [lifting V3 routines](ir.md) for `--ir` and the experimental `--semantic` and [`--temporal`](ir.md#temporal-search) planners.
 - Use experimental `--subgoals` with `--graph` or `--strong` for [interdependent goals](causal.md#interdependent-goals). Use `--zil` when a solution needs a verb such as `close` outside `--explore`.
 - Use `--causal` with `--graph` or `--strong` to [plan backward from room, containment and deposit goals](causal.md). It includes `--symbolic`.
 - Use `--symbolic` with either graph mode to share turns across prompts under [checked input conditions](symbolic.md). It includes `--compact`.

@@ -223,8 +223,10 @@ impl Case {
 
 pub(crate) fn run(path: &str, policy: &str) -> Result<()> {
     ensure!(
-        matches!(policy, "symbolic" | "causal" | "subgoals" | "semantic")
-            || assistance::POLICIES.contains(&policy),
+        matches!(
+            policy,
+            "symbolic" | "causal" | "subgoals" | "semantic" | "temporal"
+        ) || assistance::POLICIES.contains(&policy),
         "unknown planning policy"
     );
     let suite: Vec<Value> = serde_json::from_slice(&fs::read(path)?)?;

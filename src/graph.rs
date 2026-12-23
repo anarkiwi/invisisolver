@@ -241,6 +241,7 @@ pub fn build(
 
     let mut reused = 0usize;
     let mut runs = 0usize;
+    let mut tracker = crate::ir::Tracker::default();
     let mut pass = 0;
     let mut depth = if search.causal.is_some() && search.treasures.is_some() {
         1
@@ -264,6 +265,11 @@ pub fn build(
                 json!({"pass":pass,"root":ROOT,"causal":search.causal.is_some(),"subgoals":search.causal.as_ref().is_some_and(crate::causal::Plan::uses_subgoals),"strong":strong,"depth":depth,"live":projection.bytes})
             )?;
         }
+        let forecasting = search
+            .causal
+            .as_ref()
+            .is_some_and(crate::causal::Plan::forecasting);
+        let mut forecasts = vec![Vec::new()];
         let mut differs = vec![false; live.len()];
         let mut ids = HashMap::from([(projection.key(start), ROOT)]);
         let mut states = vec![start.clone()];
@@ -287,11 +293,15 @@ pub fn build(
                     continue 'refine;
                 }
             }
+            let layer = std::mem::take(&mut forecasts);
             let mut jobs = frontier.iter().enumerate().flat_map(|(i, s)| {
                 let mut commands = search.generator.commands(s);
                 if let Some(plan) = &search.causal {
                     let deferred =
                         plan.select(&search.generator, s, depth - level + 1, &mut commands);
+                    if forecasting && let Some(g) = &search.generator.grammar {
+                        plan.temporal_commands(&s.memory, g, &layer[i], &mut commands);
+                    }
                     next_depth = next_depth.min(deferred.saturating_add(level - 1));
                 }
                 commands.into_iter().map(move |cmd| (i, cmd))
@@ -425,6 +435,25 @@ pub fn build(
                                         ensure!(states.len() < search.state_limit, Stop::States);
                                         let id = states.len() + ROOT;
                                         ids.insert(key, id);
+                                        if forecasting {
+                                            let events = tracker.forecast(
+                                                &search.workers[0],
+                                                &run.choices,
+                                                &state.memory,
+                                                &s.memory,
+                                                depth - level,
+                                            );
+                                            if let Some(out) = &mut log
+                                                && !events.is_empty()
+                                            {
+                                                writeln!(
+                                                    out,
+                                                    "{}",
+                                                    json!({"forecast":events,"node":id,"pass":pass})
+                                                )?;
+                                            }
+                                            forecasts.push(events);
+                                        }
                                         states.push(s.clone());
                                         work.states = work.states.max(states.len());
                                         id
@@ -571,6 +600,14 @@ pub fn build(
         }
         if next_depth != usize::MAX && next_depth <= limit && next_depth > depth {
             depth = next_depth;
+            continue 'refine;
+        }
+        if search
+            .causal
+            .as_mut()
+            .is_some_and(crate::causal::Plan::forecast_pass)
+        {
+            eprintln!("causal proposals exhausted, tracking callback guards");
             continue 'refine;
         }
         if depth > 1

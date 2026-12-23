@@ -99,6 +99,7 @@ pub fn handlers(story: &[u8], vm: &Vm, tables: &syntax::Tables<'_>) -> Result<Va
 }
 
 mod subgoals;
+mod temporal;
 pub(crate) use subgoals::open_mask;
 
 struct Exit {
@@ -106,6 +107,14 @@ struct Exit {
     command: String,
     door: Option<u8>,
     guards: Vec<crate::relations::Attribute>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Guidance {
+    Causal,
+    Subgoals,
+    Semantic,
+    Temporal,
 }
 
 pub struct Plan {
@@ -122,6 +131,7 @@ pub struct Plan {
     detours: bool,
     wait: Option<String>,
     waiting: bool,
+    temporal: Option<temporal::Model>,
 }
 
 impl Plan {
@@ -130,9 +140,10 @@ impl Plan {
         vm: &Vm,
         start: &State,
         search: &Search,
-        subgoals: bool,
-        semantic: bool,
+        guidance: Guidance,
     ) -> Result<Option<Self>> {
+        let subgoals = guidance >= Guidance::Subgoals;
+        let temporal = guidance == Guidance::Temporal;
         let g = &search.generator;
         let player_id = if subgoals && g.grammar.is_some() && g.expedition.is_none() {
             player(story, vm)?
@@ -156,7 +167,17 @@ impl Plan {
         let Some((&actor, _)) = actors.first_key_value() else {
             return Ok(None);
         };
-        let current = parent(mem, actor);
+        let current = if temporal && player_id == Some(actor) {
+            let g = vm.globals_base();
+            let room = u16::from_be_bytes([mem[g], mem[g + 1]]) as usize;
+            if room > 0 && room < n {
+                room as u8
+            } else {
+                parent(mem, actor)
+            }
+        } else {
+            parent(mem, actor)
+        };
         if current == 0 {
             return Ok(None);
         }
@@ -286,8 +307,18 @@ impl Plan {
         let operators = analysis
             .as_ref()
             .filter(|_| subgoals)
-            .map(|a| subgoals::Operators::read(a, &tables, semantic));
+            .map(|a| subgoals::Operators::read(a, &tables, guidance));
+        let temporal = if temporal
+            && player_id == Some(actor)
+            && wait.is_some()
+            && let Some(a) = analysis.as_ref()
+        {
+            Some(temporal::Model::new(&tables, a, actor, start))
+        } else {
+            None
+        };
         Ok(Some(Self {
+            temporal,
             operators,
             joint: search.relations.is_some(),
             detours: false,

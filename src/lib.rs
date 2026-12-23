@@ -625,9 +625,7 @@ fn solve_measured(
     let mut graph_mode = None;
     let mut compact = false;
     let mut symbolic = false;
-    let mut guided = false;
-    let mut subgoals = false;
-    let mut semantic = false;
+    let mut guidance = None;
     let mut state_limit = 50_000;
     let mut facts = None;
     let mut prefix = None;
@@ -649,10 +647,15 @@ fn solve_measured(
             }
             flag if flag.starts_with("--facts=") => facts = flag.strip_prefix("--facts="),
             "--compact" => compact = true,
-            "--symbolic" | "--causal" | "--subgoals" | "--semantic" => {
-                semantic |= flag == "--semantic";
-                subgoals |= semantic || flag == "--subgoals";
-                guided |= flag != "--symbolic";
+            "--symbolic" | "--causal" | "--subgoals" | "--semantic" | "--temporal" => {
+                use causal::Guidance::*;
+                guidance = guidance.max(match flag.as_str() {
+                    "--temporal" => Some(Temporal),
+                    "--semantic" => Some(Semantic),
+                    "--subgoals" => Some(Subgoals),
+                    "--causal" => Some(Causal),
+                    _ => None,
+                });
                 symbolic = true;
                 compact = true;
             }
@@ -683,7 +686,7 @@ fn solve_measured(
     }
     ensure!(
         (facts.is_none() && !compact) || graph_mode.is_some(),
-        "--compact, --symbolic, --causal, --subgoals, --semantic and --facts require --graph or --strong"
+        "--compact, --symbolic, --causal, --subgoals, --semantic, --temporal and --facts require --graph or --strong"
     );
     ensure!(
         graph_mode.is_none() || mode == Mode::Exact,
@@ -771,8 +774,8 @@ fn solve_measured(
         workers: (0..rayon::current_num_threads()).map(|_| make()).collect(),
         goal,
     };
-    if guided && let Outcome::Next(start) = &actual {
-        search.causal = causal::Plan::new(story, &live, start, &search, subgoals, semantic)?;
+    if let (Some(mode), Outcome::Next(start)) = (guidance, &actual) {
+        search.causal = causal::Plan::new(story, &live, start, &search, mode)?;
         if search.causal.is_none() {
             eprintln!("no causal model for this request, using symbolic search");
         }
@@ -862,7 +865,7 @@ fn solve_measured(
 fn run(args: &[String]) -> Result<Vec<String>> {
     ensure!(
         args.len() >= 3,
-        "usage: invisisolver STORY GOAL DEPTH [SEED [--world[=FILE]|--world-globals|--iw|--iw1|--iw2|--graph|--strong] [--compact|--symbolic|--causal|--subgoals|--semantic] [--states=N] [--from=FILE] [--facts=FILE] [--zil|--explore|--actors] [--prompt-words=ENDING] [--deps] [--frotz] [COMMAND ...]]"
+        "usage: invisisolver STORY GOAL DEPTH [SEED [--world[=FILE]|--world-globals|--iw|--iw1|--iw2|--graph|--strong] [--compact|--symbolic|--causal|--subgoals|--semantic|--temporal] [--states=N] [--from=FILE] [--facts=FILE] [--zil|--explore|--actors] [--prompt-words=ENDING] [--deps] [--frotz] [COMMAND ...]]"
     );
     solve(
         &fs::read(&args[0])?,

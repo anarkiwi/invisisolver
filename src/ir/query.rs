@@ -11,6 +11,7 @@ pub(crate) enum Destination {
 pub(crate) struct Analysis {
     functions: Program,
     summaries: BTreeMap<usize, Summary>,
+    actor_moves: BTreeMap<usize, (u8, u8)>,
     inserts: BTreeMap<usize, (u8, Destination)>,
     opaque: BTreeMap<usize, String>,
 }
@@ -34,7 +35,20 @@ impl Analysis {
                 Some((e.pc, (*slot, dest)))
             })
             .collect();
+        let actor_moves = functions
+            .values()
+            .flat_map(|f| &f.effects)
+            .filter_map(|e| {
+                let (Op::Move, [Atom::Word(id), Atom::Global { slot, .. }]) =
+                    (&e.op, e.args.as_slice())
+                else {
+                    return None;
+                };
+                Some((e.pc, (u8::try_from(*id).ok()?, *slot)))
+            })
+            .collect();
         Ok(Self {
+            actor_moves,
             functions,
             summaries,
             inserts,
@@ -52,6 +66,18 @@ impl Analysis {
 
     pub fn writers(&self, base: usize, transitive: bool) -> BTreeSet<Writer> {
         writers(&self.functions, base, transitive)
+    }
+
+    pub fn actor_moves(&self, base: usize, actor: u8) -> impl Iterator<Item = u8> + '_ {
+        self.summaries
+            .get(&base)
+            .into_iter()
+            .flat_map(|s| &s.moves)
+            .filter_map(move |pc| {
+                self.actor_moves
+                    .get(pc)
+                    .and_then(|&(id, slot)| (id == actor).then_some(slot))
+            })
     }
 
     pub fn routines(&self) -> impl Iterator<Item = usize> + '_ {

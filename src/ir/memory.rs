@@ -201,6 +201,25 @@ fn versions(f: &Function) -> (Vec<Version>, Reads) {
     (versions, uses)
 }
 
+pub(super) fn reaching_globals(f: &Function) -> BTreeMap<(usize, u8), &Expr> {
+    let (versions, uses) = versions(f);
+    uses.into_iter()
+        .filter_map(|(at, cell, version)| {
+            let Cell::Global(slot) = cell else {
+                return None;
+            };
+            let mut reaching = clobbers(&versions, version, cell).into_iter();
+            let Version::Write {
+                effect, cell: dst, ..
+            } = versions[reaching.next()?]
+            else {
+                return None;
+            };
+            (reaching.next().is_none() && dst == cell).then_some(((at, slot), &f.effects[effect]))
+        })
+        .collect()
+}
+
 pub(super) fn constants(f: &Function) -> BTreeMap<Atom, Atom> {
     if !f
         .effects

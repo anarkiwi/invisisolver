@@ -1,4 +1,6 @@
 //! V3 handler semantics. All routine and instruction addresses are byte offsets.
+mod events;
+pub(crate) use events::{Event, Tracker};
 mod memory;
 mod query;
 mod report;
@@ -299,7 +301,11 @@ fn analyze(
             )
         })
         .collect();
-    let mut result = json!({"stats":stats,"memory":memory,"operators":operators,"functions":functions,"summaries":summaries,"opaque":opaque});
+    let event_rules = functions
+        .iter()
+        .flat_map(|(base, f)| events::rules(*base, f))
+        .collect::<Vec<_>>();
+    let mut result = json!({"event_rules":event_rules,"stats":stats,"memory":memory,"operators":operators,"functions":functions,"summaries":summaries,"opaque":opaque});
     if let Ok(world) = World::read(story) {
         result["objects"] = json!(
             (1..=world.objects.len() / 9)

@@ -18,7 +18,7 @@ from stoneburner.contract import decode, digest, encode
 from stoneburner.ledger import Ledger
 from tqdm import tqdm
 
-PLANNERS = {"symbolic", "causal", "subgoals", "semantic"}
+PLANNERS = {"symbolic", "causal", "subgoals", "semantic", "temporal"}
 EXPERIMENT = {"autonomous", "milestones", "dependencies"}
 PLANNING_POLICIES = PLANNERS | EXPERIMENT
 KINDS = {"local", "milestone", "joint", "terminal"}
@@ -687,7 +687,7 @@ def main(argv=None):
         set(args.policies) <= group for group in (literal, PLANNERS, EXPERIMENT)
     ) and not all(re.fullmatch(r"victory-[1-9][0-9]*", p) for p in args.policies):
         parser.error(
-            "use one group throughout: literal, causal/subgoals/semantic/symbolic, "
+            "use one group throughout: literal, causal/subgoals/semantic/temporal/symbolic, "
             "autonomous/milestones/dependencies or victory-N"
         )
     children = set()

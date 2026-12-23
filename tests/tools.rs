@@ -559,3 +559,83 @@ fn semantic_views() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+#[ignore = "requires fixtures"]
+fn temporal_planning() -> Result<()> {
+    let out = Command::new(env!("CARGO_BIN_EXE_invisisolver"))
+        .env("RAYON_NUM_THREADS", "2")
+        .args([
+            "--evaluate-planner",
+            "tests/study-temporal.json",
+            "temporal",
+        ])
+        .output()?;
+    ensure!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let report: Value = serde_json::from_slice(&out.stdout)?;
+    let cases = report["cases"].as_array().unwrap();
+    assert_eq!(cases.len(), 7);
+    for row in cases {
+        let result = &row["result"];
+        assert_eq!(result["stop"], "goal", "{}", row["case"]["name"]);
+        assert!(
+            result["verified_length"].as_u64().unwrap() <= row["case"]["depth"].as_u64().unwrap()
+        );
+    }
+    let file = tempfile::tempdir()?;
+    let facts = file.path().join("graph.jsonl");
+    cli(
+        "planetfall",
+        &[
+            "room=Courtyard",
+            "31",
+            "1",
+            "--graph",
+            "--frotz",
+            "--explore",
+            "--temporal",
+            "--states=1000",
+            &format!("--facts={}", facts.display()),
+        ],
+    )?;
+    for seed in ["2", "3"] {
+        cli(
+            "planetfall",
+            &[
+                "room=Courtyard",
+                "31",
+                seed,
+                "--graph",
+                "--frotz",
+                "--explore",
+                "--temporal",
+                "--states=1000",
+            ],
+        )?;
+    }
+    let rows = fs::read_to_string(facts)?;
+    let forecasts = rows
+        .lines()
+        .filter(|line| line.contains("\"forecast\""))
+        .map(serde_json::from_str::<Value>)
+        .collect::<Result<Vec<_>, _>>()?;
+    let effects = forecasts
+        .iter()
+        .flat_map(|v| v["forecast"].as_array().unwrap())
+        .collect::<Vec<_>>();
+    assert!(
+        effects
+            .iter()
+            .any(|v| v["trigger"] == 5 && v["random"] == true && v["inside"] == false)
+    );
+    assert!(
+        effects
+            .iter()
+            .any(|v| v["trigger"] == 11 && v["inside"] == true && v["moved"] == 150)
+    );
+    Ok(())
+}

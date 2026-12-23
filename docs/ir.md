@@ -104,6 +104,46 @@ in the action itself. Experimental `--semantic` also follows statically
 resolved calls with argument bindings. Both collect same-slot attribute
 guards and assume the direct object slot remains stable. Opaque routines
 supply no rules. The VM executes proposed commands. The planner reads
-neither replay evidence nor oracle solutions and cannot yet generate
-waiting plans from timer candidates. See [planning studies](planning.md)
+neither replay evidence nor oracle solutions. See [planning studies](planning.md)
 for paired evaluation.
+
+## Temporal search
+
+```sh
+z=target/release/invisisolver
+"$z" target/planetfall.z3 room=Courtyard 31 1 --graph --temporal --explore --frotz --states=1000 --facts=target/time.jsonl
+jq -c 'select(.forecast)' target/time.jsonl
+"$z" target/planetfall.z3 --ir --routine=7b24 | jq '.event_rules'
+```
+
+The experimental policy starts with semantic regression. In single-player
+stories it can infer an opening bit from a single unambiguous open writer
+when there are no close writers. It uses the current room global when the
+player starts inside another object.
+
+If ordinary proposals fail, the planner tries a separate graph pass. It
+advances one wait at a time until an exit becomes traversable, a goal
+object moves, a requested attribute changes, a containment goal suggests
+an action, or a callback suggests a prerequisite. While the actor is nested,
+an object arriving in the room can also restart ordinary proposals.
+Each command consumes depth and goes through ordinary VM execution and
+work accounting. The pass can use grammar-derived boarding and leaving
+forms beyond the reduced exploration vocabulary. It prefers one syntax
+per handler and a noun from the current scope.
+
+Static `event_rules` link a unit counter update to an equality comparison
+through its unique reaching memory definition. The comparison and a literal
+containment test must guard a move, attribute change or random draw. During
+search, a `forecast` record identifies the newly reached node and the
+candidate effects. The VM must have observed the indirect call, the update at
+the expected PC and the corresponding change in the global. The counter
+must be able to reach the trigger within the remaining turns at one step
+per turn, using wrapping 16-bit arithmetic.
+
+The pass tries to establish or preserve positive containment conditions for
+world changes. It also tries to avoid a random draw guarded by being outside
+a container. This is a search preference. A random branch can be beneficial,
+a callback can stop running, and other prerequisites may still fail. The VM
+checks each transition. The ordinary broader search passes remain available
+when this pass exhausts its proposals within budget. The model does not cover
+arbitrary timers, multiple coordinated actors or all possible schedules.
