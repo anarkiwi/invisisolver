@@ -2,7 +2,7 @@
 
 from collections import Counter, defaultdict
 
-from tools import action_model, constraints, demands, panel
+from tools import action_model, constraints, demands, panel, turns as composition
 
 
 def facts(changes, side="after"):
@@ -35,7 +35,7 @@ def replay(args, rules, commands, seed):
         changes = list(panel.changes(row))
         after = set(facts(changes))
         if turn in positions:
-            yield positions[turn], state, after
+            yield positions[turn], state, after, row
         state.difference_update(facts(changes, "before"))
         state.update(after)
 
@@ -107,7 +107,11 @@ def _inventory(rules, rows, counts, report):
 
 
 def _check(turns, rows, counts, report):
-    for i, state, actual in turns:
+    for i, state, actual, turn in turns:
+        report[i]["chains"] = composition.compare(turn, actual, counts)
+        report[i]["counters"] = list(composition.counter_writes(turn))
+        counts["counter_turns"] += bool(report[i]["counters"])
+        composition.score(rows[i], state, actual, counts, report[i])
         counts["aligned"] += 1
         observed = set()
         enabled = set()
@@ -161,7 +165,7 @@ def source_diagnostics(source, rows):
         w["owner"]
         for choices in rows.values()
         for c in choices
-        for w in c["writes"]
+        for w in c["writes"] + c["overrides"]
         if "owner" in w
     )
     owners.discard(None)

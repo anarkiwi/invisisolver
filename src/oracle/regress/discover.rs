@@ -268,6 +268,7 @@ fn explore(
                 cmd,
                 locations: vec![(actor, room)],
                 changes,
+                outcomes: vec![],
                 requires: via.into_iter().collect(),
                 goal: false,
                 duration: 1,

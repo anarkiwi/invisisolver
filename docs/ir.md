@@ -107,6 +107,14 @@ writes, attribute bits and object parents. It does not validate every object
 link, control path or propagated summary. Inspect unsupported opcode counts
 alongside mismatches.
 
+Every trace turn includes ordered `writes` for object moves, removals and
+attribute sets or clears. Each record carries the instruction PC, object,
+field, observed values before and after, and nearest active indirect call.
+The callback can be an ordinary verb handler. A field is `parent` or a
+zero-based attribute number. Removal has parent zero. An idempotent write
+still appears. The [action audit](actions.md#guarded-outcomes) folds these
+records and checks the result against prompt memory.
+
 The causal planner uses IR summaries for object moves. Both subgoal policies
 query IR for computed exits and attribute writers. `--subgoals` uses writers
 in the action itself. Experimental `--semantic` also follows statically

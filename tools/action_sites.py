@@ -133,12 +133,17 @@ def _sites(functions, root, roles):
         outer, unknown = _guards(functions[root], call, roles) if call else ([], [])
         for effect in fn["effects"]:
             op = effect["op"]
-            if op not in ("move", "set_attribute", "clear_attribute"):
+            if op not in ("move", "remove", "set_attribute", "clear_attribute"):
                 continue
-            obj, value = (_value(fn, a, roles) for a in effect["args"])
+            if op == "remove":
+                obj, value = _value(fn, effect["args"][0], roles), 0
+            else:
+                obj, value = (_value(fn, a, roles) for a in effect["args"])
             if obj is None or value is None:
                 continue
-            if op != "move" and not (isinstance(value, int) and 0 <= value < 32):
+            if op not in ("move", "remove") and not (
+                isinstance(value, int) and 0 <= value < 32
+            ):
                 continue
             guards, skipped = _guards(fn, effect, roles)
             yield {
@@ -153,7 +158,7 @@ def _sites(functions, root, roles):
             }
 
 
-def compile_sites(ir):
+def compile_sites(ir, callbacks=()):
     """Index candidate writes by handler address without command traces."""
     functions = {int(k): v for k, v in ir["functions"].items()}
     templates = defaultdict(set)
@@ -162,5 +167,5 @@ def compile_sites(ir):
     roles = _roles(functions, {k: v for k, v in templates.items() if k in functions})
     return {
         root: list(_sites(functions, root, roles)) if root in functions else []
-        for root in templates
+        for root in templates.keys() | set(callbacks)
     }

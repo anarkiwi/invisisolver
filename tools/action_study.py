@@ -1,4 +1,4 @@
-"""Replace all uniquely bound unconditional movement effects together."""
+"""Measure bulk replacement of grounded effects and guarded prompt outcomes."""
 
 import json
 from pathlib import Path
@@ -10,6 +10,7 @@ from tools import (
     constraints,
     operator_study,
     repair_study,
+    turns,
 )
 
 
@@ -56,9 +57,35 @@ def variants(full, rows, initial):
     return dropped, constraints.Reachability(graph).project(candidate), len(generated)
 
 
+def intervene(model, rows, initial, classes):
+    """Compose class replacements without conditioning on the reference deltas."""
+    selected = {
+        i: opts
+        for i, (kind, opts) in turns.compile_outcomes(rows).items()
+        if kind in classes
+    }
+
+    def replace(base, restore):
+        rules = []
+        for r in base["rules"]:
+            if r["id"] in selected:
+                outcomes = selected[r["id"]] if restore else []
+                r = dict(r, changes=[], outcomes=outcomes, arrival=None, duration=1)
+            rules.append(r)
+        return dict(base, rules=rules)
+
+    drop = replace(model, False)
+    recover = replace(model, True)
+    count = 0
+    if "movement" in classes:
+        drop, recover, count = variants(recover, rows, initial)
+        drop = replace(drop, False)
+    return drop, recover, count + len(selected)
+
+
 def experiment(args):
     """Freeze panel budgets and compare verified schedules for each release."""
-    frozen = repair_study.inputs(args)
+    frozen = repair_study.inputs(args, classes=sorted(set(args.classes)))
     game = frozen["story"]
     compiled = action_model.compile_model(args.story, args.solver)
     source = json.loads(args.zil.read_bytes())
@@ -78,8 +105,11 @@ def experiment(args):
         model = dict(full, seed=seed)
         count = 0
         if policy != "reference":
-            dropped, recovered, count = variants(
-                model, rows, constraints.boot(args.solver, args.story, seed)
+            dropped, recovered, count = intervene(
+                model,
+                rows,
+                constraints.boot(args.solver, args.story, seed),
+                args.classes,
             )
             model = dropped if policy == "drop" else recovered
         result = operator_study.score(args, game, model, task, policy)
@@ -116,6 +146,12 @@ def main(argv=None):
     """Run one paired development ledger."""
     parser = operator_study.panel_parser(__doc__)
     parser.add_argument("zil", type=Path)
+    parser.add_argument(
+        "--classes",
+        nargs="+",
+        choices=["movement", "transfer", "toggle", "redirect"],
+        default=["movement"],
+    )
     print(json.dumps(experiment(parser.parse_args(argv))))
 
 

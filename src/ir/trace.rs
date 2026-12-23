@@ -53,12 +53,40 @@ struct Checks {
     mismatches: Vec<Value>,
 }
 
+#[derive(Clone, Copy, Serialize)]
+enum ObjectField {
+    #[serde(rename = "parent")]
+    Parent,
+    #[serde(untagged)]
+    Attribute(u8),
+}
+
+impl ObjectField {
+    fn read(self, byte: u8) -> u8 {
+        match self {
+            Self::Parent => byte,
+            Self::Attribute(bit) => (byte >> (7 - bit % 8)) & 1,
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct Write {
+    pc: usize,
+    object: u8,
+    field: ObjectField,
+    before: u8,
+    after: u8,
+    callback: Option<Dispatch>,
+}
+
 struct Prediction {
     pc: usize,
     op: &'static str,
     at: usize,
     width: usize,
     expected: u16,
+    object: Option<(u8, ObjectField, u8)>,
 }
 
 fn predict(vm: &Vm, i: &mut Instruction, ir: &mut ssa::Function) -> Option<Prediction> {
@@ -81,9 +109,11 @@ fn predict(vm: &Vm, i: &mut Instruction, ir: &mut ssa::Function) -> Option<Predi
         return None;
     };
     let mem = vm.debug_memory();
+    let mut object = None;
     let (at, width, expected) = match (&effect.op, effect.args.as_slice()) {
         (Op::SetAttribute | Op::ClearAttribute, &[Word(obj @ 1..=255), Word(attr @ 0..=31)]) => {
             let at = entry(mem, obj as u8) + usize::from(attr / 8);
+            object = Some((obj as u8, ObjectField::Attribute(attr as u8), mem[at]));
             let mask = 128u8 >> (attr % 8);
             let value = if effect.op == Op::SetAttribute {
                 mem[at] | mask
@@ -92,8 +122,11 @@ fn predict(vm: &Vm, i: &mut Instruction, ir: &mut ssa::Function) -> Option<Predi
             };
             (at, 1, u16::from(value))
         }
-        (Op::Move, &[Word(obj @ 1..=255), Word(parent)]) => (entry(mem, obj as u8) + 4, 1, parent),
-        (Op::Remove, &[Word(obj @ 1..=255)]) => (entry(mem, obj as u8) + 4, 1, 0),
+        (Op::Move, &[Word(obj @ 1..=255), Word(_)]) | (Op::Remove, &[Word(obj @ 1..=255)]) => {
+            let at = entry(mem, obj as u8) + 4;
+            object = Some((obj as u8, ObjectField::Parent, mem[at]));
+            (at, 1, args[1])
+        }
         (Op::StoreWord | Op::StoreByte, &[Word(base), Word(index), Word(value)]) => {
             let width = if effect.op == Op::StoreWord { 2 } else { 1 };
             let addr = base.wrapping_add(index.wrapping_mul(width));
@@ -125,6 +158,7 @@ fn predict(vm: &Vm, i: &mut Instruction, ir: &mut ssa::Function) -> Option<Predi
         at,
         width,
         expected,
+        object,
     })
 }
 
@@ -180,9 +214,37 @@ struct Turn {
     load: Option<(u8, usize)>,
     frames: Vec<Frame>,
     counters: Vec<Counter>,
+    writes: Vec<Write>,
 }
 
 impl Turn {
+    fn finish_write(&mut self, mem: &[u8], checks: &mut Checks, turn: usize) {
+        let Some(effect) = self.pending.take() else {
+            return;
+        };
+        if let Some((object, field, old)) = effect.object {
+            self.writes.push(Write {
+                pc: effect.pc,
+                object,
+                field,
+                before: field.read(old),
+                after: field.read(mem[effect.at]),
+                callback: self.frames.iter().rev().find_map(|frame| frame.callback),
+            });
+        }
+        if effect.verify(mem, checks, turn)
+            && let Some(frame) = self.frames.last()
+            && frame.callback.is_some()
+        {
+            for &id in frame.updates.values() {
+                let counter = &mut self.counters[id];
+                if !counter.tests.is_empty() && counter.pc != effect.pc {
+                    counter.subsequent_writes.push(effect.pc);
+                }
+            }
+        }
+    }
+
     fn observe(&mut self, vm: &Vm, mut i: Instruction, checks: &mut Checks) {
         let mem = vm.debug_memory();
         for id in self.tested.drain(..) {
@@ -314,18 +376,7 @@ pub(super) fn collect(story: &[u8], seed: u32, commands: &[String]) -> Result<Tr
         let mut count = 0;
         let stop = vm.run_observed(
             |cpu| {
-                if let Some(effect) = events.pending.take()
-                    && effect.verify(cpu.debug_memory(), &mut checks, turn)
-                    && let Some(frame) = events.frames.last()
-                    && frame.callback.is_some()
-                {
-                    for &id in frame.updates.values() {
-                        let counter = &mut events.counters[id];
-                        if !counter.tests.is_empty() && counter.pc != effect.pc {
-                            counter.subsequent_writes.push(effect.pc);
-                        }
-                    }
-                }
+                events.finish_write(cpu.debug_memory(), &mut checks, turn);
                 count += 1;
                 if count > 1_000_000 {
                     return true;
@@ -363,7 +414,7 @@ pub(super) fn collect(story: &[u8], seed: u32, commands: &[String]) -> Result<Tr
             .collect::<Vec<_>>();
         turns.push(
             json!({"turn":turn,"command":command,"objects":delta::changes(&before,after)?,
-            "globals":globals,"counters":events.counters,"instructions":count}),
+            "globals":globals,"counters":events.counters,"writes":events.writes,"instructions":count}),
         );
         vm.ui.0.clear();
         instructions += count;
@@ -416,6 +467,17 @@ mod tests {
                 .iter()
                 .any(|o| o["id"] == 102 && o["parent"] == json!([240, 52]))
         );
+        assert!(
+            report["turns"][1]["writes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|w| w["pc"] == 50851
+                    && w["object"] == 102
+                    && w["field"] == "parent"
+                    && w["before"] == 240
+                    && w["after"] == 52)
+        );
         assert!(trace.calls[&0x5caa].contains(&0x7b24));
         assert!(
             report["timer_candidates"]
@@ -434,6 +496,50 @@ mod tests {
         assert_eq!(event["after"], 1);
         assert_eq!(event["tests"][0]["args"], json!([1, 1]));
         assert!(event["callback"]["table_word"].is_number());
+        Ok(())
+    }
+
+    #[test]
+    fn overwritten_writes_in_nested_dispatch() -> Result<()> {
+        let mut story = std::fs::read("target/planetfall.z3")?;
+        let pc = machine(&story, 1).debug_pc();
+        let dispatch = (pc + 10).next_multiple_of(2);
+        let helper = dispatch + 8;
+        let [hi, lo] = u16::try_from(helper / 2)?.to_be_bytes();
+        let slot = usize::from(word(&story, 12));
+        story[slot..slot + 2].copy_from_slice(&u16::try_from(dispatch / 2)?.to_be_bytes());
+        // CALL (G0), CLEAR_ATTR, QUIT
+        story[pc..pc + 8].copy_from_slice(&[0xe0, 0xbf, 16, 17, 0x0c, 102, 29, 0xba]);
+        story[dispatch..dispatch + 7].copy_from_slice(&[0, 0xe0, 0x3f, hi, lo, 18, 0xb0]);
+        // INSERT_OBJ, REMOVE_OBJ, INSERT_OBJ, SET_ATTR, SET_ATTR, RTRUE
+        story[helper..helper + 16].copy_from_slice(&[
+            0, 0x0e, 102, 52, 0x99, 102, 0x0e, 102, 240, 0x0b, 102, 29, 0x0b, 102, 29, 0xb0,
+        ]);
+        let trace = collect(&story, 1, &[])?;
+        let turn = &trace.report["turns"][0];
+        assert_eq!(trace.report["checks"]["mismatches"], json!([]));
+        let writes = turn["writes"].as_array().unwrap();
+        assert_eq!(writes.len(), 6);
+        for (w, (site, field, before, after)) in writes.iter().zip([
+            (helper + 1, json!("parent"), 240, 52),
+            (helper + 4, json!("parent"), 52, 0),
+            (helper + 6, json!("parent"), 0, 240),
+            (helper + 9, json!(29), 0, 1),
+            (helper + 12, json!(29), 1, 1),
+            (pc + 4, json!(29), 1, 0),
+        ]) {
+            assert_eq!(w["pc"], site);
+            assert_eq!(w["object"], 102);
+            assert_eq!(w["field"], field);
+            assert_eq!(w["before"], before);
+            assert_eq!(w["after"], after);
+            if site == pc + 4 {
+                assert!(w["callback"].is_null());
+            } else {
+                assert_eq!(w["callback"]["routine"], dispatch);
+                assert_eq!(w["callback"]["call_pc"], pc);
+            }
+        }
         Ok(())
     }
 

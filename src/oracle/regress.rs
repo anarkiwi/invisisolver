@@ -1,5 +1,6 @@
 //! Learn guarded operators and regress a terminal observation to a partial order.
 mod discover;
+mod outcomes;
 use super::{
     Outcome, State, Target, Vm, advance,
     ordering::{Effect, effects, reduce_edges},
@@ -8,6 +9,7 @@ use super::{
 use crate::{actors::Actors, parent};
 use anyhow::{Context, Result, ensure};
 pub(crate) use discover::{discover, relocate};
+use outcomes::Alternative;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -20,6 +22,8 @@ struct Rule {
     cmd: String,
     locations: Vec<(u8, u8)>,
     changes: Vec<Effect>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    outcomes: Vec<Alternative>,
     requires: Vec<usize>,
     goal: bool,
     duration: usize,
@@ -31,6 +35,7 @@ impl Rule {
             .iter()
             .all(|&(id, room)| parent(&s.memory, id) == room)
             && self.changes.iter().all(|e| e.value(s) == e.before)
+            && (self.outcomes.is_empty() || self.outcomes.iter().any(|alt| alt.enabled(s)))
     }
     fn applied(&self, out: &Outcome) -> bool {
         match out {
@@ -180,6 +185,7 @@ pub(super) fn learn(
             duration,
             arrival,
             changes,
+            outcomes: vec![],
             goal: i + 1 == commands.len(),
             requires: vec![],
         });
@@ -236,6 +242,7 @@ pub(super) fn learn(
                     locations: locations(&actors, initial, &cmd),
                     cmd,
                     changes,
+                    outcomes: vec![],
                     requires: vec![],
                     duration: 1,
                     arrival: None,
@@ -330,6 +337,7 @@ fn roots(model: &Model, target: &Target, spec: &str, state: &State) -> Result<Ve
         let n = roots.len();
         for r in &model.rules {
             if r.arrival == Some((actor, room))
+                || r.outcomes.iter().any(|alt| alt.produces(actor, room))
                 || r.changes
                     .iter()
                     .any(|e| e.object == actor && e.field == 4 && e.after == room)
@@ -372,6 +380,7 @@ pub(super) fn solve(
             id == r.id
                 && r.locations.iter().all(|&(a, _)| valid(a))
                 && r.changes.iter().all(|e| valid(e.object) && e.field <= 4)
+                && r.outcomes.iter().all(|alt| alt.valid(count))
                 && r.arrival.is_none_or(|(a, b)| valid(a) && valid(b)),
             "invalid rule {id}"
         );
@@ -508,9 +517,14 @@ impl Planner<'_> {
                     self.trials as f64 / self.start.elapsed().as_secs_f64()
                 )
             }
-            let out = self
-                .target
-                .check(play(vm, s, cmd, &self.target.goal, false)?);
+            let out = if let Some(i) = id
+                && !self.rules[i].outcomes.is_empty()
+            {
+                outcomes::probe(vm, s, &self.rules[i], &self.target.goal)?
+            } else {
+                play(vm, s, cmd, &self.target.goal, false)?
+            };
+            let out = self.target.check(out);
 
             if out == Outcome::Hit {
                 self.path.push(cmd);

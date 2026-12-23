@@ -38,17 +38,22 @@ def _callbacks(ir, roots, exits):
     rooms = {r["object"] for r in exits.values()}
     rooms.update(r["to"] for r in exits.values() if r.get("to"))
     redirects = defaultdict(list)
+    callbacks = defaultdict(list)
     for owner, labels in roots.items():
         for label in labels:
             if label.startswith("property:"):
                 _, obj, prop = label.split(":")
-                if int(obj) in rooms and prop not in directions:
+                if prop in directions:
+                    continue
+                callbacks[int(obj)].append(owner)
+                if int(obj) in rooms:
                     redirects[int(obj)].extend(
                         _redirects(ir["functions"], owner, rooms)
                     )
     for row in exits.values():
         if options := redirects.get(row.get("to")):
             row["redirects"] = options
+    return callbacks
 
 
 def compile_model(story, solver):
@@ -57,10 +62,14 @@ def compile_model(story, solver):
     fields = inventory(data)
     ir, roots = dispatch.expand(solver, story, data, fields, ["--handlers"])
     exits = {r["field"]: r for r in model.exits(fields, ir["grammar"]["directions"])}
-    _callbacks(ir, roots, exits)
+    callbacks = _callbacks(ir, roots, exits)
+    owners = {pc for group in callbacks.values() for pc in group}
     return bindings.compile_index(story, ir), {
         "story_sha256": ir["story_sha256"],
-        "handlers": {str(k): v for k, v in action_sites.compile_sites(ir).items()},
+        "handlers": {
+            str(k): v for k, v in action_sites.compile_sites(ir, owners).items()
+        },
+        "callbacks": {str(k): v for k, v in callbacks.items()},
         "forms": ir["grammar"]["forms"],
         "exits": exits,
         "events": ir["event_rules"],
@@ -77,7 +86,7 @@ def _ground(site, roles):
         return None
     effect = (
         [obj, "parent", value]
-        if site["op"] == "move"
+        if site["op"] in ("move", "remove")
         else [obj, value, int(site["op"] == "set_attribute")]
     )
     guards = [[resolve(o), f, resolve(v)] for o, f, v in site["guards"]]
@@ -138,8 +147,14 @@ def predict(compiled, command, locations):
         room = context.get(actor)
         roles = dict(parse, actor=actor, room=room)
         writes = _writes(schema, roles)
-        arrival = _arrival(schema, roles)
-        yield dict(roles, writes=writes, arrival=arrival)
+        overrides = []
+        for owner in schema["callbacks"].get(str(roles["direct"]), ()):
+            for site in schema["handlers"][str(owner)]:
+                if (w := _ground(site, roles)) and w["effect"][0] == roles["direct"]:
+                    overrides.append(w)
+        yield dict(
+            roles, writes=writes, arrival=_arrival(schema, roles), overrides=overrides
+        )
 
 
 def main(argv=None):
@@ -166,11 +181,10 @@ def main(argv=None):
     if args.command:
         result = list(predict(compiled, args.command, args.location or []))
         if args.goal is not None:
-            result = [
-                dict(row, writes=matching)
-                for row in result
-                if (matching := [w for w in row["writes"] if w["effect"] == args.goal])
-            ]
+            for row in result:
+                for key in ("writes", "overrides"):
+                    row[key] = [w for w in row[key] if w["effect"] == args.goal]
+            result = [r for r in result if r["writes"] or r["overrides"]]
     print(json.dumps(result))
 
 
