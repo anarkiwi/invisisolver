@@ -2,6 +2,7 @@
 
 from itertools import product
 import json
+from pathlib import Path
 
 from tools import finite, finite_plan
 
@@ -41,6 +42,7 @@ def test_repair(capsys):
         ["target/planetfall.z3", "--terminal-pc", "78302", "--goal", '{"global:55":1}']
     )
     report = json.loads(capsys.readouterr().out)
+    check_pod(report)
     path = report["plan"]["rules"]
     steps = [report["rules"][i] for i in path]
     assert {r["pc"] for r in steps[:-1]} == {75295, 75524}
@@ -143,3 +145,45 @@ def test_sparse_conditions():
     assert relation.forward({1: 0}, {}) is None
     assert relation.preimage([(2, {4})], {1: {0, 1}}) == frozenset()
     assert relation.preimage([(1, {0}), (1, {1})], {1: {0, 1}}) is None
+
+
+def check_pod(report):
+    """UP shares an exit routine with EAST but takes a different branch."""
+    (up,) = [r for r in report["rules"] if r.get("exit") == "property:167:23"]
+    assert up["effects"] == {"parent:52": 96, "global:0": 96, "global:133": 30}
+    assert ["attribute:182:11", [1], True] in up["guards"]
+    assert all(
+        r["effects"]["parent:52"] != 96
+        for r in report["rules"]
+        if r.get("exit") == "property:167:29"
+    )
+
+
+def test_cellar():
+    """The cellar return requires the trap door and the global enable flag."""
+    result = finite.compile_story(
+        Path("target/zork1.z3"), Path("target/release/invisisolver")
+    )
+    (move,) = [r for r in result["rules"] if r.get("exit") == "property:75:22"]
+    rel = finite_plan.Relation(move)
+    state = {"parent:44": 75, "global:126": 1, "attribute:240:11": 1}
+    assert rel.forward(state) == {"parent:44": 33, "global:0": 33}
+    for k in state:
+        assert rel.forward({**state, k: 0}) is None
+
+
+def test_robot_moves():
+    """Robot destinations follow the addressed actor and the shared room copy."""
+    result = finite.compile_story(
+        Path("target/suspended.z3"), Path("target/release/invisisolver")
+    )
+    moves = [r for r in result["rules"] if r.get("exit") == "property:151:26"]
+    assert {k for r in moves for k in r["effects"] if k.startswith("parent:")} == {
+        f"parent:{a}" for a in [142, 144, 146, 149, 152, 155, 158]
+    }
+    (sensa,) = [r for r in moves if "parent:152" in r["effects"]]
+    assert sensa["effects"] == {"parent:152": 157, "global:196": 157}
+    rel = finite_plan.Relation(sensa)
+    binding = {"direct": 26, "actor": 152, "action": sensa["actions"][0]}
+    assert rel.forward({"parent:152": 151}, binding)
+    assert rel.forward({"parent:152": 151}, dict(binding, actor=149)) is None

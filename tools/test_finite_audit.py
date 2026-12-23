@@ -16,7 +16,8 @@ def _inputs(tmp_path):
     move = {
         "actions": [4],
         "guards": [["parent:333", [7], False]],
-        "params": [["direct", [3], True]],
+        "exit": "property:6:3",
+        "params": [["direct", [3], True], ["actor", [333], True]],
         "effects": {"parent:333": 7},
     }
     compiled = {
@@ -29,8 +30,13 @@ def _inputs(tmp_path):
         ],
         "rules": [
             move,
-            dict(move, actions=[], params=[], effects={"parent:333": 9}),
-            dict(move, actions=[], effects={"attribute:333:0": 1}),
+            {"actions": [], "params": [], "effects": {"parent:333": 9}},
+            {
+                "actions": [],
+                "params": [["direct", [3], True]],
+                "guards": move["guards"],
+                "effects": {"attribute:333:0": 1},
+            },
             {"effects": {"global:1": 1}},
         ],
     }
@@ -58,6 +64,7 @@ def _inputs(tmp_path):
         "rules": [
             {"changes": [flag], "arrival": [333, 9]},
             {"changes": [flag], "locations": [[333, 6]], "arrival": None},
+            {"changes": [], "locations": [[333, 6], [333, 9]], "arrival": None},
         ],
     }
     paths = [tmp_path / name for name in ("compiled", "frozen", "hand")]
@@ -78,6 +85,14 @@ def test_prompt(tmp_path, capsys):
     assert report["hand"]["unbound"] == 1
     assert report["hand"]["joint_enabled"] == 1
     assert report["seeds"]["1"]["boot_hand"]["reachable"] == 3
+    assert report["hand"]["location"] == {
+        "required": 2,
+        "covered": 1,
+        "missing": [[333, 9]],
+        "required_actors": [333],
+        "exit_actors": [333],
+    }
+    assert report["seeds"]["1"]["boot_hand"]["location"]["covered"] == 2
     totals = report["seeds"]["1"]["counts"]
     assert totals["main"]["object_tp"] == 1
     assert totals["main"]["object_fp"] == 1

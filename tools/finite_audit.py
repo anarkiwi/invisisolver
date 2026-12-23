@@ -97,7 +97,30 @@ class Index:
                             yield k, v
 
 
-def structural(index, rules):
+def locations(index, rules, compiled):
+    """Compare all distinct entry locations with parent domains and exit bindings."""
+    required = {(o, v) for rule in rules for o, v in rule.get("locations", ())}
+    missing = sorted(
+        (o, v) for o, v in required if v not in index.domains[f"parent:{o}"]
+    )
+    actors = {
+        actor
+        for rule in compiled["rules"]
+        if "exit" in rule
+        for role, values, positive in rule["params"]
+        if role == "actor" and positive
+        for actor in values
+    }
+    return {
+        "required": len(required),
+        "covered": len(required) - len(missing),
+        "missing": missing,
+        "required_actors": sorted({o for o, _ in required}),
+        "exit_actors": sorted(actors),
+    }
+
+
+def structural(index, rules, compiled):
     """Measure fact availability, distinguishing independent and joint producers."""
     totals = Counter(unbound=index.unbound, rules=len(rules))
     for rule in rules:
@@ -121,7 +144,7 @@ def structural(index, rules):
             totals["joint_enabled"] += bool(candidates) and index.supports(
                 candidates, rule, expected
             )
-    return totals
+    return {**totals, "location": locations(index, rules, compiled)}
 
 
 def score(index, state, row, counts):
@@ -164,7 +187,9 @@ def audit(index, state, rows, seed):
 def boot_hand(compiled, state, rules):
     """Isolate the effect of initialization without using any command deltas."""
     domains, enabled = finite_plan.closure(state, compiled["rules"])
-    return structural(Index(dict(compiled, domains=domains, enabled=enabled)), rules)
+    return structural(
+        Index(dict(compiled, domains=domains, enabled=enabled)), rules, compiled
+    )
 
 
 def main(argv=None):
@@ -200,7 +225,7 @@ def main(argv=None):
         json.dumps(
             {
                 "inputs": repair_study.inputs(args),
-                "hand": structural(index, hand["rules"]),
+                "hand": structural(index, hand["rules"], compiled),
                 "seeds": seeds,
             }
         )

@@ -173,6 +173,11 @@ def affects(row, keys):
 
 def build(story, fields, ir):
     """Combine initial storage, access indexes, SSA and runtime witnesses."""
+    return build_with_flow(story, fields, ir)[0]
+
+
+def build_with_flow(story, fields, ir):
+    """Retain the solved SSA transfers for clients resolving indirect operands."""
     writes, access, copies = accesses(ir)
     actions = action_index(ir)
     for row in writes:
@@ -212,7 +217,7 @@ def build(story, fields, ir):
         "functions": ir["functions"],
         "summaries": ir["summaries"],
         "trace": trace,
-    }
+    }, flow
 
 
 def focus(model, key):

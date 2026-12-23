@@ -141,3 +141,23 @@ def expand(solver, path, story, fields, options):
                 roots[pc].add(label)
         if not found:
             return ir, {pc: sorted(labels) for pc, labels in roots.items()}
+
+
+def paths(source, roots):
+    """Lift specific routines and their direct helpers with indexed globals."""
+    solver, story, digest = source
+    result = subprocess.run(
+        [
+            solver,
+            story,
+            "--ir",
+            "--paths",
+            *(f"--routine={root:x}" for root in sorted(roots)),
+        ],
+        capture_output=True,
+        check=True,
+    )
+    ir = json.loads(result.stdout)
+    if ir["story_sha256"] != digest:
+        raise ValueError("indirect target story mismatch")
+    return ir

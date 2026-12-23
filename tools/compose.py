@@ -2,12 +2,11 @@
 
 from collections import defaultdict
 from functools import cached_property
-import json
-import subprocess
 
 from tools import (
     action_sites,
     clock_model,
+    dispatch,
     execute_ir,
     finite_plan,
     transition_memory,
@@ -55,11 +54,7 @@ def direction_slots(functions, slots, verbs):
     action = {"store_global": slots["action"]}
     direct = {"store_global": slots["direct"]}
     for fn in functions.values():
-        stores = {
-            e["pc"]: e
-            for e in fn["effects"]
-            if isinstance(e["op"], dict) and "store_global" in e["op"]
-        }
+        stores = action_sites.global_stores(fn)
         starts = {
             pc
             for pc, e in stores.items()
@@ -92,15 +87,7 @@ class Program(dict):
     def __missing__(self, root):
         if not self.source or root in self.opaque:
             raise KeyError(root)
-        solver, story, digest = self.source
-        result = subprocess.run(
-            [solver, story, "--ir", "--paths", f"--routine={root:x}"],
-            capture_output=True,
-            check=True,
-        )
-        ir = json.loads(result.stdout)
-        if ir["story_sha256"] != digest:
-            raise ValueError("indirect target story mismatch")
+        ir = dispatch.paths(self.source, [root])
         self.opaque.update(map(int, ir["opaque"]))
         for key, fn in ir["functions"].items():
             if int(key) not in self:

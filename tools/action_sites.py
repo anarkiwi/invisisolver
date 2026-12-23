@@ -11,6 +11,15 @@ from collections import defaultdict
 from tools.transitions import transition
 
 
+def global_stores(fn):
+    """Index direct global stores by instruction."""
+    return {
+        e["pc"]: e
+        for e in fn["effects"]
+        if isinstance(e["op"], dict) and "store_global" in e["op"]
+    }
+
+
 def _slot(atom):
     return atom.get("global", {}).get("slot")
 

@@ -36,7 +36,7 @@ def dominators(fn):
         for pc in fn["blocks"][str(block)]:
             if pc in effects:
                 path += tuple(effects[pc])
-                yield (pc, path)
+            yield (pc, path)
         paths[block] = path
 
 
@@ -57,10 +57,10 @@ def assignment(fn, effect, constants):
     return (":".join(parts), value(transitions.update(effect)))
 
 
-def conditions(fn, pc, roles, fields):
+def conditions(fn, pc, roles, fields, extra=()):
     """Partition binding constraints, persistent guards and unresolved tests."""
     guards, params, gaps, constants = ([], [], [], {})
-    for site, truth in fn["guards"].get(str(pc), []):
+    for site, truth in (*fn["guards"].get(str(pc), []), *extra):
         key, values, positive = victory_slice.predicate(fn, site, truth)
         if key in roles:
             params.append([roles[key], values, positive])
@@ -76,7 +76,9 @@ def conditions(fn, pc, roles, fields):
 def prefix(fn, row, path, roles, fields):
     """Accumulate ordered dominating writes through the selected instruction."""
     pc = row["pc"]
-    guards, params, gaps, constants = conditions(fn, pc, roles, fields)
+    guards, params, gaps, constants = conditions(
+        fn, pc, roles, fields, row.get("extra", ())
+    )
     effects = {}
     for site in path:
         effect = assignment(fn, site, constants)
@@ -93,7 +95,7 @@ def prefix(fn, row, path, roles, fields):
             effects[key] = value
         else:
             gaps.append(site["pc"])
-    if pc in gaps:
+    if pc in gaps and "extra" not in row:
         return None
     return {
         "routine": row["routine"],
@@ -120,14 +122,36 @@ def compile_rules(report, roles):
                 yield rule
 
 
+def exit_paths(report, roles):
+    """Join each successful exit return with its dominating writes and tests."""
+    for row in report["exits"]:
+        if "routine" not in row:
+            yield row
+            continue
+        fn = report["functions"].get(str(row["routine"]))
+        if not fn:
+            continue
+        paths = dict(dominators(fn))
+        for pc, value, extra in victory_slice.returns(fn):
+            dest = value.get("word")
+            if not dest or str(dest) not in report["objects"]:
+                continue
+            site = {"routine": row["routine"], "pc": pc, "extra": extra, "actions": []}
+            rule = prefix(fn, site, paths[pc], roles, report["fields"])
+            yield {**row, "to": dest, "path": rule}
+
+
 def compile_story(story, solver, output=None, operation="output"):
     """Close the finite projection separately from the global word-flow analysis."""
     data = story.read_bytes()
     fields = world.inventory(data)
     ir, roots = dispatch.expand(solver, story, data, fields, ["--handlers"])
-    report = model.build(data, fields, ir)
+    report, flow = model.build_with_flow(data, fields, ir)
+    report["motion"] = finite_grammar.motion_functions(
+        report, (solver, story, ir["story_sha256"])
+    )
     index = bindings.compile_index(story, ir)
-    result = project(report, sorted(set().union(*index.nouns.values())))
+    result = project(report, sorted(set().union(*index.nouns.values())), flow, data)
     if output is not None:
         graph = victory_slice.Slice(ir, roots, fields).trace(output, operation)
         result["victory"] = {
@@ -143,7 +167,7 @@ def compile_story(story, solver, output=None, operation="output"):
     return result
 
 
-def project(report, nouns):
+def project(report, nouns, flow, data):
     """Project finite field assignments from the static model."""
     fields = report["fields"]
     functions, _, slots = action_sites.handler_index(report)
@@ -151,7 +175,8 @@ def project(report, nouns):
     roles.update({f"global:{s}": role for s, role in slots.items() if role == "actor"})
     rules = list(compile_rules(report, roles))
     static = len(rules)
-    rules.extend(finite_grammar.ground(report, roles, nouns))
+    report = {**report, "exits": list(exit_paths(report, roles))}
+    rules.extend(finite_grammar.ground(report, roles, nouns, flow, data))
     initial = {k: f["initial"] for k, f in fields.items()}
     domains, enabled = finite_plan.closure(initial, rules)
     return {
