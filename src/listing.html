@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V3 code browser</title>
+<style>
+body { margin:0 auto; max-width:90rem; font:15px system-ui; color:#cfdae6; background:#101720 }
+header { position:sticky; top:0; padding:1rem; background:#182432; border-bottom:1px solid #47617b }
+b {color:white; margin-right:1em}
+a {color:#9dd3ff; text-decoration:none}
+a:hover {text-decoration:underline}
+section {margin:1rem; padding:1rem; background:#16212e; border-radius:.5rem}
+h2 {font-size:1rem}
+article {display:grid; grid-template-columns:minmax(22em,2fr) 1fr 1fr; gap:.5rem; padding:.25rem .75rem; font:14px monospace; scroll-margin-top:6rem; border-left:3px solid transparent}
+code {white-space:pre-wrap; overflow-wrap:anywhere}
+.block {border-top:1px solid #304052; margin-top:.5rem}
+.hit {border-left-color:#55dcad; background:#143138}
+article:target {outline:2px solid #ffca60}
+small {color:#ffca60}
+body:has(:checked) article:not(.hit,:target),body:has(:checked) section:not(:has(.hit,:target)) {display:none}
+@media(max-width:700px){article{display:block}code{display:block}span{margin-right:.8em}}
+</style>
+<header><b>V3 code browser</b> <label><input type="checkbox"> Covered only</label> · Follow a link to jump. Use browser Back to return.</header>

@@ -1,5 +1,7 @@
 # Command reference
 
+See the [solver tools](tools.md) for `--debug`, `--disasm`, `--probe`, `--compare`, `--slice`, `--index` and `--bench`.
+
 ```text
 invisisolver STORY --navigate GOAL COMMAND_FILE [SEED]
 invisisolver STORY --order GOAL COMMAND_FILE [SEED]

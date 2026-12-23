@@ -1,98 +1,16 @@
 //! Backward slice from an inline ZIL ending through conditional room exits.
 use crate::{
-    Generator, Goal, Mode, Node, Outcome, Progress, Search, State, Vm, advance, entry,
+    Generator, Goal, Mode, Node, Outcome, Progress, Search, State, advance, entry,
     grammar::Grammar, grammar::properties, machine, novelty::World, play, syntax,
     treasure::Treasures,
 };
 use anyhow::{Context, Result, ensure};
-use encrusted_heart::instruction::{
-    Instruction,
-    Opcode::*,
-    Operand::{self, *},
-};
+use encrusted_heart::instruction::{Instruction, Opcode::*, Operand::*};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-pub(crate) fn literal(o: &Operand) -> Option<u16> {
-    match o {
-        Small(x) => Some((*x).into()),
-        Large(x) => Some(*x),
-        Variable(_) => None,
-    }
-}
-
-fn edges(i: &Instruction) -> Vec<usize> {
-    match i.opcode {
-        OP0_176 | OP0_177 | OP0_179 | OP0_183 | OP0_184 | OP0_186 | OP1_139 => vec![],
-        OP1_140 => literal(&i.operands[0])
-            .map(|v| i.next.wrapping_add_signed(v as i16 as isize - 2))
-            .into_iter()
-            .collect(),
-        _ => std::iter::once(i.next)
-            .chain(i.branch.as_ref().and_then(|b| b.address))
-            .collect(),
-    }
-}
-
-pub(crate) struct Routine {
-    start: usize,
-    pub(crate) code: BTreeMap<usize, Instruction>,
-}
-impl Routine {
-    pub(crate) fn decode(vm: &Vm, story: &[u8], base: usize, pending: &mut Vec<usize>) -> Self {
-        let start = base + 1 + 2 * story[base] as usize;
-        let mut code = BTreeMap::new();
-        let mut queue = vec![start];
-        while let Some(pc) = queue.pop() {
-            if code.contains_key(&pc) {
-                continue;
-            }
-            let i = vm.decode_instruction(pc);
-            if i.opcode == VAR_224
-                && let Some(addr) = literal(&i.operands[0])
-                && addr != 0
-            {
-                pending.push(2 * usize::from(addr));
-            }
-            queue.extend(edges(&i));
-            code.insert(pc, i);
-        }
-        Self { start, code }
-    }
-
-    fn reachable(&self, target: usize, skip: (usize, usize)) -> bool {
-        let mut queue = vec![self.start];
-        let mut seen = BTreeSet::new();
-        while let Some(pc) = queue.pop() {
-            if pc == target {
-                return true;
-            }
-            if seen.insert(pc) {
-                for (index, next) in edges(&self.code[&pc]).into_iter().enumerate() {
-                    if (pc, index) != skip {
-                        queue.push(next);
-                    }
-                }
-            }
-        }
-        false
-    }
-
-    pub(crate) fn guards(&self, target: usize) -> Vec<(&Instruction, bool)> {
-        let mut tests = Vec::new();
-        for (&pc, i) in &self.code {
-            if let Some(branch) = &i.branch {
-                for branch_edge in 0..edges(i).len() {
-                    if !self.reachable(target, (pc, branch_edge)) {
-                        tests.push((i, (branch_edge == 1) == (branch.condition == 1)));
-                    }
-                }
-            }
-        }
-        tests
-    }
-}
+pub(crate) use crate::dis::{Routine, literal};
 
 fn describe(i: &Instruction, required: bool) -> Value {
     json!({"pc":i.addr,"instruction":i.to_string(),"required":required})

@@ -35,6 +35,7 @@ tests/layout.sh 42 43
 tests/fuzz.sh
 ```
 
+- [Debugger, disassembly, parallel probes, slicing and benchmarks](docs/tools.md)
 - [Discovery and layout tests](docs/discovery.md) · [Action learning](docs/regression.md) · [Schedule fuzzing](docs/fuzz.md)
 - [Search and replay](docs/search.md) · [Zork I victory analysis](docs/victory.md) · [Walkthrough probes across five games](docs/inference.md)
 - [CLI reference and further experiments](docs/cli.md)
