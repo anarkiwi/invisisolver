@@ -18,6 +18,7 @@ mod provenance;
 mod quotient;
 mod relations;
 mod score;
+mod study;
 mod syntax;
 mod treasure;
 mod victory;
@@ -751,6 +752,11 @@ fn run(args: &[String]) -> Result<Vec<String>> {
 
 pub fn cli() -> Result<()> {
     let args = env::args().skip(1).collect::<Vec<_>>();
+    if let [flag, manifest, leader, candidate] = args.as_slice()
+        && flag == "--study"
+    {
+        return study::run(manifest, leader, candidate);
+    }
     if let [file, flag, rest @ ..] = args.as_slice() {
         let tool: fn(&[u8], &[String]) -> Result<()> = match flag.as_str() {
             "--debug" => debug::run,

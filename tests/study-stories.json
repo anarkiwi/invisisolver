@@ -1,0 +1,4 @@
+[
+  {"name":"poet","story":"target/suspended.z3","seed":1,"goal":"Internal map reference -- Main Supply Room","depth":2,"budget":20,"commands":["poet,n","poet,e","poet,s","poet,w"]},
+  {"name":"house","story":"target/zork1.z3","seed":1,"goal":"Kitchen","depth":4,"budget":340,"commands":["north","east","open window","west"]}
+]

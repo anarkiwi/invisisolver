@@ -132,3 +132,53 @@ fn trace_cost_preserves_instruction_count() -> Result<()> {
     assert!(rows[0]["instructions"].as_u64().unwrap() > 10);
     Ok(())
 }
+
+#[test]
+#[ignore = "requires fixtures"]
+fn paired_study() -> Result<()> {
+    let study = |threads: &str, suite: &str, leader: &str, candidate: &str| -> Result<Value> {
+        let out = Command::new(env!("CARGO_BIN_EXE_invisisolver"))
+            .env("RAYON_NUM_THREADS", threads)
+            .args(["--study", suite, leader, candidate])
+            .output()?;
+        ensure!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        Ok(serde_json::from_slice(&out.stdout)?)
+    };
+    let suite = "tests/study.json";
+    let report = study("1", suite, "edges", "globals")?;
+    assert_eq!(report, study("3", suite, "edges", "globals")?);
+    assert_eq!(report["advance"], true);
+    assert_eq!(report["gains"], 2);
+    let rows = &report["cases"];
+    assert_eq!(rows[0]["candidate"]["verified_length"], 6);
+    assert_eq!(rows[1]["candidate"]["verified_length"], 8);
+    assert_eq!(rows[2]["leader"]["verified_length"], 2);
+    assert_eq!(rows[2]["verdict"], "equal");
+    let reverse = study("2", suite, "globals", "edges")?;
+    assert_eq!(reverse["regressions"], 2);
+    assert_eq!(reverse["advance"], false);
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("bounded.json");
+    let mut case = rows[0]["case"].clone();
+    case["budget"] = json!(4);
+    fs::write(&path, json!([case]).to_string())?;
+    let path = path.to_str().unwrap();
+    let bounded = study("2", path, "all", "globals")?;
+    assert_eq!(bounded["cases"][0]["verdict"], "both_missed");
+    assert_eq!(bounded["cases"][0]["candidate"]["turns"], 4);
+    assert_eq!(bounded["cases"][0]["candidate"]["stop"], "budget");
+    let stories = study("2", "tests/study-stories.json", "edges", "globals")?;
+    for (i, length) in [2, 4].into_iter().enumerate() {
+        let row = &stories["cases"][i];
+        assert_eq!(row["verdict"], "equal");
+        assert_eq!(row["candidate"]["verified_length"], length);
+    }
+    assert!(study("1", path, "invalid", "globals").is_err());
+    fs::write(path, json!([case, case]).to_string())?;
+    assert!(study("1", path, "edges", "globals").is_err());
+    Ok(())
+}

@@ -1,0 +1,5 @@
+[
+  {"name":"switches","story":"target/timed.z3","seed":1,"goal":"VICTORY","depth":6,"budget":256,"commands":["red","blue","wait","open","left","right"]},
+  {"name":"clock","story":"target/counter.z3","seed":1,"goal":"Expired.","depth":8,"budget":8,"commands":["wait"]},
+  {"name":"signal","story":"target/puzzle.z3","seed":2,"goal":"VICTORY","depth":2,"budget":12,"commands":["start","left","right"]}
+]

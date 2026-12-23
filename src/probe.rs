@@ -11,6 +11,13 @@ use std::{
     time::Instant,
 };
 
+#[derive(Clone, Copy)]
+pub(crate) struct Objective<'a> {
+    pub text: &'a str,
+    pub budget: usize,
+    pub track_globals: bool,
+}
+
 pub struct Probe {
     pub seed: u32,
     pub frotz: bool,
@@ -130,6 +137,16 @@ impl Probe {
         prefixes: &[Vec<String>],
         commands: &[String],
     ) -> Result<Value> {
+        self.explore(story, prefixes, commands, None)
+    }
+
+    pub(crate) fn explore(
+        &self,
+        story: &[u8],
+        prefixes: &[Vec<String>],
+        commands: &[String],
+        study: Option<Objective<'_>>,
+    ) -> Result<Value> {
         ensure!(
             !commands.is_empty() && self.depth > 0 && !prefixes.is_empty(),
             "expected commands, prefixes and positive depth"
@@ -163,15 +180,22 @@ impl Probe {
                 .map(|_| (self.worker(story), Coverage::default()))
                 .collect();
 
+        let mut globals = HashSet::new();
+        let base = workers[0].0.globals_base();
         let mut edges = HashSet::new();
 
         let mut seen = HashSet::new();
         let mut results = Vec::new();
         let mut turns = 0;
         let start = Instant::now();
-        for depth in 1..=self.depth {
+        let mut executed = 0;
+        let mut stop = "depth";
+        'rounds: for depth in 1..=self.depth {
             let mut next = Vec::new();
-            let jobs = frontier.len() * commands.len();
+            let mut jobs = frontier.len() * commands.len();
+            if let Some(case) = study {
+                jobs = jobs.min(case.budget - turns);
+            }
             let job = |i: usize| (&frontier[i / commands.len()], &commands[i % commands.len()]);
             for first in (0..jobs).step_by(256) {
                 let end = jobs.min(first + 256);
@@ -189,20 +213,33 @@ impl Probe {
                             .collect::<Result<Vec<_>>>()
                     })
                     .collect::<Result<Vec<_>>>()?;
+                executed += end - first;
                 for (i, turn) in (first..end).zip(batches.into_iter().flatten()) {
                     let (source, cmd) = job(i);
                     turns += 1;
                     let before = edges.len();
                     edges.extend(turn.path);
                     let fresh = edges.len() - before;
+                    let hit = study.is_some_and(|case| turn.text.contains(case.text));
+                    let novel = study.is_some_and(|case| case.track_globals)
+                        && turn.prompt
+                        && globals.insert(
+                            turn.state
+                                .memory
+                                .get(base..base + 2 * 240)
+                                .context("invalid V3 globals table")?
+                                .to_vec(),
+                        );
                     let keep = depth < self.depth
                         && turn.prompt
-                        && (self.exhaustive || fresh > 0)
+                        && (self.exhaustive || fresh > 0 || novel)
                         && seen.insert(turn.state.clone());
-                    let report = turn.hit
-                        || (self.pc.is_none()
-                            && self.change.is_none()
-                            && (depth == 1 || fresh > 0 || self.exhaustive));
+                    let report = hit
+                        || study.is_none()
+                            && (turn.hit
+                                || (self.pc.is_none()
+                                    && self.change.is_none()
+                                    && (depth == 1 || fresh > 0 || self.exhaustive)));
                     if !keep && !report {
                         continue;
                     }
@@ -210,9 +247,13 @@ impl Probe {
                     route.push(cmd.clone());
                     if report {
                         let changes = delta::changes(&source.state.memory, &turn.state.memory);
-                        results.push(json!({"commands":route,"hit":turn.hit,"prompt":turn.prompt,
+                        results.push(json!({"commands":route,"hit":turn.hit || hit,"prompt":turn.prompt,
                             "pc":turn.state.pc,"new_edges":fresh,"instructions":turn.instructions,"output":turn.text,
                             "objects":changes.as_ref().ok(),"object_error":changes.err().map(|e|e.to_string())}));
+                    }
+                    if hit {
+                        stop = "goal";
+                        break 'rounds;
                     }
                     if keep {
                         next.push(Source {
@@ -229,7 +270,14 @@ impl Probe {
                 );
             }
             frontier = next;
+            if study.is_some_and(|case| turns == case.budget) {
+                stop = "budget";
+                break;
+            }
             if frontier.is_empty() {
+                if depth < self.depth {
+                    stop = "frontier";
+                }
                 break;
             }
         }
@@ -238,9 +286,12 @@ impl Probe {
             .flat_map(|(_, c)| c.calls)
             .collect::<BTreeSet<_>>();
         let coverage = edges.iter().map(|edge| edge.1).collect::<BTreeSet<_>>();
-        Ok(
-            json!({"calls":calls,"story_sha256":format!("{:x}",Sha256::digest(story)),"seed":self.seed,"frotz":self.frotz,"breakpoint":self.pc,"change":self.change,"turns":turns,"edges":edges.len(),"coverage":coverage,"results":results}),
-        )
+        let mut report = json!({"calls":calls,"story_sha256":format!("{:x}",Sha256::digest(story)),"seed":self.seed,"frotz":self.frotz,"breakpoint":self.pc,"change":self.change,"turns":turns,"edges":edges.len(),"coverage":coverage,"results":results});
+        if study.is_some() {
+            report["stop"] = json!(stop);
+            report["executed"] = json!(executed);
+        }
+        Ok(report)
     }
 }
 
