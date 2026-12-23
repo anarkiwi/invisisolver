@@ -108,7 +108,7 @@ impl Probe {
             }
             previous = i.addr;
             Some(i.addr) == self.pc || instructions > 1_000_000
-        });
+        })?;
         ensure!(instructions <= 1_000_000, "instruction budget exceeded");
         let hit = step.is_none()
             || self
@@ -421,7 +421,7 @@ pub fn bench(story: &[u8], args: &[String]) -> Result<()> {
                         vm.run_until(|_| {
                             steps += 1;
                             steps > 1_000_000
-                        })
+                        })?
                         .is_some(),
                         "instruction budget exceeded"
                     );

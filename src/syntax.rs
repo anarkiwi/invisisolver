@@ -18,6 +18,84 @@ pub(crate) struct Tables<'a> {
     pub(crate) before: Vec<usize>,
 }
 
+// Compact ZIL packs the arity and first preposition into the leading byte.
+fn compact_row(data: &[u8]) -> Result<([u8; 8], usize)> {
+    let first = *data.first().context("missing compact syntax")?;
+    let arity = first >> 6;
+    let len = *[2, 4, 7].get(arity as usize).context("invalid arity")?;
+    ensure!(data.len() >= len, "truncated compact syntax");
+    let prep = |byte: u8| match byte & 0x3f {
+        0 => 0,
+        id => id | 0xc0,
+    };
+    let mut row = [arity, prep(first), 0, 0, 0, 0, 0, data[1]];
+    if arity > 0 {
+        row[3] = data[2];
+        row[5] = data[3];
+    }
+    if arity == 2 {
+        row[2] = prep(data[4]);
+        row[4] = data[5];
+        row[6] = data[6];
+    }
+    Ok((row, len))
+}
+
+fn syntax_rows(
+    s: &[u8],
+    base: usize,
+    actions: usize,
+    trailing: bool,
+    verbs: &Names,
+) -> Result<Vec<(u8, [u8; 8])>> {
+    // A synonym can rebind a verb without removing its dispatch slot.
+    let first = word(s, base);
+    let table_end = if trailing { actions } else { first };
+    ensure!(
+        table_end <= actions && table_end > base && (table_end - base).is_multiple_of(2),
+        "invalid VERBS extent"
+    );
+    let slots = (table_end - base) / 2;
+    ensure!(
+        slots <= 256 && verbs.keys().all(|&id| usize::from(255 - id) < slots),
+        "invalid verb slot"
+    );
+    let limit = if trailing { word(s, 4) } else { actions };
+    ensure!(limit <= s.len(), "invalid syntax extent");
+    let mut rows = Vec::new();
+    let mut compact = None;
+    for slot in 0..slots {
+        let list = word(s, base + 2 * slot);
+        let last = slot + 1 == slots;
+        let next = if last {
+            limit
+        } else {
+            word(s, base + 2 * slot + 2)
+        };
+        ensure!(list < next && next <= limit, "invalid syntax pointer");
+        let count = s[list] as usize;
+        let mut data = &s[list + 1..next];
+        // Even the longest compact form occupies fewer bytes than a fixed row.
+        let packed = *compact.get_or_insert(data.len() < count * 8);
+        let verb = 255 - slot as u8;
+        for _ in 0..count {
+            let (row, len) = if packed {
+                compact_row(data)?
+            } else {
+                (*data.first_chunk::<8>().context("truncated syntax")?, 8)
+            };
+            ensure!(row[0] <= 2, "invalid arity");
+            rows.push((verb, row));
+            data = &data[len..];
+        }
+        ensure!(
+            (trailing && last) || data.is_empty() || (!packed && data == [0]),
+            "invalid syntax record length"
+        );
+    }
+    Ok(rows)
+}
+
 pub(crate) fn parse<'a>(s: &[u8], entries: &'a HashMap<String, usize>) -> Result<Tables<'a>> {
     ensure!(s.len() >= 64 && s[0] == 3, "expected V3");
     let d = word(s, 8);
@@ -73,34 +151,7 @@ pub(crate) fn parse<'a>(s: &[u8], entries: &'a HashMap<String, usize>) -> Result
         !verbs.is_empty() && base + 2 * verbs.len() <= actions,
         "invalid VERBS"
     );
-    let mut rows = Vec::new();
-    let mut next = if trailing {
-        pre + (pre - actions)
-    } else {
-        base + 2 * verbs.len()
-    };
-    let limit = if trailing { word(s, 4) } else { actions };
-    for (i, &verb) in verbs.keys().rev().enumerate() {
-        let list = word(s, base + 2 * i);
-        ensure!(
-            verb as usize == 255 - i && list == next && list < limit && list < s.len(),
-            "invalid syntax pointer"
-        );
-        let end = list + 1 + 8 * s[list] as usize;
-        next = if i + 1 == verbs.len() {
-            if trailing { end } else { actions }
-        } else {
-            word(s, base + 2 * i + 2)
-        };
-        ensure!(
-            end <= next && next <= limit && next <= s.len() && next - end <= 1,
-            "invalid syntax record length"
-        );
-        for &row in s[list + 1..end].as_chunks::<8>().0 {
-            ensure!(row[0] <= 2, "invalid arity");
-            rows.push((verb, row));
-        }
-    }
+    let mut rows = syntax_rows(s, base, actions, trailing, &verbs)?;
     let n = 1 + rows
         .iter()
         .map(|(_, row)| row[7] as usize)
@@ -110,6 +161,7 @@ pub(crate) fn parse<'a>(s: &[u8], entries: &'a HashMap<String, usize>) -> Result
         actions + 2 * n == pre && pre + 2 * n <= s.len(),
         "invalid ACTIONS length"
     );
+    rows.retain(|(id, _)| verbs.contains_key(id));
     let routines = |start| -> Result<Vec<usize>> {
         (start..start + 2 * n)
             .step_by(2)
@@ -166,6 +218,63 @@ pub fn report(t: &Tables<'_>, dictionary_entries: usize) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn compact_records_and_rebound_verb() {
+        let mut s = [0u8; 608];
+        s[0] = 3;
+        let mut put = |at: usize, value: u16| s[at..at + 2].copy_from_slice(&value.to_be_bytes());
+        for (at, value) in [
+            (4, 590),
+            (8, 64),
+            (12, 80),
+            (14, 560),
+            (80, 582),
+            (82, 586),
+            (84, 560),
+            (560, 566),
+            (562, 569),
+            (564, 574),
+            (582, 295),
+            (584, 296),
+        ] {
+            put(at, value);
+        }
+        s[65] = 7;
+        s[104..106].copy_from_slice(&[65, 255]);
+        s[111..113].copy_from_slice(&[65, 253]);
+        s[566..582].copy_from_slice(&[1, 0, 0, 1, 0x40, 1, 12, 16, 1, 0x81, 1, 2, 3, 63, 4, 5]);
+        let dict = HashMap::from([("look".into(), 100), ("put".into(), 107)]);
+        let tables = parse(&s, &dict).unwrap();
+        assert_eq!(tables.actions, [590, 592]);
+        assert_eq!(
+            tables.rows,
+            [(255, [0; 8]), (253, [2, 193, 255, 2, 4, 3, 5, 1])]
+        );
+        assert_eq!(
+            compact_row(&s[570..574]).unwrap().0,
+            [1, 0, 0, 12, 0, 16, 0, 1]
+        );
+        for (at, bad) in [(112, 252), (565, 61), (570, 0xc0), (575, 0x40)] {
+            let mut invalid = s;
+            invalid[at] = bad;
+            assert!(parse(&invalid, &dict).is_err());
+        }
+    }
+
+    #[test]
+    fn padded_list_at_odd_address() {
+        let mut s = [0u8; 13];
+        s[2] = 3;
+        s[3] = 1;
+        let verbs = Names::from([(255, vec!["look"])]);
+        assert_eq!(
+            syntax_rows(&s, 1, s.len(), false, &verbs).unwrap(),
+            [(255, [0; 8])]
+        );
+        s[12] = 1;
+        assert!(syntax_rows(&s, 1, s.len(), false, &verbs).is_err());
+    }
+
     #[test]
     fn packed_and_aligned_syntax() {
         for (name, count, rows, n) in [

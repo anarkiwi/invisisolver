@@ -13,7 +13,7 @@ $solver target/timed.z3 VICTORY 6 123456 --strong --compact --facts=target/machi
 
 ## Grammar and dispatch
 
-The decoder reads seven-byte V3 ZIL vocabulary records and checks the linked VERBS, ACTIONS and PREACTIONS tables. It accepts packed lists and a single padding byte per list. It also recognizes ZILF lists after PREACTIONS. A spelling is chosen by length and then dictionary order. The report retains aliases, raw syntax bytes and each template under its action ID and arity. Routine addresses are byte offsets. The preaction address can be zero.
+The decoder reads seven-byte V3 ZIL vocabulary records and checks the linked VERBS, ACTIONS and PREACTIONS tables. It derives the dispatch slot count from the pointer table, validates unbound slots and emits only verbs with dictionary names. Fixed records use eight bytes with an optional zero pad after each list. Compact records use two, four or seven bytes according to arity and encode prepositions in six bits. It also recognizes ZILF lists after PREACTIONS. A spelling is chosen by length and then dictionary order. The report retains aliases, normalized eight-byte syntax rows and each template under its action ID and arity. Routine addresses are byte offsets. The preaction address can be zero.
 
 | Fixture | Dictionary entries | Verb codes | Syntax rows | Action and arity pairs | Action slots |
 |---|---:|---:|---:|---:|---:|
@@ -22,6 +22,9 @@ The decoder reads seven-byte V3 ZIL vocabulary records and checks the linked VER
 | Planetfall | 668 | 104 | 252 | 161 | 138 |
 | Zork II | 689 | 135 | 269 | 175 | 148 |
 | Zork III | 600 | 135 | 267 | 175 | 148 |
+| Suspect (r14) | 674 | 115 | 263 | 176 | 145 |
+| Mini-Zork I (r34) | 536 | 101 | 212 | 129 | 106 |
+| Mini-Zork II (r2) | 501 | 96 | 198 | 127 | 104 |
 
 These counts precede object and actor binding. Suspended has one row for action 71 with unresolved preposition 238. Its template is null. The other row for that action has a known preposition. The ZIL generator skips unresolved templates. The generator infers noun lists from vocabulary pointers and room-local objects from door references. Use `--actors` for Suspended.
 

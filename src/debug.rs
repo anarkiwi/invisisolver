@@ -137,7 +137,7 @@ impl Debugger {
                         .contains(encrusted_heart::instruction::Instruction::name(i.opcode, 3));
                 opcode_stop
             },
-        );
+        )?;
         if !self.watches.is_empty() {
             vm.finish_trace();
         }
@@ -174,7 +174,7 @@ impl Debugger {
                     vm.run_until(|_| {
                         n += 1;
                         n > self.steps
-                    })
+                    })?
                     .is_none(),
                     "unexpected stop during replay"
                 );
@@ -390,7 +390,7 @@ mod tests {
         assert_eq!(vm.debug_pc(), pc + 5);
         let mut vm = machine(&story, 1);
         vm.start_provenance();
-        assert_eq!(vm.step(), Step::Done);
+        assert_eq!(vm.step().unwrap(), Step::Done);
         let (_, events) = vm.finish_trace();
         let slots: Vec<_> = events
             .into_iter()

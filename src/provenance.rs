@@ -79,7 +79,7 @@ impl Trace {
                     trace.events.len() - base > 1_000_000
                 },
                 |_| false,
-            );
+            )?;
             trace.drain(vm, dynamic);
             ensure!(step.is_some(), "instruction budget exceeded");
             ensure!(

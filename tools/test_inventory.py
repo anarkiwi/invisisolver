@@ -89,3 +89,43 @@ def test_cached_endings(tmp_path):
     assert (tmp_path / "sampler-iw1.log").read_text(encoding="utf-8").count(
         "goal reached:"
     ) == 1
+
+
+def test_cached_generators(tmp_path, monkeypatch):
+    """Run the real V3 generators without allowing a literal fallback to mask failures."""
+    cache = Cache(offline=True)
+    manifest = Manifest.load("tests/infocom.toml")
+    solver = Path("target/release/invisisolver")
+    monkeypatch.setattr(inventory, "WIDTHS", ("--iw1",))
+    monkeypatch.setattr(inventory, "OPTIONS", ["1", *inventory.OPTIONS[1:]])
+    for name, entry in manifest.items():
+        if not entry.filename.endswith(".z3"):
+            continue
+        story = cache.get(entry.sha256)
+        if story is None:
+            pytest.skip("prime tests/infocom.toml for the catalog check")
+        result = inventory.search(solver, story, name, None, tmp_path)
+        assert result["attempts"]["iw1"]["executed"] > 0, (name, result)
+
+
+def test_cached_carousel(tmp_path):
+    """The pickup destination is a live global and the carousel makes an illegal store."""
+    story = Cache(offline=True).get(
+        Manifest.load("tests/infocom.toml")["minizork2"].sha256
+    )
+    if story is None:
+        pytest.skip("prime tests/infocom.toml for Mini-Zork II")
+    command = [
+        Path("target/release/invisisolver"),
+        story,
+        "state=carry(lamp)",
+        "2",
+        "1",
+        "--frotz",
+        "--explore",
+    ]
+    assert inventory.attempt(command, tmp_path / "pickup")["stop"] == "hit"
+    prefix = tmp_path / "steps"
+    prefix.write_text("take lamp\nlight lamp\nsw\ns\nsw\nsw\nw\n", encoding="ascii")
+    result = inventory.attempt([*command, f"--from={prefix}"], tmp_path / "fault")
+    assert result["stop"].startswith("store outside dynamic memory at 0x3511")
