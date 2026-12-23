@@ -20,6 +20,8 @@ The [panel manifest](../tests/infocom.panels.json) assigns each of the 23 titles
 | Reserve | [Ballyhoo](https://www.mocagh.org/infocom/treasuresinfocom-manual.pdf#page=169) | Can it discover which actions unlock new events in a circus investigation? |
 | Reserve | [Plundered Hearts](https://www.infocom-if.org/games/plunderedh/plunderedh.html) | Can it preserve a path to a favorable narrative outcome through encounters with other characters? |
 
+See the [hand-pruned IR studies](ir-panel.md) for assisted full-game results and the amount of ordering retained from each demonstration.
+
 The three development games already have [walkthrough probes](inference.md). The two transfer games distinguish a familiar objective under different authorship from a change of objective. The reserve includes another investigation under a different author and a romance with a different premise. This is a purposive sample. All seven share Infocom technology, and two transfer games cannot estimate performance across interactive fiction.
 
 ## Running and interpreting a comparison
