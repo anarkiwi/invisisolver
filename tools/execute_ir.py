@@ -110,6 +110,7 @@ class Trace:
     calls: list = field(default_factory=list)
     writes: list = field(default_factory=list)
     events: list = field(default_factory=list)
+    random: bool = False
 
 
 class Execution:
@@ -137,6 +138,7 @@ class Execution:
             if ref is not None:
                 env["ref", ref] = evaluate(self.memory, op, args)
             elif op == "random":
+                self.trace.random = True
                 env["result", pc] = draw(self.rng, args[0])
             elif op == "call":
                 target = args[0] * 2

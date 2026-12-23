@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from tools import model, panel, world
+from tools import model, panel, transition_memory, world
 from tools.transition_memory import Memory
 
 
@@ -96,3 +96,17 @@ def test_vm():
             for k, _, value in model.deltas(turn)
             if k.split(":")[0] in ("parent", "child", "sibling")
         }
+
+
+def test_physical_effects(mem):
+    """A table access aliases fields and blind overwrites need no entry guard."""
+    path = transition_memory.PathMemory(mem.data, mem.fields)
+    path.store("store_byte", [635, 0, 0x12])
+    assert path.load("word_at", [635, 0]) == 0x1234
+    assert 635 not in path.inputs and path.inputs[636] == 0x34
+    path.store("store_byte", [635, 0, 0xAB])
+    writes = path.assignments(([1, 2, 3, 4], [1, 2, 3, 5]))
+    assert writes[635] == 0xAB and writes[65539] == 5 and path.inputs[65539] == 4
+    index = transition_memory.aliases(mem.fields)
+    values = transition_memory.values(path, index, writes)
+    assert values == {f"property:{o}:5": 0xAB3456 for o in [1, 2, 3]}

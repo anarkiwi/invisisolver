@@ -14,6 +14,8 @@ from tools import (
     dispatch,
     endings,
     fidelity,
+    finite_plan,
+    transition_memory,
     invert,
     model,
     panel,
@@ -98,9 +100,32 @@ def local(prompt, actor, obj):
     return False
 
 
-def predict(context, prompt, rng, command):
+def verify(relation, prompt, rng, expected, predicted):
+    """Regress the observed object delta and check the singleton closure."""
+    target = transition_memory.Memory(prompt.data, prompt.fields)
+    for key, value in expected:
+        target.write(key, value)
+    addresses = {prompt.fields[k]["address"] for k, _ in expected | predicted}
+    state = transition_memory.entry(
+        prompt.data, rng, addresses | relation.guards.keys() | relation.effects.keys()
+    )
+    domains = {k: frozenset([v]) for k, v in state.items()}
+    goals = [(a, {target.data[a]}) for a in addresses]
+    inverse = relation.preimage(goals, domains)
+    if (inverse == frozenset()) != (expected == predicted):
+        raise ValueError("joint object preimage disagrees with forward prediction")
+    reached, enabled = finite_plan.closure(state, [relation])
+    if enabled != [0] or any(
+        values != {state[k], relation.effects.get(k, state[k])}
+        for k, values in reached.items()
+    ):
+        raise ValueError("singleton closure disagrees with forward prediction")
+    return inverse == frozenset()
+
+
+def bindings_for(context, prompt, command):
     """Ground lexical alternatives using only the command and preceding prompt."""
-    program, index, player = context
+    _, index, player = context
     choices = list(bindings.parse(index, command))
     for choice in choices:
         if choice["actor"] is None:
@@ -110,11 +135,30 @@ def predict(context, prompt, rng, command):
             nearby = [c for c in choices if local(prompt, c["actor"], c[role])]
             if nearby:
                 choices = nearby
-    paths = list(program.predict(prompt.data, choices, rng))
-    for path in paths:
+    return choices
+
+
+def predict(context, prompt, rng, row, counts):
+    """Check each complete alternative independently before scoring the union."""
+    program = context[0]
+    choices = bindings_for(context, prompt, row["command"])
+    paths = []
+    expected = facts(row["observed"])
+    for path, relation in program.branches(prompt.data, choices, rng):
         path["values"] = {
             k: v for k, v in path["values"].items() if prompt.read(k) != v
         }
+        if relation is not None:
+            predicted = {
+                (k, v)
+                for k, v in path["values"].items()
+                if k.startswith(("parent:", "attribute:"))
+            }
+            counts["checked_paths"] += 1
+            counts["inverse_matches"] += verify(
+                relation, prompt, rng, expected, predicted
+            )
+        paths.append(path)
     return paths
 
 
@@ -138,7 +182,7 @@ def audit(args, context, seed, rows):
             memory.data[at] = value
         pair = {
             arm: score(
-                predict(context, memory, before["rng"], row[arm]["command"]),
+                predict(context, memory, before["rng"], row[arm], totals),
                 row[arm],
                 totals,
             )

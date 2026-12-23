@@ -1,6 +1,7 @@
 """Compose one parsed action and its end-of-turn routines on shared SSA state."""
 
 from collections import defaultdict
+from functools import cached_property
 import json
 import subprocess
 
@@ -8,6 +9,7 @@ from tools import (
     action_sites,
     clock_model,
     execute_ir,
+    finite_plan,
     transition_memory,
     victory_slice,
 )
@@ -132,7 +134,17 @@ class Model:
             direction_slots(functions, self.slots, self.verbs[None, "<direction>"])
         )
 
+    @cached_property
+    def aliases(self):
+        """Inventory names grouped by physical byte."""
+        return transition_memory.aliases(self.fields)
+
     def predict(self, prompt, choices, rng=None):
+        """Project each parser alternative onto its named fields."""
+        for path, _ in self.branches(prompt, choices, rng):
+            yield path
+
+    def branches(self, prompt, choices, rng=None):
         """Return branch-specific effects for each lexical binding and action."""
         seen = set()
         for c in choices:
@@ -141,11 +153,99 @@ class Model:
                 key = (c["actor"], args)
                 if key not in seen:
                     seen.add(key)
-                    yield self.execute(prompt, c["actor"], args, rng)
+                    yield self.specialize(prompt, c["actor"], args, rng)
 
     def execute(self, prompt, actor, args, rng=None):
         """Specialize the dispatcher and resume the parser after its object loop."""
-        memory = transition_memory.Memory(prompt, self.fields)
+        path, _ = self.specialize(prompt, actor, args, rng)
+        return path
+
+    def specialize(self, prompt, actor, args, rng=None):
+        """Return the diagnostic path and a reusable relation only on completion."""
+        memory = transition_memory.PathMemory(prompt, self.fields)
+        execution, gap = self.dispatch(memory, actor, args, rng)
+        stream = (
+            (rng, execution.rng) if execution.trace.random and gap is None else None
+        )
+        effects = memory.assignments(stream)
+        relation = None
+        if gap is None:
+            params = dict(
+                zip(
+                    ("action", "direct", "indirect", "actor"),
+                    (*args, actor),
+                    strict=True,
+                )
+            )
+            relation = finite_plan.Relation(
+                {
+                    "guards": [(key, [v], True) for key, v in memory.inputs.items()],
+                    "params": [
+                        (key, [v], True) for key, v in params.items() if v is not None
+                    ],
+                    "effects": effects,
+                }
+            )
+            memory = self.apply(relation, prompt, rng, params, memory)
+        return {
+            "actor": actor,
+            "args": args,
+            "gap": gap,
+            "calls": execution.trace.calls,
+            "events": execution.trace.events,
+            "writes": execution.trace.writes,
+            "values": transition_memory.values(memory, self.aliases, effects),
+        }, relation
+
+    def apply(self, relation, prompt, rng, params, expected):
+        """Verify simultaneous assignments reproduce every byte of the SSA path."""
+        state = transition_memory.entry(prompt, rng, relation.guards)
+        effects = relation.forward(state, params)
+        if effects is None:
+            raise ValueError("specialization rejected its source")
+        result = transition_memory.Memory(prompt, self.fields)
+        for address, value in effects.items():
+            if address < transition_memory.RNG:
+                result.data[address] = value
+        if result.data != expected.data:
+            raise ValueError("incomplete SSA effects")
+        return result
+
+    def partition(self, prompt, actor, args, rng, vary):
+        """Cover finite byte domains by splitting only inputs read along each path."""
+        domains = self.byte_domains(prompt, vary)
+        sample = bytearray(prompt)
+        pending = [{}]
+        while pending:
+            fixed = pending.pop()
+            for at, values in domains.items():
+                sample[at] = fixed.get(at, values[0])
+            path, relation = self.specialize(sample, actor, args, rng)
+            if relation is None:
+                raise NotImplementedError(path["gap"])
+            for at in relation.guards:
+                if at in domains and at not in fixed:
+                    for value in domains[at][1:]:
+                        pending.append({**fixed, at: value})
+                    fixed[at] = sample[at]
+            yield relation
+
+    @staticmethod
+    def byte_domains(prompt, vary):
+        """Check finite domains against the writable region of a fixed story."""
+        limit = int.from_bytes(prompt[14:16], "big")
+        domains = {k: tuple(dict.fromkeys(v)) for k, v in vary.items()}
+        for at, values in domains.items():
+            if (
+                not 64 <= at < limit
+                or not values
+                or any(not 0 <= v < 256 for v in values)
+            ):
+                raise ValueError(f"invalid dynamic byte domain at {at}")
+        return domains
+
+    def dispatch(self, memory, actor, args, rng):
+        """Run the action and clock through a single shared memory interface."""
         execution = execute_ir.Execution(self.program, memory)
         execution.clock = self.resume[2]
         execution.rng = list(rng) if rng is not None else None
@@ -163,15 +263,7 @@ class Model:
             )
         except (NotImplementedError, RecursionError) as exc:
             gap = str(exc)
-        return {
-            "actor": actor,
-            "args": args,
-            "gap": gap,
-            "calls": execution.trace.calls,
-            "events": execution.trace.events,
-            "writes": execution.trace.writes,
-            "values": {key: memory.read(key) for key in sorted(memory.changed)},
-        }
+        return execution, gap
 
     def bind(self, memory, actor, args):
         """Set inferred parser slots before the single-action call."""

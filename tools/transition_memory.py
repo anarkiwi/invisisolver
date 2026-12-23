@@ -130,3 +130,56 @@ class Memory:
             self._move(*args)
         else:
             raise NotImplementedError(op)
+
+
+RNG = 1 << 16
+
+
+class PathMemory(Memory):
+    """Track entry reads and final assignments in the same physical namespace."""
+
+    def __init__(self, data, fields):
+        self.inputs = {}
+        self.stores = set()
+        super().__init__(data, fields)
+
+    def _read(self, address, width=1):
+        value = super()._read(address, width)
+        for at in range(address, address + width):
+            if at not in self.stores:
+                self.inputs.setdefault(at, self.data[at])
+        return value
+
+    def _write(self, address, width, value):
+        super()._write(address, width, value)
+        self.stores.update(range(address, address + width))
+
+    def assignments(self, stream):
+        """Keep blind stores even when the representative already held that value."""
+        result = {at: self.data[at] for at in sorted(self.stores)}
+        if stream:
+            before, after = stream
+            self.inputs.update(enumerate(before, RNG))
+            result.update(enumerate(after, RNG))
+        return result
+
+
+def aliases(fields):
+    """Resolve overlapping field names for each physical write."""
+    result = {}
+    for key, field in fields.items():
+        start = field["address"]
+        for address in range(start, start + field["width"]):
+            result.setdefault(address, []).append(key)
+    return result
+
+
+def values(memory, index, writes):
+    """Read named fields from the post-state, including raw table aliases."""
+    keys = {key for address in writes for key in index.get(address, ())}
+    return {key: memory.read(key) for key in sorted(keys)}
+
+
+def entry(data, rng, keys):
+    """Select physical inputs, with the random stream after the V3 address space."""
+    return {k: data[k] if k < RNG else rng[k - RNG] for k in keys}

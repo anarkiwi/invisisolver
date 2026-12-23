@@ -66,3 +66,35 @@ Planetfall reaches the three repair flags in seven abstract steps. Two steps inc
 Zork I stops before regression. The score update adds a helper argument at PC 39025. The assignment projection leaves the score at zero, so the 350-point predicate cannot enable the unlock. The terminal slice stops at a room callback argument.
 
 Suspended reaches the two reset flags in six abstract steps. Every step has gaps, including the code comparisons. Neither witness supplies a complete command schedule to the [native planner](regression.md). No autonomous win was verified. The [concrete composition audit](composition.md) provides a reference for recovering missing call context.
+
+## Relation semantics
+
+`tools.finite_plan.Relation` serves the static audit, regression, closure and [complete command paths](composition.md#shared-transition-queries). Each variable has a conjunctive membership or exclusion test. Repeated tests intersect. Grammar action alternatives constrain the same parameter as handler tests. All assignments occur simultaneously and unspecified fields persist.
+
+* `forward(state, params)` returns the sparse writes on success. A missing input fails even a negative predicate. Omitted parameters are existential.
+* `preimage(goals, domains, params)` rejects conflicting writes, retains unwritten goals and intersects the result with the guards. An empty conjunction admits the whole supplied input domain. A return value of `None` admits no predecessor.
+* `closure(initial, rules)` applies those same normalized tests as values become available. The result is a per-field relaxation. A joint goal still needs regression because closure can combine values from different histories.
+
+### Where information is lost
+
+| Boundary | Retained | Lost or assumed |
+| --- | --- | --- |
+| SSA to static prefixes | Dominating guards and resolved assignments | Computed updates, helper context, path alternatives, aliases and later writes |
+| Grammar to grounded effects | Unary binding and source room tests | Full parser scope, arbitrary actor selection, multi-object joins and scheduled dispatch |
+| SSA to completed command relations | Correlated calls, random state, linked lists, table aliases and final byte writes | Unexamined input domains, parser behavior before dispatch and unsupported paths |
+| Projection onto named object deltas | Parent and flag changes | Other persistent state and idempotent writes |
+| Relations to factored closure | Possible values per field | Correlations across fields and histories |
+
+The static compiler still emits approximations. Normalizing a prefix cannot reconstruct an omitted helper call. Physical command relations can enter the same search directly. Keep physical addresses separate from named field keys. The bounded [Z3 routine queries](relations.md) and native whole-VM replay retain their own execution semantics. The finite checks do not establish equivalence with those engines.
+
+### Hand operator preconditions
+
+`joint_enabled` requires a single producer of all recorded effects, a predecessor in the inferred domains consistent with the hand operator's entry values and locations, and a successful forward check. It allows extra effects and existential command parameters. Delayed arrivals can describe a different instant from the first change. This is a test of representability as one assignment. `outside_location` counts single-producer candidates with at least one absent location. The audit repeats both measurements with closure initialized at the first input prompt in `seeds[].boot_hand`. No player command is executed for this comparison.
+
+| Story | Single producer | Outside location before / after boot | Jointly enabled before / after boot |
+| --- | ---: | ---: | ---: |
+| Planetfall | 195 | 191 / 191 | 3 / 3 |
+| Zork I | 236 | 236 / 185 | 0 / 46 |
+| Suspended per seed | 6 | 6 / 6 | 0 / 0 |
+
+Initialization accounts for some missing Zork I locations. Planetfall and Suspended still lack the movement and actor transitions required to reach most hand entry states. The discrepancy arises before the planner orders the subgoals.

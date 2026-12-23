@@ -22,7 +22,8 @@ def _inputs(tmp_path):
     compiled = {
         "story_sha256": digest,
         "enabled": [0, 2, 3],
-        "initial": {"parent:333": 6, "attribute:333:0": 0},
+        "domains": {"parent:333": [6, 7], "attribute:333:0": [0, 1]},
+        "initial": {"global:1": 0, "parent:333": 6, "attribute:333:0": 0},
         "forms": [
             {"action": 4, "routine": 8, "templates": [{"template": "go <direct>"}]}
         ],
@@ -51,12 +52,12 @@ def _inputs(tmp_path):
             }
         },
     }
-    flag = {"object": 333, "field": 0, "mask": 128, "after": 128}
+    flag = {"object": 333, "field": 0, "mask": 128, "before": 0, "after": 128}
     hand = {
         "story": list(data[2:4] + data[18:24] + data[28:30]),
         "rules": [
             {"changes": [flag], "arrival": [333, 9]},
-            {"changes": [flag], "arrival": None},
+            {"changes": [flag], "locations": [[333, 6]], "arrival": None},
         ],
     }
     paths = [tmp_path / name for name in ("compiled", "frozen", "hand")]
@@ -75,6 +76,8 @@ def test_prompt(tmp_path, capsys):
     assert report["hand"]["all_covered"] == 2
     assert report["hand"]["single_producer"] == 1
     assert report["hand"]["unbound"] == 1
+    assert report["hand"]["joint_enabled"] == 1
+    assert report["seeds"]["1"]["boot_hand"]["reachable"] == 3
     totals = report["seeds"]["1"]["counts"]
     assert totals["main"]["object_tp"] == 1
     assert totals["main"]["object_fp"] == 1
@@ -87,7 +90,7 @@ def test_prompt(tmp_path, capsys):
 def test_alignment():
     """A missing negative guard or inconsistent pre-state cannot pass silently."""
     assert not finite_audit.matches([["actor", [1], False]], {})
-    index = finite_audit.Index({"rules": [], "forms": [], "enabled": []})
+    index = finite_audit.Index({"rules": [], "forms": [], "enabled": [], "domains": {}})
     row = {"alternatives": [], "observed": [], "deltas": [["global:0", 2, 1]]}
     with pytest.raises(ValueError, match="misaligned"):
         finite_audit.audit(index, {}, [{"main": row, "fork": row}], 1)

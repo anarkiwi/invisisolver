@@ -11,6 +11,7 @@ from tools import (
     dispatch,
     execute_ir,
     fidelity,
+    finite_plan,
     panel,
     repair_study,
     transition_memory,
@@ -46,6 +47,7 @@ def test_bedistor():
 
     assert not attempt().get("global:55")
     prompt.store("remove", [71])
+    check_partition(model, prompt, boot["rng"])
     values = attempt()
     assert values["global:55"] == values["attribute:84:16"] == 1
     assert values["parent:84"] == 176
@@ -99,3 +101,56 @@ def test_indirect():
         compose.Program({}, (SOLVER, STORY, "wrong"))[23312].continuation(0)
     with pytest.raises(NotImplementedError, match="opaque"):
         execute_ir.Execution(compose.Program({}, None), None).call(23312, [])
+
+
+def check_partition(model, prompt, rng):
+    """Vary two flags sharing a byte and an overwritten parser byte."""
+    fields = prompt.fields
+    cube = fields["attribute:176:11"]
+    damage = fields["attribute:176:14"]["mask"]
+    at = cube["address"]
+    original = prompt.data[at]
+    variants = [
+        original ^ mask for mask in [0, cube["mask"], damage, damage | cube["mask"]]
+    ]
+    args = (21, 84, 176)
+    ignored = fields["global:123"]["address"]
+    rules = list(
+        model.partition(prompt.data, 52, args, rng, {at: variants, ignored: range(256)})
+    )
+    assert len(rules) == 4
+    assert all(ignored not in r.guards for r in rules)
+    check_repair_query(rules, prompt, rng, at, variants)
+    with pytest.raises(ValueError, match="invalid dynamic"):
+        list(model.partition(prompt.data, 52, args, rng, {0: [1]}))
+
+
+def check_repair_query(rules, prompt, rng, at, variants):
+    """Forward execution, regression and closure must agree on the repair."""
+    keys = set().union(*(r.guards.keys() | r.effects.keys() for r in rules))
+    state = transition_memory.entry(prompt.data, rng, keys)
+    flag = prompt.fields["global:55"]["address"] + 1
+    goal = {flag: 1, prompt.fields["parent:84"]["address"]: 176}
+    domains = {k: frozenset([v]) for k, v in state.items()}
+    domains[at] = frozenset(variants)
+    pre = [r.preimage([(k, {v}) for k, v in goal.items()], domains) for r in rules]
+    assert [dict(p) for p in pre if p is not None] == [{at: {variants[0]}}]
+    for value in variants:
+        state[at] = value
+        effects = [e for r in rules if (e := r.forward(state)) is not None]
+        assert len(effects) == 1
+        assert ((state | effects[0])[flag] == 1) == (value == variants[0])
+        assert solvable(state, rules, goal) == (value == variants[0])
+
+
+def solvable(state, rules, goal):
+    """Check the joint goal through the standard closure and search APIs."""
+    reached, enabled = finite_plan.closure(state, rules)
+    report = {
+        "initial": state,
+        "rules": rules,
+        "domains": reached,
+        "enabled": enabled,
+    }
+    plan = finite_plan.search(report, goal, 10)
+    return plan["status"] == "witness"
