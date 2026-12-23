@@ -13,6 +13,7 @@ Start with the [build and fixture setup](../README.md#build-and-run). Commands a
 | Which handlers can establish a success condition? | [Backward victory slices](victory-slice.md) | Output guards, producer alternatives and unresolved selectors |
 | Can the model predict and invert VM changes? | [Transition fidelity](fidelity.md) | Prompt deltas, isolated alternatives and effect provenance |
 | Can one action explain dependent effects? | [Command composition](composition.md) | Dispatcher paths, callback sites and isolated alternatives |
+| Which joint goals follow from static assignments? | [Finite domains](finite.md) | Story-only compilation, closure, regression and coverage |
 | Which hand-written effects follow from the story? | [Action model](actions.md) | Grammar bindings, guarded writes, callback redirects and class replacement |
 | Can the planner recover commands after their ordering constraints disappear? | [Operator erasure](erasure.md) | Joint, class and individual losses with no bypass edges |
 | Which missing actions can be reconstructed? | [Single-operator ablation](operators.md) | Lost wins, verified repairs and unresolved predicates |

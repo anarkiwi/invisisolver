@@ -190,16 +190,16 @@ class Slice:
             ],
         }
 
-    def trace(self, output):
+    def trace(self, output, operation="output"):
         """Close over exact producers to a fixed point, preserving cycles."""
         start = [
             f"{owner}:{output}"
             for owner, fn in self.functions.items()
             for e in fn["effects"]
-            if e["pc"] == output and e["op"] == "output"
+            if e["pc"] == output and e["op"] == operation
         ]
         if len(start) != 1:
-            raise ValueError("expected one lifted output instruction")
+            raise ValueError(f"expected one lifted {operation} instruction")
         pending = deque(start)
         graph = {}
         while pending:
