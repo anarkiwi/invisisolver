@@ -2,11 +2,10 @@
 
 import json
 import subprocess
-from contextlib import closing
 from pathlib import Path
 
 import pytest
-from stoneburner.ledger import Ledger
+from stoneburner import Ledger
 
 from tools import study
 
@@ -32,8 +31,7 @@ def test_development(tmp_path, capsys, monkeypatch):
     assert len(first["nominations"]) == 1
     best = first["nominations"][0]
     assert best.endswith("/globals")
-    ledger = Ledger(tmp_path / "1/study.sqlite")
-    with closing(ledger.db):
+    with Ledger(tmp_path / "1/study.sqlite") as ledger:
         result = ledger.explain(first["study"], best, coordinate=("switches", "solved"))
         assert result["row"]["delta"] == 1
         length = ledger.explain(first["study"], best, coordinate=("switches", "length"))
@@ -100,8 +98,7 @@ def test_failure(tmp_path):
             ]
         )
     comparison = json.loads((out / "globals/comparison.json").read_bytes())
-    ledger = Ledger(out / "study.sqlite")
-    with closing(ledger.db):
+    with Ledger(out / "study.sqlite") as ledger:
         summary = ledger.show(comparison["study"])
         assert summary["arms"][comparison["candidate"]]["decision"] == "invalid"
         assert summary["spent"] == 1
@@ -160,8 +157,7 @@ def test_confirm(tmp_path, capsys):
     result = json.loads(capsys.readouterr().out)
     assert result["arm"] == nominee
     assert result["outcome"] == "recommend"
-    ledger = Ledger(tmp_path / "dev/study.sqlite")
-    with closing(ledger.db):
+    with Ledger(tmp_path / "dev/study.sqlite") as ledger:
         assert ledger.current()[1].endswith("/edges")
         with pytest.raises(ValueError, match="no unused confirmation lock"):
             ledger.confirm(tmp_path / "sealed/globals")
@@ -236,8 +232,7 @@ def test_victory_triage(tmp_path, capsys):
     (arm,) = summary["arms"]
     assert summary["arms"][arm]["decision"] == "retain"
     assert not summary["nominations"]
-    ledger = Ledger(out / "study.sqlite")
-    with closing(ledger.db):
+    with Ledger(out / "study.sqlite") as ledger:
         result = ledger.explain(summary["study"], arm, coordinate=("barrow", "rooms"))
         assert result["row"]["delta"] > 0
         assert (
@@ -284,8 +279,7 @@ def test_directed_repair(tmp_path, capsys):
     assert report["parent"] == parent
     assert report["progress"] and not report["unresolved"]
     assert report["restored"] == ["clock", "signal", "switches"]
-    ledger = Ledger(out / "study.sqlite")
-    with closing(ledger.db):
+    with Ledger(out / "study.sqlite") as ledger:
         lease = ledger.history(final["study"])[1]["proposal"]
         assert lease["source"] == "repair"
         assert lease["targets"] == report["restored"]
@@ -488,8 +482,7 @@ def test_assistance(assisted, tmp_path, capsys):
     assert summary["arms"][winner]["gains"] == [["leaflet", "solved"]]
     assert summary["arms"][winner]["gates"] == {"unassisted": "untested"}
     assert summary["planner"][summary["baseline"]]["achieved"] == {"leaflet": 1}
-    ledger = Ledger(out / "study.sqlite")
-    with closing(ledger.db):
+    with Ledger(out / "study.sqlite") as ledger:
         evidence = ledger.explain(
             summary["study"], winner, coordinate=("leaflet", "achieved")
         )
@@ -553,3 +546,26 @@ def test_ir_coverage(planner_suite, tmp_path):
     assert stats["leaflet"]["lifted"] > 0
     assert stats["leaflet"]["replay"]["verified"] > 0
     assert stats["leaflet"]["replay"]["mismatches"] == 0
+
+
+def test_retry(tmp_path, monkeypatch, capsys):
+    """A retry preserves its failed bundle and exhausts the dispatch allowance."""
+    out = tmp_path / "retry"
+    args = [str(out), "tests/study.json", "edges", "globals", "all"]
+
+    def unavailable(*_args):
+        raise OSError("worker unavailable")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(study, "measure", unavailable)
+        with pytest.raises(OSError, match="worker unavailable"):
+            study.main(args)
+    study.main([*args, "--resume"])
+    final = json.loads(capsys.readouterr().out)
+    assert final["spent"] == 2
+    (arm,) = final["arms"]
+    assert arm.endswith("/all")
+    assert final["arms"][arm]["decision"] != "invalid"
+    assert json.loads((out / "all/comparison.json").read_bytes())["status"] == "invalid"
+    (retry,) = out.glob("all-*/comparison.json")
+    assert json.loads(retry.read_bytes())["status"] == "complete"

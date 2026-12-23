@@ -6,16 +6,22 @@ import os
 import re
 import subprocess
 from collections import defaultdict
-from contextlib import closing
 from functools import partial
 from importlib.metadata import version
 from pathlib import Path
 from statistics import fmean
-from tempfile import NamedTemporaryFile
+from tempfile import NamedTemporaryFile, mkdtemp
 
-from stoneburner import Repairs, bundle, exact_bundle
-from stoneburner.contract import decode, digest, encode
-from stoneburner.ledger import Ledger
+from stoneburner import (
+    Ledger,
+    bundle,
+    decode,
+    digest,
+    encode,
+    exact_bundle,
+    exact_plan,
+    pair_rows,
+)
 from tqdm import tqdm
 
 PLANNERS = {"symbolic", "causal", "subgoals", "semantic", "temporal"}
@@ -86,18 +92,30 @@ def study_protocol(args, cases, build, reference):
             adapter = "assistance/v1"
             diagnostics["achieved"] = "max"
     roles.update(dict.fromkeys(diagnostics, "diagnostic"))
-    local = {"solved": "diagnostic", "states": "diagnostic"}
+    local = {c["name"] for c in cases if c.get("kind") == "local"}
+    metrics = {"solved": "max", **diagnostics}
+    paired = None
+    if len(local) < len(cases):
+        metrics.update(length="min", executed="min")
+        paired = {"length": "solved", "executed": "solved"}
+    spec = exact_plan(
+        [c["name"] for c in cases],
+        metrics,
+        roles={k: roles[k] for k in metrics},
+        paired=paired,
+        censored=bool(paired),
+    )
     coordinates = [
-        {"group": case["name"], "key": key, "role": role}
-        for case in cases
-        for key, role in (local if case.get("kind") == "local" else roles).items()
+        dict(row, role="diagnostic") if row["group"] in local else row
+        for row in spec["coordinates"]
+        if row["group"] not in local or row["key"] in ("solved", "states")
     ]
     rules = {
         "evaluator": build,
         "baseline": reference,
         "adapter": adapter,
         "pystoneburner": version("pystoneburner"),
-        "stoneburner_exact_v1": {"solved": "max", **diagnostics},
+        **spec["protocol"],
     }
     if getattr(args, "ir_coverage", False):
         if adapter != "planner/v1":
@@ -105,14 +123,10 @@ def study_protocol(args, cases, build, reference):
         rules["ir_coverage"] = "setup-and-solution/v1"
     if victory or planner:
         rules["rayon_threads"] = 2
-    if any(c.get("kind") != "local" for c in cases):
-        rules["stoneburner_exact_v1"].update(length="min", executed="min")
-        rules["stoneburner_censored_v1"] = True
-        rules["stoneburner_paired_v1"] = {"length": "solved", "executed": "solved"}
-    gates = ["replay"]
+    spec["gates"] = ["replay"]
     if adapter == "assistance/v1":
-        gates.append("unassisted")
-    return {"protocol": rules, "coordinates": coordinates, "gates": gates}
+        spec["gates"].append("unassisted")
+    return {"protocol": rules, "coordinates": coordinates, "gates": spec["gates"]}
 
 
 def freeze(args):
@@ -315,7 +329,7 @@ ADAPTERS = {
 
 def export(directory, plan, policies, report):
     """Attach only the relevant native witnesses to each exact comparison."""
-    scoring, witnesses = ADAPTERS[plan["protocol"]["adapter"]]
+    adapter = ADAPTERS[plan["protocol"]["adapter"]]
 
     measurements = {}
     pointers = {}
@@ -325,17 +339,16 @@ def export(directory, plan, policies, report):
         name = case["name"]
         if case != row["case"]:
             raise ValueError(f"case mismatch for {name}")
-        paired = [
-            scoring(case, plan["stories"][name], policy, row[side])
+        before, after = (
+            adapter[0](case, plan["stories"][name], policy, row[side])
             for side, policy in zip(("leader", "candidate"), policies, strict=True)
-        ]
-        measurements[name] = {}
-        for key in paired[0]:
-            measurements[name][key] = [arm[key] for arm in paired]
+        )
+        measurements.update(pair_rows({name: before}, {name: after}, before))
+        for key in before:
             pointers[name, key] = [
                 f"/native/cases/{index}/{side}/{field}"
                 for side in ("leader", "candidate")
-                for field in witnesses.get(key, ("search", "score"))
+                for field in adapter[1].get(key, ("search", "score"))
             ]
     gates = [{"key": "replay", "verdict": "pass"}]
     if plan["repairs"] or "fixtures" in plan:
@@ -421,6 +434,8 @@ def evaluate(args, plan, candidate, record, proposal=None):
     """Pair measurements by frozen case before handing them to Stoneburner."""
     policies = (plan["policies"][0], candidate)
     directory = args.output / candidate
+    if directory.exists():
+        directory = Path(mkdtemp(prefix=f"{candidate}-", dir=args.output))
     suite = args.output / "suite.json"
     protocol = plan["protocol"]
     try:
@@ -467,9 +482,8 @@ def evaluate(args, plan, candidate, record, proposal=None):
     return record(directory)
 
 
-def observe(book, ledger, study, plan, proposal):
-    """Reconstruct paired solve outcomes from digest-checked ledger evidence."""
-    evidence = ledger.explain(study, proposal["arm"], gate="replay")["witnesses"]
+def replay_population(stories, proposal, evidence):
+    """Project verified comparisons onto paired story-clustered solves."""
     if evidence["/native/proposal"] != proposal:
         raise ValueError("repair proposal differs from its lease")
     pairs = evidence["/measurements"]
@@ -477,35 +491,33 @@ def observe(book, ledger, study, plan, proposal):
     def population(side):
         return [
             (name, story, bool(pairs[name]["solved"][side]))
-            for name, story in plan["stories"].items()
+            for name, story in stories.items()
         ]
 
-    if book is None:
-        book = Repairs(ledger.current()[1], population(0))
-    book.observe(proposal, population(1))
-    return book
+    return population(0), population(1)
 
 
-def proposals(plan, attempted, book):
+def proposals(plan, state):
     """Offer a directed child only for observed losses of its declared parent."""
+    book = state.book
     build = plan["protocol"]["evaluator"]
     children = {child for _, child in plan["repairs"]}
     if book is not None:
         options = []
         for parent, child in plan["repairs"]:
             arm, base = f"{build}/{child}", f"{build}/{parent}"
-            if arm not in attempted and base in book.history:
+            if arm not in state.used and base in book.history:
                 lost = book.history[base]["baseline"]["lost"]
                 if lost:
                     options.append((arm, base, child, lost))
-        selection = book.plan(options, remaining=plan["budget"] - len(attempted))
+        selection = book.plan(options, remaining=state.remaining)
         if "proposal" in selection:
             choice = selection["proposal"]
             return [{**choice, "policy": choice["intervention"]}]
     return [
         {"arm": f"{build}/{policy}", "source": "explore", "policy": policy}
         for policy in plan["policies"][1:]
-        if f"{build}/{policy}" not in attempted and policy not in children
+        if f"{build}/{policy}" not in state.used and policy not in children
     ]
 
 
@@ -554,16 +566,16 @@ def planner_summary(plan, measurements, side):
 
 def develop(args, plan, ledger, study):
     """Resume reservations and directed repair history from the ledger."""
-    attempted = set()
-    book = None
-    for entry in ledger.history(study):
-        proposal = entry["proposal"]
-        attempted.add(proposal["arm"])
-        if plan["repairs"] and entry["state"] not in {"invalid", "expired", "active"}:
-            book = observe(book, ledger, study, plan, proposal)
-    remaining = plan["budget"] - len(attempted)
-    for _ in tqdm(range(min(args.limit or remaining, remaining)), unit="policy"):
-        lease = ledger.ask(study, proposals(plan, attempted, book))
+    state = (
+        ledger.resume(
+            study, gate="replay", population=partial(replay_population, plan["stories"])
+        )
+        if plan["repairs"]
+        else ledger.resume(study)
+    )
+    limit = min(args.limit or state.remaining, state.remaining)
+    for _ in tqdm(range(limit), unit="policy"):
+        lease = ledger.ask(study, proposals(plan, state), revision=state.revision)
         if lease is None:
             break
         proposal = lease["proposal"]
@@ -574,12 +586,16 @@ def develop(args, plan, ledger, study):
             partial(ledger.ingest, token=lease["token"]),
             proposal,
         )
-        attempted.add(proposal["arm"])
+        state.used.add(proposal["arm"])
+        state.remaining -= 1
         if plan["repairs"]:
-            book = observe(book, ledger, study, plan, proposal)
+            row = ledger.explain(
+                study, proposal["arm"], gate="replay", revision=state.revision
+            )
+            state.observe(proposal, row["witnesses"])
     result = ledger.show(study)
-    if book is not None:
-        result["repairs"] = book.history
+    if state.book is not None:
+        result["repairs"] = state.book.history
     if "fixtures" in plan:
         summaries = result["planner"] = {}
         for arm, decision in result["arms"].items():
@@ -613,9 +629,8 @@ def run(args):
         out.mkdir(mode=0o700, parents=True)
         manifest.write_bytes(encode(plan))
         suite.write_bytes(encode(plan["cases"]))
-    ledger = Ledger(database)
     baseline, challenger = identities(plan, args.policies[:2])
-    with closing(ledger.db):
+    with Ledger(database) as ledger:
         if args.resume or args.confirm_from:
             study = digest((root / "plan.json").read_bytes())
             ledger.plan(study)

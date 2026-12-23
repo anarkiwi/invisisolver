@@ -11,7 +11,7 @@ python tools/study.py target/dev tests/study.json exact world-globals world --pr
 python tools/study.py target/navigation tests/study-stories.json exact world-globals world --protect-work >target/navigation.json
 ```
 
-The first policy is the baseline. Stoneburner schedules the remaining pool with one reserved attempt per policy. Omit `--limit` to run the entire pool. Use `--resume` with the original arguments to dispatch previously unreserved candidates. Failed and interrupted attempts consume their reservation. Inspect them with `stoneburner --db target/dev/study.sqlite history "$study"` after reading the study ID below.
+The first policy is the baseline. Stoneburner schedules the remaining pool with a total attempt budget equal to the number of challengers. Omit `--limit` to run the entire pool. Use `--resume` with the original arguments to dispatch eligible candidates. Failed and expired attempts consume budget. The ledger can retry an arm while budget remains. A retry keeps existing evidence and writes a fresh directory with the policy name as its prefix. Inspect them with `stoneburner --db target/dev/study.sqlite history "$study"` after reading the study ID below.
 
 The runner checks the saved manifest, suite, framework version, executable, story digests and ledger before resuming. Start a fresh study for changed inputs or older archive-based plans. Each run writes a development ledger, frozen plan, suite and per-policy bundles with the complete native [paired study](peers.md) reports. Keep the binary and inputs unchanged during a run. Arm IDs include the executable SHA-256. Cases sharing a story digest count as one sampling unit. A rebuild can change a digest without adding independent evidence.
 
@@ -20,7 +20,7 @@ See [hand-pruned IR studies](ir-panel.md) for the three development games, opera
 
 ## Direct a repair
 
-Stoneburner can schedule a candidate to recover cases lost by another candidate. List each parent before its child. For example, compare both world projections against exact search.
+Stoneburner 0.5.0 can schedule a candidate to recover cases lost by another candidate. List each parent before its child. For example, compare both world projections against exact search.
 
 ```sh
 python tools/study.py target/repair tests/study.json exact world world-globals \
