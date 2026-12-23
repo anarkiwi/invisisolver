@@ -212,6 +212,18 @@ def evaluator(args, game, full, tasks):
     return evaluate
 
 
+def panel_tasks(game, full, after):
+    """Use the verified goal and original trial count for every release seed."""
+    tasks = {}
+    for seed in repair_study.seeds(game):
+        row = after[f"seed-{seed}"]
+        if not row["solved"]:
+            raise ValueError("unverified panel solve")
+        goal = row["diagnostics"]["goal"] if game == suspended.DIGEST else full["goal"]
+        tasks[seed] = [goal, row["executed"]]
+    return tasks
+
+
 def experiment(args):
     """Freeze every removal and each intact schedule's trial count before execution."""
     frozen = repair_study.inputs(args, objects=args.objects)
@@ -222,13 +234,7 @@ def experiment(args):
     if not rules or [r["id"] for r in rules] != list(range(len(rules))):
         raise ValueError("expected dense ordered rule IDs")
     after = json.loads(args.evidence.read_bytes())["native"]["after"]
-    tasks = {}
-    for seed in repair_study.seeds(game):
-        row = after[f"seed-{seed}"]
-        if not row["solved"]:
-            raise ValueError("unverified panel solve")
-        goal = row["diagnostics"]["goal"] if game == suspended.DIGEST else full["goal"]
-        tasks[seed] = [goal, row["executed"]]
+    tasks = panel_tasks(game, full, after)
     frozen["tasks"] = {str(seed): task for seed, task in tasks.items()}
     cases = {f"s{seed}-r{i}": [seed, i] for seed in tasks for i in range(len(rules))}
     return ablation.run_cases(
@@ -266,15 +272,21 @@ def summary(out, result):
     }
 
 
-def main(argv=None):
-    """Read one release's panel model and independently verified seed evidence."""
-    parser = argparse.ArgumentParser(description=__doc__)
+def panel_parser(description):
+    """Common inputs for operator and action class comparisons."""
+    parser = argparse.ArgumentParser(description=description)
     for key in ("out", "story", "model", "evidence"):
         parser.add_argument(key, type=Path)
     parser.add_argument(
         "--solver", type=Path, default=Path("target/release/invisisolver")
     )
     parser.add_argument("--vm", type=Path, default=Path("/usr/games/dfrotz"))
+    return parser
+
+
+def main(argv=None):
+    """Read one release's panel model and independently verified seed evidence."""
+    parser = panel_parser(__doc__)
     parser.add_argument(
         "--objects",
         action="store_true",
