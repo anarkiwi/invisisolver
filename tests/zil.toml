@@ -1,0 +1,41 @@
+[fixtures.zork1]
+sha256 = "5cadef1f1c703711de10da56ba2c47e091b359ee7b18855d5b4267081772f285"
+filename = "zork1-r119.zip"
+sources = [
+    "https://eblong.com/infocom/sources/zork1-r119.zip",
+]
+
+[fixtures.planetfall]
+sha256 = "c5d5d74ad83429fe1e0995f33588d4b83183edf2ee10c0eb66ebb206850e686a"
+filename = "planetfall-r39.zip"
+sources = [
+    "https://eblong.com/infocom/sources/planetfall-r39.zip",
+]
+
+[fixtures.suspended]
+sha256 = "f631c61657e1322437f7534e469c49ba1d8124839949beea77b069c8842b76e9"
+filename = "suspended-rlater.zip"
+sources = [
+    "https://eblong.com/infocom/sources/suspended-rlater.zip",
+]
+
+[fixtures.suspended_mac]
+sha256 = "e0ebddaf926ad64e7b2c56efe48976b48929121d47e59ea31c0b4e3a324f4833"
+filename = "suspended-mac-r8.zip"
+sources = [
+    "https://eblong.com/infocom/sources/suspended-mac-r8.zip",
+]
+
+[fixtures.witness]
+sha256 = "2f36963714b5c85148b70f51ab83c98389a6c5eae0bf784e92af688ebda82669"
+filename = "witness-r23.zip"
+sources = [
+    "https://eblong.com/infocom/sources/witness-r23.zip",
+]
+
+[fixtures.hollywoodhijinx]
+sha256 = "d392fe06588794228def740c06185153d758f43f3b058cc62446a75e93c2d6f6"
+filename = "hollywoodhijinx-r37.zip"
+sources = [
+    "https://eblong.com/infocom/sources/hollywoodhijinx-r37.zip",
+]

@@ -147,3 +147,5 @@ a callback can stop running, and other prerequisites may still fail. The VM
 checks each transition. The ordinary broader search passes remain available
 when this pass exhausts its proposals within budget. The model does not cover
 arbitrary timers, multiple coordinated actors or all possible schedules.
+
+See [ZIL source audits](zil.md) for fixture-based checks of state changes and guards.
