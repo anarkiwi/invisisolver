@@ -10,6 +10,7 @@ mod plan;
 struct Game {
     vm: Vm,
     commands: Vec<String>,
+    guide_steps: Vec<(usize, usize, u16, u16)>,
     text: String,
     trace: bool,
     ended: bool,
@@ -70,6 +71,8 @@ impl Game {
     fn restore(&mut self, save: (State, usize, String, bool, bool)) {
         self.vm.resume_prompt(&save.0);
         self.commands.truncate(save.1);
+        self.guide_steps
+            .truncate(self.guide_steps.partition_point(|step| step.0 < save.1));
         self.text = save.2;
         self.ended = save.3;
         self.hit = save.4;
@@ -233,6 +236,7 @@ pub fn run(story: &[u8], name: &str, args: &[String]) -> Result<()> {
     let mut g = Game {
         vm,
         commands: vec![],
+        guide_steps: vec![],
         text: String::new(),
         trace: std::env::var_os("INVISISOLVER_TRACE").is_some(),
         ended: false,
@@ -291,6 +295,7 @@ pub fn run(story: &[u8], name: &str, args: &[String]) -> Result<()> {
     let mut report = json!({
         "game":name,"seed":seed,"solved":true,"score":score,
         "rank":(max==0).then_some(1),"commands":g.commands,"probes":g.probes,
+        "guide_steps":g.guide_steps,
         "story_sha256":digest,"guide_sha256":hash,"ending_pc":target,
         "plan_stats":stats,"plan_sha256":format!("{:x}",Sha256::digest(source))
     });

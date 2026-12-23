@@ -52,6 +52,9 @@ def freeze(args, cases):
         Path(repair_study.__file__),
         *(p for pair in fixtures.values() for p in pair),
     }
+    if args.plans:
+        files.update(args.plans / f"{game}.json" for game in ENDINGS)
+        files.add(args.plans / "audit.json")
     hashes = {str(p): repair_study.digest(p) for p in files}
     stories = {
         name: hashes[str(fixtures[game][0])] for name, (game, _) in cases.items()
@@ -62,7 +65,7 @@ def freeze(args, cases):
         project="invisisolver",
         scope="development",
         budget=1,
-        policies=["rust", "ir"],
+        policies=["guided", "routes"] if args.plans else ["rust", "ir"],
         units=sorted(set(stories.values())),
         stories=stories,
         gates=["replay"],
@@ -86,13 +89,28 @@ def invoke(command, stdin=None):
     ).stdout
 
 
-def measure(args, plan, solver, case):
+def run_plan(solver, fixtures, case, plans, hashes):
+    """Verify the requested external plan was actually executed."""
+    game, seed = case
+    cmd = [solver, fixtures[0], f"--{game}", fixtures[1], str(seed)]
+    if plans:
+        path = plans / f"{game}.json"
+        cmd.append(f"--plan={path}")
+    row = json.loads(invoke(cmd))
+    if plans and row["plan_sha256"] != hashes[str(path)]:
+        raise ValueError("wrong replacement plan")
+    return row
+
+
+def measure(args, plan, solver, case, candidate=False):
     """Treat rejected reports and failed replays as unsolved with a diagnostic."""
     game, seed = case
     story, guide = inputs(args.target, game)
     hashes = plan["protocol"]["inputs"]
     try:
-        row = json.loads(invoke([solver, story, f"--{game}", guide, str(seed)]))
+        row = run_plan(
+            solver, (story, guide), case, args.plans if candidate else None, hashes
+        )
         commands = row["commands"]
         probes = (
             row["probes"] if game != "planetfall" else row.get("probes", len(commands))
@@ -139,8 +157,8 @@ def compare(args, plan, cases):
 
     def pair(case):
         before, after = (
-            measure(args, plan, solver, case)
-            for solver in (args.baseline_solver, args.solver)
+            measure(args, plan, solver, case, candidate=bool(i))
+            for i, solver in enumerate((args.baseline_solver, args.solver))
         )
         before["identical"] = before["solved"]
         after["identical"] = int(
@@ -234,6 +252,7 @@ def main(argv=None):
     parser.add_argument(
         "--solver", type=Path, default=Path("target/release/invisisolver")
     )
+    parser.add_argument("--plans", type=Path)
     parser.add_argument("--target", type=Path, default=Path("target"))
     parser.add_argument("--vm", type=Path, default=Path("/usr/games/dfrotz"))
     parser.add_argument("--seeds", type=int, default=100)

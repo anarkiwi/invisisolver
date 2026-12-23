@@ -325,8 +325,16 @@ impl<'a> Runner<'a> {
                 Mark(name) => self.env.milestones.push((name, self.game.commands.len())),
                 Command(cmd) => self.issue(cmd)?,
                 Route(start, end) | Guarded(start, end, _) => {
-                    for cmd in &self.guide[*start..*end] {
+                    for index in *start..*end {
+                        let cmd = &self.guide[index];
+                        let room = self.game.room();
                         self.issue(cmd)?;
+                        self.game.guide_steps.push((
+                            self.game.commands.len() - 1,
+                            index,
+                            room,
+                            self.game.room(),
+                        ));
                         if let Guarded(_, _, t) = op
                             && !self.test(t)?
                         {

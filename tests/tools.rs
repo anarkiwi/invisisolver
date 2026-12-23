@@ -778,7 +778,7 @@ fn editable_plan() -> Result<()> {
     steps.insert(
         1,
         json!({"choose":[[
-            {"command":"wait"},
+            {"route":[0,1]},
             {"mark":"discard"},
             {"bind":["state",0]},
             {"label":["COLOR",1,{"1":"discard"}]},
@@ -788,7 +788,15 @@ fn editable_plan() -> Result<()> {
         ]]}),
     );
     let replay = solve(&policy)?;
-    for key in ["commands", "milestones", "colors", "score", "repairs"] {
+    assert!(!original["guide_steps"].as_array().unwrap().is_empty());
+    for key in [
+        "commands",
+        "guide_steps",
+        "milestones",
+        "colors",
+        "score",
+        "repairs",
+    ] {
         assert_eq!(original[key], replay[key]);
     }
     assert_eq!(replay["plan_stats"]["rollbacks"], 1);

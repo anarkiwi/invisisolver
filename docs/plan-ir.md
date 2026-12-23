@@ -70,3 +70,36 @@ jq '{arms,summary,differences}' target/plan-ir/panel.json
 ```
 
 Compare commands and probes for seeds 1 through 100 per story and verify endings independently with dfrotz. Planetfall's old policy reports no separate probe count, so the adapter uses its command count. These development seeds exercise variation within five known solutions. They provide no evidence of transfer to unseen games.
+
+## Recover travel from room properties
+
+The [route experiment](../tools/route_ir.py) asks whether static exits determine the commands between two known rooms in a fixed number of turns. It runs each original plan once on seed 1. The guided report includes `guide_steps` rows of zero-based command index, guide position, room before and room after. Restoring a checkpoint removes discarded rows.
+
+The compiler uses direction words and observed room changes to segment the trace. It splits at gaps in command or guide order and keeps moves without a corresponding static edge as barriers. That distinction matters for Zork I's cellar and Zork II's bank. An exit routine can move the player along an edge absent from the static model, making a different path appear unique.
+
+Within a segment, reconstruction receives only the static graph, start, destination and duration. Each layer counts paths to each room, saturating at two. Parallel directions and paths merging en route preserve ambiguity. A unique path supplies new commands from the binary grammar. The compiler splits guide spans around them, preserving per-command guards. Ambiguous paths, missing edges and overlapping travel spans keep their guide references. Doors and conditional exits can have static destinations even when blocked, so independent replay still matters.
+
+| Story | Guide positions before | Reconstructed | Remaining |
+| --- | ---: | ---: | ---: |
+| Planetfall | 271 | 67 | 204 |
+| Suspended | 66 | 0 | 66 |
+| Zork I | 393 | 102 | 291 |
+| Zork II | 254 | 43 | 211 |
+| Zork III | 225 | 23 | 202 |
+| Total | 1,209 | 235 | 974 |
+
+Of 107 reconstructed segments, 47 span multiple commands and account for 175 positions. The remaining 60 are single steps. Suspended's robot orders fall outside the player-room model. The largest unresolved category is ambiguity, with 86 spans covering 298 movement occurrences. Occurrences can repeat a guide position.
+
+Against revision `5467728`, all five stories on seeds 1–100 retained identical commands, probe counts and independently verified wins. Seed 1 participates in compilation. The other 99 seeds per story test reuse of the same generated plan. The generated plans still depend on the example's timing, boundaries and puzzle order. The embedded plans remain unchanged.
+
+Use a fresh output directory and keep generated plans and evidence private. The study freezes the generated JSON files and endpoint audit, and verifies the plan digest on each candidate run.
+
+```sh
+umask 077
+python -m tools.route_ir target/travel
+jq 'map_values({removed,retained})' target/travel/audit.json
+python -m tools.plan_study target/travel-study \
+  --baseline-solver target/release/invisisolver \
+  --solver target/release/invisisolver --plans target/travel >target/travel-study.json
+jq '{arms,summary,differences}' target/travel-study.json
+```
