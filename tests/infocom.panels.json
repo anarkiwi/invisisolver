@@ -1,0 +1,15 @@
+{
+  "development": ["suspended", "planetfall"],
+  "transfer": ["hollywoodhijinx", "witness"],
+  "reserve": ["ballyhoo", "plunderedhearts"],
+  "groups": {
+    "Blank and Lebling": ["zork2", "zork3", "deadline", "starcross", "enchanter", "suspect", "spellbreaker", "lurkinghorror"],
+    "Berlyn and collaborators": ["suspended", "infidel", "cutthroats"],
+    "Meretzky and collaborators": ["planetfall", "stationfall", "sorcerer", "hitchhiker", "leathergoddesses"],
+    "Moriarty": ["wishbringer"],
+    "Galley and Lawrence": ["witness", "seastalker", "moonmist"],
+    "Anderson and Cyr-Jones": ["hollywoodhijinx"],
+    "O'Neill": ["ballyhoo"],
+    "Briggs": ["plunderedhearts"]
+  }
+}

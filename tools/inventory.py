@@ -134,12 +134,24 @@ def main():
     parser.add_argument(
         "--solver", type=Path, default=Path("target/release/invisisolver")
     )
+    parser.add_argument(
+        "--panel",
+        choices=("development", "transfer", "reserve"),
+        help="run only the selected catalog representatives (default: full catalog)",
+    )
     args = parser.parse_args()
+    manifest = Manifest.load("tests/infocom.toml")
+    goals = json.loads(Path("tests/infocom.json").read_bytes())
+    if args.panel:
+        panels = json.loads(Path("tests/infocom.panels.json").read_bytes())
+        names = panels[args.panel]
+        manifest = {name: manifest[name] for name in names}
+        goals = {name: goals[name] for name in names}
     inventory(
         args.solver,
         args.output,
-        Manifest.load("tests/infocom.toml"),
-        json.loads(Path("tests/infocom.json").read_bytes()),
+        manifest,
+        goals,
     )
 
 

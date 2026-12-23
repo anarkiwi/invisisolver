@@ -1,5 +1,7 @@
 # Infocom solver inventory
 
+See [planning evaluation panels](corpus.md) for representative titles, exclusion rules and transfer checks.
+
 [The Obsessively Complete Infocom Catalog](https://eblong.com/infocom/) supplies one compiled story per title, excluding [Zork I](victory.md). The [fixture manifest](../tests/infocom.toml) pins the recommended releases where marked and the PC compilation releases for the four commercial V6 games. It also covers Mini-Zork I and II, the Zork Zero demo, the three-game sampler, Hypochondriac, The Abyss and Restaurant. The scope excludes alternate builds, tools, interpreter tests, non-Z-machine software and source-only projects such as Checkpoint. The V6 pins contain story code only.
 
 ## Reproduce
