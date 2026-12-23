@@ -1,0 +1,12 @@
+6 @milestone basket in=BASKET:Sensa
+15 @milestone handoff all=basket in=BASKET:Waldo
+29 @milestone camera in=camera:Poet
+45 @milestone fuse in=FUSE:Iris
+46 @milestone wire all=handoff in=orange wire:Waldo
+49 @milestone cable in=sixteen-inch cable:Iris
+59 @milestone install all=cable in=sixteen-inch cable:machine
+60 @milestone power all=fuse in=FUSE:machine
+62 @milestone relay all=wire in=orange wire:Whiz
+63 @milestone orange all=relay in=orange cable:Whiz
+69 @milestone red in=red cable:Sensa
+end @terminal reset all=install,power,orange,red,camera You successfully completed your task

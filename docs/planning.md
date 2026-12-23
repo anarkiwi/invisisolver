@@ -71,3 +71,37 @@ python tools/study.py target/planning-transfer tests/study-planning-transfer.jso
 ```
 
 The checked-in examples use authored command lists and a goal-only Suspended ending fixture. To regenerate the latter, `bash tests/walkthroughs.sh` downloads the pinned walkthroughs into ignored storage, compiles the solutions, checks the generated commands in dfrotz for Suspended and compares the seed 1 named goal with the checked-in fixture.
+
+## Isolate the value of intermediate goals
+
+Prepare the transfer stories as above. The [assistance suite](../tests/study-assistance.json) has six joint tasks, two longer walkthrough sections and three seeds of the same full-game ending. The painting and courtyard cases use the final predicate of their walkthrough section. Only the Suspended cases test full victory. The checked-in fixtures suffice for evaluation. To verify them against the original human solutions, run `bash tests/walkthroughs.sh` followed by `bash tests/assistance.sh`. The annotation files select observations from the pinned solutions. The declared dependencies are hypotheses.
+
+```sh
+python tools/study.py target/assistance tests/study-assistance.json \
+    autonomous milestones dependencies --protect-work >target/assistance.json
+jq '.arms, .planner' target/assistance.json
+```
+
+Every arm starts fresh and uses the same subgoal planner. The evaluator selects the next predicate as follows.
+
+* `autonomous` requests the final goal immediately.
+* `milestones` selects an unseen intermediate predicate. Ties use ascending predicate text, independent of IDs, reference turns, prerequisites and fixture order.
+* `dependencies` traces unsatisfied requirements backwards from the final goal. It selects a ready prerequisite using the same tie-break. One observed alternative satisfies an `any` group.
+
+Each successful segment is replayed from boot with the accumulated generated commands. Its last live prompt starts the next segment. The evaluator checks the final predicate at every replayed step, including within a segment. Only false-to-true transitions count as historical achievements. An initially true predicate needs to be lost and restored to earn credit. The final conjunction must hold simultaneously. If no eligible hint succeeds from a prompt, the planner tries the final goal with the remaining budget. The schedule is greedy and does not backtrack over successful segments.
+
+The move horizon, cumulative sum of per-search peak states and one million graph executions are shared across attempts within a case. Replay and fixture compilation do not count as search. The evidence contains the attempted predicates and their work, verified partial commands on failure, and distinct intermediate predicates observed on the committed route. An unsuccessful direct search returns no route. Its empty progress list says nothing about transient search nodes. A solve or a replayed prefix is stronger evidence than a change in the number of explored states.
+
+These experiments are development diagnostics. The unassisted gate stays untested so the coordinator cannot promote a policy using hints. Compare arms on the same case. Ordering effects depend on the supplied graph and tie-break. They do not establish the best possible plan.
+
+### Development comparison
+
+With the checked-in assistance suite and a cumulative 1,000-state limit per case, all three configurations solved five of six short joint tasks. The five paired solves took the same number of moves in each arm. Graph executions summed to 1,246 in autonomous mode and 73 in each assisted mode. The garlic return task accounted for 1,131 of the autonomous executions. The mailbox restoration task needs a command missing from the explore generator. A separate full-grammar control solves it.
+
+| Longer task | Unordered milestones reached | Dependency-guided milestones reached | Next dependency-guided search |
+|---|---:|---:|---|
+| Zork I painting delivery | 0/6 | 3/6 | Enter the cellar |
+| Planetfall escape | 0/6 | 2/6 | Reach the underwater state |
+| Suspended, each of three seeds | 2/11 | 2/11 | Get the fuse to Iris |
+
+No arm finished a longer task. The two assisted arms each produced a verified 17-command prefix on every Suspended seed. All three seeds concern one story. The actor generator lacks the demonstrated variable-code input form. Reaching the ending by that route would require additional command generation even with perfect ordering. The study leaves open whether a different schedule or larger budget would reach the missed checkpoints.

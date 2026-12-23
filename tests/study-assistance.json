@@ -1,0 +1,13 @@
+[
+  {"name":"restored","story":"target/zork1.z3","seed":1,"goal":"state=closed(small mailbox);carry(leaflet)","depth":3,"budget":1000,"generator":"explore","kind":"joint","fixture":"tests/oracles/planning/mail.json","target":"restored"},
+  {"name":"home","story":"target/zork1.z3","seed":1,"goal":"state=carry(clove of garlic);at(West of House)","depth":10,"budget":1000,"generator":"explore","kind":"joint","fixture":"tests/oracles/planning/garlic.json","target":"home"},
+  {"name":"deck","story":"target/planetfall.z3","seed":1,"goal":"state=carry(ID card);at(Deck Eight)","depth":3,"budget":1000,"generator":"explore","kind":"joint","fixture":"tests/oracles/planning/deck.json","target":"deck"},
+  {"name":"robots","story":"target/suspended.z3","seed":1,"goal":"in=tres:Poet;quart:Sensa","depth":6,"budget":1000,"generator":"actors","kind":"joint","fixture":"tests/oracles/planning/robots.json","target":"robots"},
+  {"name":"mailbox","story":"target/hollywoodhijinx.z3","seed":1,"goal":"state=carry(business card);carry(yellowed piece of paper)","depth":4,"budget":1000,"generator":"explore","kind":"joint","fixture":"tests/oracles/planning/business.json","target":"mailbox"},
+  {"name":"yard","story":"target/witness.z3","seed":1,"goal":"state=telegram:front porch;at(front yard)","depth":5,"budget":1000,"generator":"explore","kind":"joint","fixture":"tests/oracles/planning/telegram.json","target":"yard"},
+  {"name":"painting","story":"target/zork1.z3","seed":1,"goal":"in=painting:trophy case","depth":21,"budget":1000,"generator":"explore","kind":"terminal","fixture":"tests/oracles/assistance/painting.json","target":"delivery"},
+  {"name":"escape","story":"target/planetfall.z3","seed":1,"goal":"room=Courtyard","depth":31,"budget":1000,"generator":"explore","kind":"terminal","fixture":"tests/oracles/assistance/escape.json","target":"courtyard"},
+  {"name":"win1","story":"target/suspended.z3","seed":1,"goal":"You successfully completed your task","depth":71,"budget":1000,"generator":"actors","kind":"terminal","fixture":"tests/oracles/assistance/win1.json","target":"reset"},
+  {"name":"win2","story":"target/suspended.z3","seed":2,"goal":"You successfully completed your task","depth":71,"budget":1000,"generator":"actors","kind":"terminal","fixture":"tests/oracles/assistance/win2.json","target":"reset"},
+  {"name":"win3","story":"target/suspended.z3","seed":3,"goal":"You successfully completed your task","depth":71,"budget":1000,"generator":"actors","kind":"terminal","fixture":"tests/oracles/assistance/win3.json","target":"reset"}
+]

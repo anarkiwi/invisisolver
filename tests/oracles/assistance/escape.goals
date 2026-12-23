@@ -1,0 +1,7 @@
+9 @milestone pod room=Escape Pod
+10 @milestone web all=pod in=player:safety web
+27 @milestone water all=web room=Underwater
+28 @milestone crag all=water room=Crag
+29 @milestone balcony all=crag room=Balcony
+30 @milestone stair all=balcony room=Winding Stair
+end @terminal courtyard all=stair room=Courtyard

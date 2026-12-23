@@ -339,3 +339,77 @@ fn bounded_planner() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+#[ignore = "requires fixtures"]
+fn assistance_uses_live_prompts() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("suite");
+    let evaluate = |case: &Value, policy: &str| -> Result<Value> {
+        fs::write(&path, json!([case]).to_string())?;
+        let out = Command::new(env!("CARGO_BIN_EXE_invisisolver"))
+            .env("RAYON_NUM_THREADS", "2")
+            .arg("--evaluate-planner")
+            .arg(&path)
+            .arg(policy)
+            .output()?;
+        ensure!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        Ok(serde_json::from_slice::<Value>(&out.stdout)?["cases"][0]["result"].take())
+    };
+    let cases: Vec<Value> = serde_json::from_slice(&fs::read("tests/study-assistance.json")?)?;
+    let mut case = cases.into_iter().find(|c| c["name"] == "restored").unwrap();
+    case["generator"] = json!("zil");
+    let direct = evaluate(&case, "autonomous")?;
+    let unordered = evaluate(&case, "milestones")?;
+    let ordered = evaluate(&case, "dependencies")?;
+    assert_eq!(direct["attempts"][0]["goal"], case["goal"]);
+    assert_eq!(unordered["attempts"][0]["goal"], "state=carry(leaflet)");
+    assert_eq!(ordered["attempts"][0]["goal"], "state=open(small mailbox)");
+    for result in [&direct, &unordered, &ordered] {
+        assert_eq!(result["verified_length"], 3);
+        assert_eq!(result["progress"].as_array().unwrap().len(), 2);
+        assert_eq!(result["prefix"], json!([]));
+        assert_eq!(result["commands"], direct["commands"]);
+    }
+    let fixture = dir.path().join("fixture");
+    let mut data: Value = serde_json::from_slice(&fs::read(case["fixture"].as_str().unwrap())?)?;
+    let goals = data["goals"].as_array_mut().unwrap();
+    for g in &mut *goals {
+        g.as_object_mut().unwrap().remove("requires");
+    }
+    goals.reverse();
+    fs::write(&fixture, data.to_string())?;
+    let mut shuffled = case.clone();
+    shuffled["fixture"] = json!(fixture);
+    assert_eq!(evaluate(&shuffled, "milestones")?, unordered);
+    assert_eq!(evaluate(&shuffled, "autonomous")?, direct);
+    data["goals"].as_array_mut().unwrap().extend([
+        json!({"id":"initial","goal":"room=West of House","turn":1,"required":false}),
+        json!({"id":"closed","goal":"state=closed(small mailbox)","turn":3,"required":false}),
+    ]);
+    fs::write(&fixture, data.to_string())?;
+    let observed = evaluate(&shuffled, "milestones")?;
+    assert_eq!(
+        observed["progress"],
+        json!([
+            "state=carry(leaflet)",
+            "state=closed(small mailbox)",
+            "state=open(small mailbox)"
+        ])
+    );
+    assert_eq!(observed["commands"], direct["commands"]);
+    case["budget"] = ordered["attempts"][0]["states"].clone();
+    let bounded = evaluate(&case, "dependencies")?;
+    assert_eq!(bounded["stop"], "budget");
+    assert_eq!(bounded["prefix"].as_array().unwrap().len(), 1);
+    assert_eq!(bounded["progress"], json!(["state=open(small mailbox)"]));
+    assert_eq!(bounded["commands"], json!([]));
+    case["kind"] = json!("local");
+    case["setup"] = json!(["open mailbox"]);
+    assert!(evaluate(&case, "dependencies").is_err());
+    Ok(())
+}

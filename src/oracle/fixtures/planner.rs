@@ -1,3 +1,4 @@
+mod assistance;
 use super::{Checkpoint, Fixture, predicate, replay};
 use crate::{Goal, graph, oracle::Target, relations::Relations, solve_measured};
 use anyhow::{Context, Result, ensure};
@@ -83,6 +84,33 @@ struct Case {
 }
 
 impl Case {
+    fn search(
+        &self,
+        story: &[u8],
+        start: crate::State,
+        policy: &str,
+        goal: &str,
+        (depth, states): (usize, usize),
+        work: &mut graph::Work,
+    ) -> Result<Vec<String>> {
+        let flags = vec![
+            "--graph".into(),
+            "--frotz".into(),
+            format!("--states={}", states),
+            format!("--{}", self.generator),
+            format!("--{policy}"),
+        ];
+        solve_measured(
+            story,
+            Goal::parse(goal)?,
+            depth,
+            self.seed,
+            flags,
+            Some(start),
+            work,
+        )
+    }
+
     fn evaluate(&self, policy: &str) -> Result<Value> {
         let story = fs::read(&self.story)?;
         let fixture: Fixture = serde_json::from_slice(&fs::read(&self.fixture)?)?;
@@ -153,20 +181,16 @@ impl Case {
             .clone()
             .context("terminal setup")?;
         let mut work = graph::Work::default();
-        let flags = vec![
-            "--graph".into(),
-            "--frotz".into(),
-            format!("--states={}", self.budget),
-            format!("--{}", self.generator),
-            format!("--{policy}"),
-        ];
-        let result = solve_measured(
+        if assistance::POLICIES.contains(&policy) {
+            ensure!(!local, "assistance requires a fresh start");
+            return self.experiment(&story, &fixture, policy, setup);
+        }
+        let result = self.search(
             &story,
-            Goal::parse(&self.goal)?,
-            self.depth,
-            self.seed,
-            flags,
-            Some(start),
+            start,
+            policy,
+            &self.goal,
+            (self.depth, self.budget),
             &mut work,
         );
         let (stop, commands) = match result {
@@ -196,7 +220,8 @@ impl Case {
 
 pub(crate) fn run(path: &str, policy: &str) -> Result<()> {
     ensure!(
-        matches!(policy, "symbolic" | "causal" | "subgoals"),
+        matches!(policy, "symbolic" | "causal" | "subgoals")
+            || assistance::POLICIES.contains(&policy),
         "unknown planning policy"
     );
     let suite: Vec<Value> = serde_json::from_slice(&fs::read(path)?)?;

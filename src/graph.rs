@@ -179,6 +179,7 @@ fn mark_objects(mem: &[u8], live: &mut [bool]) -> Result<()> {
 pub struct Work {
     pub executed: usize,
     pub states: usize,
+    pub execution_cap: Option<usize>,
 }
 
 #[derive(Debug)]
@@ -305,7 +306,12 @@ pub fn build(
             };
             loop {
                 let batch: Vec<_> = if symbolic {
-                    pending.drain(..workers.min(pending.len())).collect()
+                    let mut count = workers.min(pending.len());
+                    if let Some(cap) = work.execution_cap {
+                        count = count.min(cap - work.executed);
+                        ensure!(pending.is_empty() || count > 0, Stop::Executions);
+                    }
+                    pending.drain(..count).collect()
                 } else {
                     jobs.by_ref()
                         .take(if strong { workers } else { workers * 64 })
