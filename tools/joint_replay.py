@@ -139,13 +139,13 @@ def verify(args, analysis, steps):
     return finish(args, analysis, list(itinerary(analysis[0], analysis[-1], steps)))
 
 
-def finish(args, analysis, steps):
+def finish(args, analysis, steps, construct=room_history.construct):
     """Check a supplied itinerary and the entrance in one VM history."""
     compiler, graph, terminal, report = analysis
     (entrance,) = report["entrances"]
     work = list(steps)
     work.append((entrance["room"], partial(solve, compiler, entrance, []), None))
-    commands, rejected, _ = room_history.construct(args, graph, work)
+    commands, rejected, _ = construct(args, graph, work)
     commands.extend(entrance["commands"])
     changes = room_history.confirm(args, commands, terminal, report["target"])
     return {

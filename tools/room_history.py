@@ -96,9 +96,12 @@ def current(turns):
     )
 
 
-def travel(args, graph, commands, dest, rejected):
+def travel(args, graph, commands, dest, safety=None):
     """Validate predicted moves before committing them to the history."""
-    room = current(replay(args, commands))
+    prefix = replay(args, commands)
+    if safety:
+        safety.check(prefix)
+    room = current(prefix)
     banned = set()
     while room != dest:
         route = itinerary(graph, room, dest, banned)
@@ -108,31 +111,38 @@ def travel(args, graph, commands, dest, rejected):
                 (g["after"] for g in turn["globals"] if g["global"] == 0), room
             )
             if actual != expected:
-                rejected.append((len(commands), room, move, expected, actual))
-                tqdm.write(f"rejected transition {rejected[-1]}", file=sys.stderr)
+                if safety:
+                    safety.check(turns[: len(commands) + 2])
+                failure = (len(commands), room, move, expected, actual)
+                tqdm.write(f"rejected transition {failure}", file=sys.stderr)
+                yield failure
                 banned.add((room, move, expected))
                 break
             commands.append(move)
             room = actual
+        if safety:
+            safety.check(turns[: len(commands) + 1])
 
 
-def construct(args, graph, steps):
+def construct(args, graph, steps, safety=None):
     """Replan between groups of interactions sharing a location."""
     commands = []
     rejected = []
     checkpoints = {}
     previous = None
-    for dest, cmd, trigger in tqdm(steps, unit="interaction"):
+    for index, (dest, cmd, trigger) in enumerate(tqdm(steps, unit="interaction"), 1):
         if dest != previous:
-            travel(args, graph, commands, dest, rejected)
+            rejected.extend(travel(args, graph, commands, dest, safety))
         previous = dest
         checkpoints[len(commands)] = dest
         if trigger:
-            key, value = trigger
             turns = replay(args, commands + ["wait"] * args.horizon)
             for turn in turns[len(commands) + 1 :]:
                 commands.append("wait")
-                if any(k == key and v == value for k, _, v in model.deltas(turn)):
+                if any(
+                    k == trigger[0] and v == trigger[1]
+                    for k, _, v in model.deltas(turn)
+                ):
                     break
             else:
                 raise ValueError((len(commands), dest, trigger))
@@ -140,6 +150,10 @@ def construct(args, graph, steps):
             commands.extend(cmd(args, commands))
         elif cmd:
             commands.append(cmd)
+        if safety:
+            safety.ends[len(commands)] = index
+    if safety:
+        safety.check(replay(args, commands))
     return commands, rejected, checkpoints
 
 

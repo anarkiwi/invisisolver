@@ -38,7 +38,12 @@ def test_recursive_win(tmp_path, capsys):
     source = plan_study.invoke([args.solver, story, "--planetfall", guide, "1"])
     trace = room_history.replay(args, json.loads(source)["commands"])
     fixture = tmp_path / "steps.json"
-    fixture.write_text(json.dumps(room_history.extract(trace, 113)), encoding="utf8")
+    steps = [
+        step
+        for step in room_history.extract(trace, 113)
+        if not (step[1] or "").startswith("eat ")
+    ]
+    fixture.write_text(json.dumps(steps), encoding="utf8")
     recursive_search.main(["78302", "--fixture", str(fixture)])
     report = json.loads(capsys.readouterr().out)
     assert report["search"]["status"] == "bounded"
@@ -47,7 +52,17 @@ def test_recursive_win(tmp_path, capsys):
     assert graph["unbound"]
     assisted = report["assisted"]
     assert assisted["before"]["literals"] == 93
-    assert assisted["after"] == {"literals": 58, "events": 4, "tasks": 32}
+    assert assisted["after"] == {"literals": 58, "events": 4, "tasks": 30}
+    repairs = assisted["replay"]["safety"]
+    assert [entry["pc"] for entry in repairs] == [38369, 38369]
+    meals = [
+        i
+        for i, cmd in enumerate(assisted["replay"]["commands"], 1)
+        if cmd.startswith("eat ")
+    ]
+    assert len(meals) == 2 and all(
+        i < repair["turn"] for i, repair in zip(meals, repairs)
+    )
     assert assisted["replay"]["changes"]["global:117"][-1][1]
 
 

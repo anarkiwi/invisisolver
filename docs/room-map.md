@@ -410,3 +410,14 @@ uses live containment for carried tools, checks requested fluid against
 the selected dose and verifies each decrement. The VM and dfrotz check
 the combined history. Counts describe retained inputs and task windows,
 not the number of commands executed.
+
+The assisted replay discards meal tasks before planning. When an observed
+counter branch jumps directly to a known loss call in its callback,
+the planner rejects the prefix. For a counter with a consumable reset,
+it locates the first interaction boundary in the latest uninterrupted
+interval where the reset guards, container access and available stock
+coincide. It inserts the reset and reconstructs the history from boot.
+`replay.safety` records the failed turn and insertion boundary for each
+repair. The method requires a suitable interaction boundary and can miss
+indirect loss paths. It does not establish that the chosen reset timing
+is unique or optimal.

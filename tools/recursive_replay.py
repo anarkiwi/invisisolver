@@ -6,7 +6,13 @@ from functools import partial
 from itertools import groupby
 from operator import itemgetter
 
-from tools import finite_plan, joint_replay, recursive_coolant, room_history
+from tools import (
+    finite_plan,
+    joint_replay,
+    recursive_coolant,
+    recursive_safety,
+    room_history,
+)
 
 
 def locations(report):
@@ -218,6 +224,13 @@ def evaluate(args, analysis, steps):
     """Regenerate removed interactions and replay from boot in both interpreters."""
     compiler, _, _, report = analysis
     reference = list(joint_replay.itinerary(compiler, report, steps))
-    work = list(replace(analysis, reference))
-    replay = joint_replay.finish(args, analysis, work)
+    retained = [
+        step
+        for step in reference
+        if getattr(step[1], "func", None) is not joint_replay.consume
+    ]
+    work = list(replace(analysis, retained))
+    safety = recursive_safety.Safety(compiler, report)
+    replay = joint_replay.finish(args, analysis, work, safety.construct)
+    replay["safety"] = safety.repairs
     return {"before": counts(reference), "after": counts(work), "replay": replay}
