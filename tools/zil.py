@@ -112,6 +112,41 @@ def word(data, offset):
     return int.from_bytes(data[offset : offset + 2], "big")
 
 
+def spelling(data, at):
+    """Decode lower-case V3 dictionary stems, including shifted hyphens."""
+    chars = []
+    shift = False
+    for off in (at, at + 2):
+        for bits in (10, 5, 0):
+            code = word(data, off) >> bits & 31
+            if code == 5:
+                shift = True
+            elif code >= 6:
+                alphabet = (
+                    " \n0123456789.,!?_#'\"/\\-:()"
+                    if shift
+                    else "abcdefghijklmnopqrstuvwxyz"
+                )
+                chars.append(alphabet[code - 6])
+                shift = False
+            else:
+                raise ValueError("unsupported dictionary stem")
+    return "".join(chars)
+
+
+def adjectives(data):
+    """Index ZIL adjective numbers by their dictionary addresses."""
+    base = word(data, 8)
+    header = base + 1 + data[base]
+    size = data[header]
+    start = header + 3
+    return {
+        data[i + 5 + int(data[i + 4] & 3 != 2)]: i
+        for i in range(start, start + size * word(data, header + 1), size)
+        if data[i + 4] & 32
+    }
+
+
 def symbols(zap, fields):
     """Check compiler object links and literal globals against V3 memory."""
     rows = [s.split(",") for s in re.findall(r"\.OBJECT\s+(\S+)", zap)]

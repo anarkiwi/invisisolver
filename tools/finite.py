@@ -15,7 +15,7 @@ from tools import (
     finite_grammar,
     dispatch,
     execute_ir,
-    exchange,
+    zil,
     finite_plan,
     model,
     symbolic,
@@ -509,7 +509,7 @@ def parser_inputs(report, data):
     if len(numbers) == 1:
         key, address = numbers.pop()
         if address + 4 <= len(data):
-            token = exchange.spelling(data, address)
+            token = zil.spelling(data, address)
             roles[key] = "number"
     return roles, token
 

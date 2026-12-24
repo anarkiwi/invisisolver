@@ -2,7 +2,7 @@
 
 from collections import defaultdict
 
-from tools import dispatch, exchange, finite, transitions, victory_slice
+from tools import dispatch, finite, transitions, victory_slice, zil
 
 
 def room_nouns(ir, fields, data):
@@ -15,7 +15,7 @@ def room_nouns(ir, fields, data):
             pair = field["initial"] >> shift
             address = (pair >> 16) & 65535
             if pair & 65535 == packed and 0 < address <= len(data) - 4:
-                noun = exchange.spelling(data, address)
+                noun = zil.spelling(data, address)
                 if noun:
                     result[2 * packed, room].add(noun)
     return result

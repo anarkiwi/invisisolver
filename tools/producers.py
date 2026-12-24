@@ -4,9 +4,8 @@ from collections import defaultdict
 from functools import lru_cache
 from hashlib import sha256
 
-from tools.exchange import adjectives, spelling
 from tools.world import inventory
-from tools.zil import word
+from tools.zil import adjectives, spelling, word
 
 
 def _vocabulary(data, props):

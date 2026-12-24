@@ -45,7 +45,10 @@ def predicates(fn, move):
 def gates(ir, fields, routes, state):
     """Bind an inventory-gated transfer to its tested action and door."""
     functions, _, roles = action_sites.handler_index(ir)
-    (actor,) = (k for k, v in roles.items() if v == "actor")
+    actors = [k for k, v in roles.items() if v == "actor"]
+    if len(actors) != 1:
+        return
+    (actor,) = actors
     parser = victory_slice.parser_roles(functions, roles)
     compiler = symbolic.Compiler({"fields": fields, "functions": ir["functions"]})
     for move in routes["edges"]:

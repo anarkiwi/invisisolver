@@ -17,6 +17,7 @@ from tools import (
     puzzle_study,
     recursive_search,
     room_history,
+    plan_study,
     story_goal,
     task_plan,
 )
@@ -181,7 +182,11 @@ def compile_plan(args):
     goal = None
     if args.output is None:
         goal = story_goal.discover(
-            args.story, args.solver, ir, compiler.index.roots, "planetfall"
+            args.story,
+            args.solver,
+            ir,
+            compiler.index.roots,
+            plan_study.ENDINGS["planetfall"][0],
         )
         args.output = goal["pc"]
     analysis = joint_slice.derive_from(compiler, arcs, ir, args.output)

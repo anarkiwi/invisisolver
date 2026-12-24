@@ -39,7 +39,7 @@ Running `tests/planetfall-solve.sh {1..100}` under Bash verified promotion and 8
 
 ## Story-only experiment
 
-Use `python -m tools.story_win target/planetfall.z3` to recover the
+Use `python -m tools.specialized_win target/planetfall.z3` to recover the
 promotion output address from the story and run the [shared planner](story-win.md).
 The lower-level experiment below accepts an explicit address.
 

@@ -20,7 +20,7 @@ def threshold(index, grammar, room):
         and len(r.get("in", [])) == 1
         and r["in"][0] > 0
     ]
-    return setter["routine"], score, maximum
+    return setter["routine"], score, maximum, flag
 
 
 def awards(index, routine):
@@ -70,7 +70,7 @@ def container(index, score):
 
 def budget(index, grammar, room):
     """Require intact objects only when their points exhaust the winning budget."""
-    routine, score, maximum = threshold(index, grammar, room)
+    routine, score, maximum, flag = threshold(index, grammar, room)
     collect, bonus = awards(index, routine)
     ((holder, deposit),) = container(index, score)
     points = {
@@ -86,6 +86,7 @@ def budget(index, grammar, room):
         raise ValueError("unaccounted score sources")
     return {
         "holder": holder,
+        "flag": flag,
         "score": score,
         "maximum": maximum,
         "items": sorted(i for i, v in deposits.items() if v),

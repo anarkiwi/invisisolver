@@ -1,16 +1,53 @@
-# Win Planetfall, Zork I, Zork III and Suspended from the story
+# Plan toward a supplied story ending
 
 Build the [release interpreter](../README.md#build-and-run), install the
 [Python dependencies](stoneburner.md) and install dfrotz 2.54 at
 `/usr/games/dfrotz`. Supply a private copy of one of the releases below.
 The filename is arbitrary. Run from the repository root.
 
+## Generic search
+
+Supply a unique literal fragment from the desired output with `--ending`.
+Use repeated `--require` arguments for additional replay checks such as a
+score. The planner receives no release name, walkthrough or solution graph.
+
 ```sh
 umask 077
-python -m tools.story_win target/planetfall.z3 >target/promotion.json
-python -m tools.story_win target/zork1.z3 >target/barrow.json
-python -m tools.story_win target/zork3.z3 >target/quest.json
-python -m tools.story_win target/suspended.z3 >target/reset.json
+python -m tools.story_win target/zork1.z3 --ending 'Inside the Barrow' \
+  --require 'Your score is 350 (total of 350 points)' >target/search.json
+```
+
+The solver lifts the story, identifies the output handler, compiles room
+transitions and checks which predicates have reachable producers. It can
+expand a score gate into visits and deposits, bind inventory-gated travel,
+and observe timed openings. It regresses the requested room and state
+tests together. The default search bounds are 10,000 settled states per
+query and 16 wait turns per event probe (`--limit`, `--wait-limit`).
+
+Only `solved: true` certifies that dfrotz printed the supplied markers.
+A marker for a room description tests arrival only. For example,
+`--ending 'You are behind the white house.'` gives a short reachable
+goal in Zork I. When the ending is blocked, `prefix` is a partial
+native replay for the predicates in `achieved`. The solver tries adding
+one requirement at a time, preserving all requirements it already met.
+`unreachable` refers to the compiled model. A missing transition in
+that model can leave a solvable puzzle out of reach.
+
+The generic search has no verified full-game wins on these four releases.
+Zork I lacks producers for several deposits, Zork III lacks reachable
+equipment transfers and Planetfall lacks reachable repair transitions.
+Suspended has multiple movement actors and an opaque terminal routine.
+
+## Release-specific reference strategies
+
+The following commands run the separate reference implementations.
+
+```sh
+umask 077
+python -m tools.specialized_win target/planetfall.z3 >target/promotion.json
+python -m tools.specialized_win target/zork1.z3 >target/barrow.json
+python -m tools.specialized_win target/zork3.z3 >target/quest.json
+python -m tools.specialized_win target/suspended.z3 >target/reset.json
 ```
 
 Use `--seed 2` to change the default seed of 1. Use `--solver` and `--vm`
@@ -115,7 +152,7 @@ basket, the Royal Puzzle, the robot repair jobs and the two-press reset.
 The program does not identify a winning narrative in an unfamiliar story
 without a supplied marker or invent new puzzle strategies.
 
-The tests in `tools/test_story_win.py` run with a renamed story in an
+The tests in `tools/test_specialized_win.py` run with a renamed story in an
 otherwise empty working directory. They cover two seeds per release.
 Other seeds can produce different fights, thefts and timing. The Rust
 search policy is unchanged.

@@ -5,7 +5,7 @@ import subprocess
 
 import z3
 
-from tools import finite_grammar, plan_study, symbolic, victory_slice
+from tools import finite_grammar, symbolic, victory_slice
 
 
 def decode(story, solver, roots, marker):
@@ -41,9 +41,9 @@ def output(story, solver, ir, marker):
     return matches.pop()
 
 
-def discover(story, solver, ir, roots, game):
+def discover(story, solver, ir, roots, marker):
     """Recover the owning room and local constraints at the requested output."""
-    owner, pc = output(story, solver, ir, plan_study.ENDINGS[game][0])
+    owner, pc = output(story, solver, ir, marker)
     (room,) = {int(k.split(":")[1]) for k in roots[owner] if k.startswith("property:")}
     fn = ir["functions"][str(owner)]
     tests = [victory_slice.predicate(fn, b, t) for b, t in fn["guards"][str(pc)]]

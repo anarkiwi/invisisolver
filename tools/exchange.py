@@ -6,7 +6,7 @@ import subprocess
 import z3
 
 from tools.symbolic import Compiler, ENTRY, word
-from tools.zil import word as read_word
+from tools.zil import adjectives, spelling, word as read_word
 from tools.suspended import DIGEST
 
 SLOTS = (174, 175)
@@ -30,41 +30,6 @@ def drop(model, guards):
             dict(r, id=ids[r["id"]], requires=[ids[p] for p in r["requires"]])
             for r in rules
         ],
-    }
-
-
-def spelling(data, at):
-    """Decode lower-case V3 dictionary stems, including shifted hyphens."""
-    chars = []
-    shift = False
-    for off in (at, at + 2):
-        for bits in (10, 5, 0):
-            code = read_word(data, off) >> bits & 31
-            if code == 5:
-                shift = True
-            elif code >= 6:
-                alphabet = (
-                    " \n0123456789.,!?_#'\"/\\-:()"
-                    if shift
-                    else "abcdefghijklmnopqrstuvwxyz"
-                )
-                chars.append(alphabet[code - 6])
-                shift = False
-            else:
-                raise ValueError("unsupported dictionary stem")
-    return "".join(chars)
-
-
-def adjectives(data):
-    """Index ZIL adjective numbers by their dictionary addresses."""
-    base = read_word(data, 8)
-    header = base + 1 + data[base]
-    size = data[header]
-    start = header + 3
-    return {
-        data[i + 5 + int(data[i + 4] & 3 != 2)]: i
-        for i in range(start, start + size * read_word(data, header + 1), size)
-        if data[i + 4] & 32
     }
 
 

@@ -13,6 +13,7 @@ from tools import (
     model,
     panel,
     room_map,
+    plan_study,
     story_goal,
     story_inventory,
     story_routes,
@@ -189,7 +190,9 @@ class Run:
         ir, roots = dispatch.expand(solver, story, self.data, fields, ["--handlers"])
         routes = room_map.compile_graph(ir, roots, fields)
         self.graph = story_routes.network(routes)
-        self.goal = story_goal.discover(story, solver, ir, roots, "zork3")
+        self.goal = story_goal.discover(
+            story, solver, ir, roots, plan_study.ENDINGS["zork3"][0]
+        )
         self.state = {k: v["initial"] for k, v in fields.items()}
         self.commands = []
         self.issue()

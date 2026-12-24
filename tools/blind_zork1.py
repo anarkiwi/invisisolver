@@ -10,6 +10,7 @@ import networkx as nx
 from tools import (
     dispatch,
     room_map,
+    plan_study,
     story_goal,
     story_ops,
     story_routes,
@@ -214,7 +215,7 @@ def session(story, solver, seed):
     ir, roots = dispatch.expand(solver, story, data, fields, ["--handlers"])
     graph = room_map.compile_graph(ir, roots, fields)
     index = victory_slice.Slice(ir, roots, fields)
-    goal = story_goal.discover(story, solver, ir, roots, "zork1")
+    goal = story_goal.discover(story, solver, ir, roots, plan_study.ENDINGS["zork1"][0])
     goal.update(story_score.budget(index, ir["grammar"], goal["room"]))
     names = ir["objects"]
     goal["operations"] = story_ops.discover(index, names, goal["items"], hidden=7)

@@ -187,6 +187,16 @@ def compose_call(index, root, pc, prefix, rows):
         }
 
 
+class ActorScopeError(ValueError):
+    """Movement effects do not identify a single controllable actor."""
+
+    def __init__(self, actors, index, ir):
+        super().__init__("expected one movement actor", sorted(actors))
+        self.actors = sorted(actors)
+        self.index = index
+        self.ir = ir
+
+
 class Compiler:  # pylint: disable=too-many-instance-attributes
     """Resolve room anchors through exits, dispatch properties and containment."""
 
@@ -221,6 +231,8 @@ class Compiler:  # pylint: disable=too-many-instance-attributes
             for k in r["effects"]
             if k.startswith("parent:")
         }
+        if len(actors) != 1:
+            raise ActorScopeError(actors, index, ir)
         (self.actor,) = actors
         self.player = int(self.actor.split(":")[1])
         self.boundaries = boundaries(
@@ -587,14 +599,20 @@ def timed(args, index, boot, state):
             )
 
 
-def compile_story(args):
-    """Lift the playable operations independently of any particular goal."""
+def lift_handlers(args):
+    """Index handlers, including paired callbacks, independently of the player model."""
     data = args.story.read_bytes()
     fields = world.inventory(data)
     ir, roots = dispatch.expand(
         args.solver, args.story, data, fields, ["--handlers"], paired=True
     )
-    index = victory_slice.Slice(ir, roots, fields)
+    return data, ir, victory_slice.Slice(ir, roots, fields)
+
+
+def compile_story(args):
+    """Lift the playable operations independently of any particular goal."""
+    data, ir, index = lift_handlers(args)
+    fields = index.fields
     (boot,) = panel.trace_report(
         args.solver, args.story, args.seed, [], ["--prompt-bytes"]
     )["turns"]

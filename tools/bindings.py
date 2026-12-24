@@ -4,10 +4,9 @@ from collections import defaultdict
 from dataclasses import dataclass
 from hashlib import sha256
 
-from tools.exchange import spelling
 from tools.producers import object_vocabulary
 from tools.world import inventory
-from tools.zil import word
+from tools.zil import spelling, word
 
 
 @dataclass(frozen=True)
