@@ -6,6 +6,7 @@ mod delta;
 mod deps;
 pub mod dis;
 mod frotz;
+mod goal;
 mod grammar;
 mod graph;
 mod index;
@@ -34,7 +35,7 @@ use novelty::{Novelty, World};
 use rayon::prelude::*;
 use std::{
     cmp::Reverse,
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     env, fs,
     sync::Arc,
     time::Instant,
@@ -96,6 +97,7 @@ enum Goal {
     Room(String),
     Pc(usize),
     Deposit(usize),
+    Test(Arc<goal::Objective>),
 }
 
 impl Goal {
@@ -133,8 +135,12 @@ fn advance(vm: &mut Vm, goal: &Goal, trace: bool) -> Result<Outcome> {
 fn advance_output(vm: &mut Vm, goal: &Goal, trace: bool) -> Result<(Outcome, String)> {
     let mut count = 0;
     let mut hit = false;
+    let mut visited = BTreeSet::new();
     let step = vm.run_until(|i| {
         count += 1;
+        if matches!(goal, Goal::Test(o) if o.watch.contains(&i.addr)) {
+            visited.insert(i.addr);
+        }
         hit = matches!(goal, Goal::Pc(pc) if i.addr == *pc);
         if trace && (hit || matches!(i.opcode, Opcode::VAR_231 | Opcode::VAR_228)) {
             eprintln!("pc={:x} {i}", i.addr);
@@ -146,6 +152,19 @@ fn advance_output(vm: &mut Vm, goal: &Goal, trace: bool) -> Result<(Outcome, Str
         println!("{text}");
     }
     ensure!(hit || step.is_some(), "instruction budget exceeded");
+    if let Goal::Test(objective) = goal {
+        let view = goal::View {
+            vm,
+            text: &text,
+            visited: &visited,
+            ended: step != Some(Step::ReadLine),
+        };
+        match objective.check(&view) {
+            Some(true) => return Ok((Outcome::Hit, text)),
+            None => return Ok((Outcome::End, text)),
+            Some(false) => {}
+        }
+    }
     if hit || matches!(goal, Goal::Text(s) if text.contains(s)) {
         Ok((Outcome::Hit, text))
     } else if step == Some(Step::ReadLine) {
@@ -693,6 +712,10 @@ fn solve_measured(
         "--compact, --symbolic, --causal, --subgoals, --semantic, --temporal and --facts require --graph or --strong"
     );
     ensure!(
+        !compact || !matches!(goal, Goal::Test(_)),
+        "compact graph modes need a plain in= or state= goal without never or while"
+    );
+    ensure!(
         graph_mode.is_none() || mode == Mode::Exact,
         "graph search cannot use novelty or world pruning"
     );
@@ -712,7 +735,7 @@ fn solve_measured(
     } else {
         bootstrap(&mut live, &goal, prefix, true)?
     };
-    let mut predicted = if prefix.is_some() {
+    let mut predicted = if prefix.is_some() || !interactive {
         actual.clone()
     } else if graph_mode.is_some() {
         Outcome::End
@@ -871,13 +894,15 @@ fn run(args: &[String]) -> Result<Vec<String>> {
         args.len() >= 3,
         "usage: invisisolver STORY GOAL DEPTH [SEED [--world[=FILE]|--world-globals|--iw|--iw1|--iw2|--graph|--strong] [--compact|--symbolic|--causal|--subgoals|--semantic|--temporal] [--states=N] [--from=FILE] [--facts=FILE] [--zil|--explore|--actors] [--prompt-words=ENDING] [--deps] [--frotz] [COMMAND ...]]"
     );
-    solve(
-        &fs::read(&args[0])?,
-        Goal::parse(&args[1])?,
-        args[2].parse()?,
-        args.get(3).map_or(Ok(1), |s| s.parse())?,
-        args.get(4..).unwrap_or_default().to_vec(),
-    )
+    let story = fs::read(&args[0])?;
+    let depth = args[2].parse()?;
+    let seed = args.get(3).map(|s| s.parse()).transpose()?;
+    let options = args.get(4..).unwrap_or_default().to_vec();
+    if args[1].starts_with("goals=") {
+        return goal::search(&story, &args[1], depth, seed, options);
+    }
+    let goal = Goal::parse(&args[1])?;
+    solve(&story, goal, depth, seed.unwrap_or(1), options)
 }
 
 pub fn cli() -> Result<()> {
@@ -894,6 +919,7 @@ pub fn cli() -> Result<()> {
     }
     if let [file, flag, rest @ ..] = args.as_slice() {
         let tool: fn(&[u8], &[String]) -> Result<()> = match flag.as_str() {
+            "--check" => goal::check,
             "--debug" => debug::run,
             "--ir" => ir::run,
             "--disasm" => dis::run,

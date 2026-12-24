@@ -1,0 +1,10 @@
+{
+  "story_sha256": "37084966477dff679282de42974b2077156b1bd68fad92a65d4ea94d8eb64d79",
+  "seed": 1,
+  "goals": [
+    {"id": "leaflet", "reach": "state=carry(leaflet)", "while": "room=West of House", "by": 5},
+    {"id": "tidy", "final": {"all": ["state=closed(small mailbox)", "state=carry(leaflet)"]}},
+    {"id": "alive", "never": {"any": ["ended", "text=You have died", "score<0"]}},
+    {"id": "points", "reach": "score>=350", "required": false}
+  ]
+}

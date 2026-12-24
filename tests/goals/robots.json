@@ -1,0 +1,11 @@
+{
+  "story_sha256": "e499cef6be2af274937591bf05ba275f4b383fb35ee8f0e1e9f47b940275d655",
+  "seed": 1,
+  "goals": [
+    {"id": "box", "reach": "in=crushed box:Waldo"},
+    {"id": "wire", "reach": "in=orange wire:Waldo", "after": ["box"]},
+    {"id": "fuse", "reach": "in=FUSE:Iris"},
+    {"id": "keep", "final": {"all": ["in=crushed box:Waldo", "in=orange wire:Waldo"]}},
+    {"id": "running", "never": "ended"}
+  ]
+}
