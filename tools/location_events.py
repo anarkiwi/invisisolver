@@ -3,7 +3,7 @@
 from collections import defaultdict
 import subprocess
 
-from tools import finite_plan, location_plan, model, panel
+from tools import finite, finite_plan, location_plan, model, panel
 
 
 def demands(table, room):
@@ -65,33 +65,106 @@ def observe(args, commands):
         return turns
 
 
-def events(args, table, room, actor):
-    """Keep transitions only at crossings of predicates relevant to the exit."""
+def registrations(index):
+    """Join timer registrations to the enable store on the returned row."""
+    for root, fn in index.functions.items():
+        if not any(label.startswith("property:") for label in index.roots[root]):
+            continue
+        enabled = {
+            e["args"][0].get("result")
+            for e in fn["effects"]
+            if e["op"] == "store_word" and e["args"][-1] == {"word": 1}
+        }
+        for e in fn["effects"]:
+            if e["op"] != "call" or len(e["args"]) < 3 or e["pc"] not in enabled:
+                continue
+            callback = 2 * e["args"][1].get("word", 0)
+            if any(
+                label.startswith("callback:") for label in index.roots.get(callback, ())
+            ):
+                yield root, e["pc"], callback
+
+
+def triggers(compiler):
+    """Bind the registering command to its handler's owner and callback writes."""
+    index = compiler.index
+    writes = defaultdict(set)
+    for row in compiler.rules:
+        writes[row["routine"]].update(row["effects"])
+    for root, pc, callback in registrations(index):
+        fn = index.functions[root]
+        guards, params, gaps, _ = finite.conditions(fn, pc, index.roles, index.fields)
+        row = {
+            "routine": root,
+            "pc": pc,
+            "guards": guards,
+            "params": params,
+            "gaps": gaps,
+            "effects": {},
+        }
+        rule = finite_plan.Relation(row)
+        if not rule.accepts() or not rule.params.get("action", (None, None, False))[2]:
+            continue
+        for arc in compiler.scoped(row, rule):
+            if arc.commands:
+                yield arc, callback, writes[callback]
+
+
+def events(args, table, room, actor, scheduled=()):
+    """Probe waits and relevant registering commands from concrete arrivals."""
     tests = demands(table, room)
+    fields = {test[0] for test in tests}
     for obj, commands in histories(table, room, actor, args.limit):
-        turns = observe(args, commands)
-        state = table.initial.copy()
-        for t, turn in enumerate(turns):
-            changes = {k: v for k, _, v in model.deltas(turn)}
-            if t > len(commands):
-                if state["global:0"] != room or state[actor] != obj:
-                    break
-                enabled = {
-                    k
-                    for k, vs, pos in tests
-                    if k in changes
-                    and (changes[k] in vs) == pos
-                    and (state[k] in vs) != pos
-                }
-                state.update(changes)
-                if enabled and state["global:0"] == room:
-                    effects = {k: v for k, v in state.items() if table.initial[k] != v}
-                    yield location_plan.Arc(
-                        0,
-                        room,
-                        {"effects": effects, "event": sorted(enabled)},
-                        tuple(commands + ["wait"] * (t - len(commands))),
-                        t,
+        arrival = (room, actor, obj)
+        for event, _ in crossings(args, table, arrival, commands, tests):
+            yield event
+        for arc, callback, writes in scheduled:
+            if arc.source != room or not fields.intersection(writes):
+                continue
+            for event, changes in crossings(
+                args, table, arrival, commands + list(arc.commands), tests
+            ):
+                if writes.intersection(event.rule["event"]):
+                    yield completion(
+                        (arc, callback, writes), event, changes, len(commands)
                     )
-            else:
-                state.update(changes)
+
+
+def completion(trigger, event, changes, start):
+    """Limit a reusable room action to observed callback writes."""
+    arc, callback, writes = trigger
+    effects = {k: v for k, v in changes.items() if k in writes}
+    row = dict(arc.rule, callback=callback, effects=effects, event=event.rule["event"])
+    suffix = event.commands[start:]
+    return location_plan.Arc(arc.source, arc.source, row, suffix, len(suffix))
+
+
+def crossings(args, table, arrival, commands, tests):
+    """Keep transitions only at crossings of predicates relevant to the exit."""
+    room, actor, obj = arrival
+    turns = observe(args, commands)
+    state = table.initial.copy()
+    for t, turn in enumerate(turns):
+        changes = {k: v for k, _, v in model.deltas(turn)}
+        if t > len(commands):
+            if state["global:0"] != room or state[actor] != obj:
+                break
+            enabled = {
+                k
+                for k, vs, pos in tests
+                if k in changes
+                and (changes[k] in vs) == pos
+                and (state[k] in vs) != pos
+            }
+            state.update(changes)
+            if enabled and state["global:0"] == room:
+                effects = {k: v for k, v in state.items() if table.initial[k] != v}
+                yield location_plan.Arc(
+                    0,
+                    room,
+                    {"effects": effects, "event": sorted(enabled)},
+                    tuple(commands + ["wait"] * (t - len(commands))),
+                    t,
+                ), changes
+        else:
+            state.update(changes)

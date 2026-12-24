@@ -549,6 +549,31 @@ def check(args, steps, compiler, demands):
     return dict(report, status="predicates reached")
 
 
+def discover(args, compiler, arcs, target):
+    """Follow newly reachable frontiers without repeating a room probe."""
+    scheduled = list(location_events.triggers(compiler)) if args.wait_limit else []
+    seen = set()
+    while True:
+        table = location_plan.Table(
+            arcs, compiler.initial, compiler.rooms, compiler.boundaries
+        )
+        coverage = frontier(table, compiler)
+        rooms = {b["from"] for b in coverage["blocked"]} - seen
+        if not args.wait_limit or target in coverage["reachable"] or not rooms:
+            return table, coverage
+        seen.update(rooms)
+        extra = [
+            event
+            for room in sorted(rooms)
+            for event in location_events.events(
+                args, table, room, compiler.actor, scheduled
+            )
+        ]
+        if not extra:
+            return table, coverage
+        arcs = arcs + extra
+
+
 def main(argv=None):
     """Emit a private planning report."""
     parser = victory_slice.arguments(__doc__)
@@ -562,20 +587,25 @@ def main(argv=None):
     if args.room:
         target = args.room
         tests = [(k, [v], True) for k, v in args.goal.items()]
-    table = location_plan.Table(
-        arcs, compiler.initial, compiler.rooms, compiler.boundaries
+    table, coverage = discover(args, compiler, arcs, target)
+    report = (
+        solve(args, compiler, table, target, tests)
+        if target in coverage["reachable"]
+        else {
+            "status": "outside relaxed frontier",
+            "expanded": 0,
+            "target": target,
+            "tests": tests,
+        }
     )
-    initial = frontier(table, compiler)
-    if args.wait_limit and target not in initial["reachable"]:
-        arcs = arcs.copy()
-        for room in sorted({b["from"] for b in initial["blocked"]}):
-            arcs.extend(list(location_events.events(args, table, room, compiler.actor)))
-        table = location_plan.Table(
-            arcs, compiler.initial, compiler.rooms, compiler.boundaries
-        )
+    report["frontier"] = coverage
+    print(json.dumps(report))
+
+
+def solve(args, compiler, table, target, tests):
+    """Recover and replay a witness from the populated room table."""
     arcs = table.arcs
     report = table.solve(0, target, tests, args.limit)
-    report["frontier"] = frontier(table, compiler)
     if "path" in report:
         demands = interfaces(table, report["path"], report["bindings"])
         report["carry_before"] = [
@@ -596,7 +626,7 @@ def main(argv=None):
         unplaced=sorted(compiler.unplaced),
         steps=[vars(arcs[i]) for i in report.get("path", [])],
     )
-    print(json.dumps(report))
+    return report
 
 
 if __name__ == "__main__":

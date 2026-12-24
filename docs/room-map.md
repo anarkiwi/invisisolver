@@ -224,3 +224,21 @@ access optimistic. Only zero versus nonzero child tests derive from
 parent links. First-child identity and sibling order still require
 ordered list semantics. A room goal must have a compiled exit or event
 to reach it, even if the actor is riding in a vehicle.
+
+### Scheduled exits
+
+For each newly reached blocked room, the planner follows local producers
+backward from exit guards. It looks for an object handler that registers a
+known callback and enables the returned timer row. When that callback
+writes a required field, the planner probes the handler's command followed
+by waits in the native VM. It retains the command and observed delay as a
+local transition with the handler's guards and the callback fields observed
+changing at the crossing. The final route is replayed from boot. Delays can
+vary with history and seed.
+
+Use `--room 234` or `--room 93` to test calling and entering the upper or
+lower elevator. Inspect `steps[].rule.callback` and `steps[].commands`.
+The probe uses a reachable arrival history. It does not acquire additional
+items to satisfy a control's prerequisites. A relaxed room can also depend
+on incompatible histories. The status `outside relaxed frontier` means the
+compiled graph lacks a route even with correlations ignored.

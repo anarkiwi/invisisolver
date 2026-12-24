@@ -1,6 +1,7 @@
 """Exercise room interfaces and inventory regression from boot."""
 
 import json
+from pathlib import Path
 from types import SimpleNamespace
 import pytest
 
@@ -58,3 +59,29 @@ def test_early_termination(monkeypatch):
     monkeypatch.setattr(location_events.panel, "replay_trace", trace)
     args = SimpleNamespace(seed=1, story=None, solver=None, wait_limit=3)
     assert location_events.observe(args, ["enter"]) == ["enter", "wait"]
+
+
+def test_elevator_calls():
+    """Reach both cars by pressing independent local buttons and waiting."""
+    args = SimpleNamespace(
+        story=Path("target/planetfall.z3"),
+        solver=Path("target/release/invisisolver"),
+        seed=1,
+        output=78302,
+        wait_limit=16,
+        limit=10000,
+    )
+    compiler, arcs, target, _ = location_ir.build(args)
+    table, coverage = location_ir.discover(args, compiler, arcs, target)
+    for room, button, callback in [
+        (234, "push blue button", 70132),
+        (93, "push red button", 70180),
+    ]:
+        assert room in coverage["reachable"]
+        result = location_ir.solve(args, compiler, table, room, [])
+        assert result["replay"]["status"] == "predicates reached"
+        (call,) = [a for a in result["steps"] if a["rule"].get("callback") == callback]
+        assert call["source"] == call["target"] == 35
+        assert call["commands"][0] == button
+        assert set(call["commands"][1:]) == {"wait"}
+        assert call["cost"] == len(call["commands"])
