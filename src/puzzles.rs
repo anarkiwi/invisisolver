@@ -1,4 +1,5 @@
 //! Fresh-start search over unordered, potentially transient conjunctions.
+mod access;
 use crate::{
     Generator, Goal, Novelty, Outcome, State, World, advance, entry, frotz, machine, parent, play,
 };
@@ -53,6 +54,7 @@ struct Task {
     terminal_pc: usize,
     goals: BTreeMap<String, Vec<Fact>>,
     inference: Option<Inference>,
+    access: Option<access::Map>,
 }
 
 #[derive(Deserialize)]
@@ -168,7 +170,7 @@ fn path(steps: &[Step], mut i: usize) -> Vec<&str> {
     commands
 }
 
-type Priority = (u32, Option<Reverse<usize>>, usize);
+type Priority = (u32, bool, Option<Reverse<usize>>, usize);
 
 #[derive(Default)]
 struct Frontier {
@@ -177,6 +179,7 @@ struct Frontier {
     novelty: HashMap<(u64, u16), Novelty>,
     subsets: HashSet<(u64, usize, Vec<usize>)>,
     deficits: HashMap<(u64, u8), usize>,
+    deferred: HashMap<usize, Vec<String>>,
     waits: HashSet<(u64, u16)>,
 }
 
@@ -203,7 +206,7 @@ fn actions(generator: &Generator, state: &State) -> Vec<String> {
 
 pub(crate) fn run(story: &[u8], args: &[String]) -> Result<()> {
     let [file, mode, limit, depth, seed] = args else {
-        bail!("--puzzles FILE flat|milestones|subsets|inferred PROBES DEPTH SEED")
+        bail!("--puzzles FILE flat|milestones|subsets|inferred|access PROBES DEPTH SEED")
     };
     let budget = limit.parse::<usize>()?;
     let depth = depth.parse::<usize>()?;
@@ -213,7 +216,7 @@ pub(crate) fn run(story: &[u8], args: &[String]) -> Result<()> {
     ensure!(
         matches!(
             mode.as_str(),
-            "flat" | "milestones" | "subsets" | "inferred"
+            "flat" | "milestones" | "subsets" | "inferred" | "access"
         ) && seed > 0
             && budget > 0
             && depth > 0,
@@ -233,7 +236,17 @@ pub(crate) fn run(story: &[u8], args: &[String]) -> Result<()> {
         "invalid goal set"
     );
     let guided = mode != "flat";
-    let inference = if mode == "inferred" {
+    let routes = if mode == "access" {
+        let graph = task
+            .access
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("missing access map"))?;
+        ensure!(graph.valid(count), "invalid access map");
+        Some(graph)
+    } else {
+        None
+    };
+    let inference = if mode == "inferred" || routes.is_some() {
         Some(
             task.inference
                 .as_ref()
@@ -287,7 +300,7 @@ pub(crate) fn run(story: &[u8], args: &[String]) -> Result<()> {
             .or_insert_with(|| Novelty::new(false))
             .admit(&initial, &initial);
     }
-    frontier.push(0, &steps[0], root.clone(), false, (0, None, 0));
+    frontier.push(0, &steps[0], root.clone(), false, (0, true, None, 0));
     let mut best = 0;
     let mut found = 0;
     let mut witnesses = Vec::new();
@@ -301,35 +314,52 @@ pub(crate) fn run(story: &[u8], args: &[String]) -> Result<()> {
     let mut won = false;
     let trace = std::env::var_os("INVISISOLVER_TRACE").is_some();
     let start = Instant::now();
-    'search: while let Some((_, _, Reverse(index))) = frontier.queue.pop() {
+    'search: while let Some((mut priority, _, Reverse(index))) = frontier.queue.pop() {
         let (state, waiting) = frontier.live.remove(&index).unwrap();
         let previous = steps[index].mask;
         let level = steps[index].depth + 1;
-        let mut options = if waiting {
-            vec![]
+        let options = if let Some(rest) = frontier.deferred.remove(&index) {
+            rest
         } else {
-            actions(&generator, &state)
-        };
-        if !waiting
-            && let (Some(rules), Some(grammar)) = (inference, &generator.grammar)
-            && !rules.bindings.is_empty()
-        {
-            let mut extra = Vec::new();
-            grammar.guarded(&state.memory, &rules.bindings, &mut extra);
-            for cmd in extra {
-                if !options.contains(&cmd) {
-                    options.push(cmd);
+            let mut options = if waiting {
+                vec![]
+            } else {
+                actions(&generator, &state)
+            };
+            if !waiting
+                && let (Some(rules), Some(grammar)) = (inference, &generator.grammar)
+                && !rules.bindings.is_empty()
+            {
+                let mut extra = Vec::new();
+                grammar.guarded(&state.memory, &rules.bindings, &mut extra);
+                for cmd in extra {
+                    if !options.contains(&cmd) {
+                        options.push(cmd);
+                    }
                 }
             }
-        }
-        if steps[index].command == "wait"
-            || frontier.waits.insert((
-                if guided { previous } else { 0 },
-                World::read(&state.memory)?.room,
-            ))
-        {
-            options.push("wait".into());
-        }
+            if steps[index].command == "wait"
+                || frontier.waits.insert((
+                    if guided { previous } else { 0 },
+                    World::read(&state.memory)?.room,
+                ))
+            {
+                options.push("wait".into());
+            }
+            if !waiting && let Some(graph) = routes {
+                let focus =
+                    graph.preferred(&task, &generator, &state.memory, previous, &options)?;
+                if !focus.is_empty() && focus.len() < options.len() {
+                    let (preferred, rest) =
+                        options.into_iter().partition(|cmd| focus.contains(cmd));
+                    priority.1 = false;
+                    frontier.deferred.insert(index, rest);
+                    frontier.push(index, &steps[index], state.clone(), false, priority);
+                    options = preferred;
+                }
+            }
+            options
+        };
         if trace && !waiting {
             eprintln!(
                 "expand room={} path={:?} options={options:?}",
@@ -398,7 +428,7 @@ pub(crate) fn run(story: &[u8], args: &[String]) -> Result<()> {
                 ))
                 .or_insert_with(|| Novelty::new(false))
                 .admit(&initial, &world);
-            if matches!(mode.as_str(), "subsets" | "inferred") && partial > 0 {
+            if matches!(mode.as_str(), "subsets" | "inferred" | "access") && partial > 0 {
                 for (i, group) in task.goals.values().enumerate() {
                     if group.len() < 2 || mask & (1 << i) != 0 {
                         continue;
@@ -472,6 +502,7 @@ pub(crate) fn run(story: &[u8], args: &[String]) -> Result<()> {
                     wait_only,
                     (
                         history.count_ones(),
+                        true,
                         capacity,
                         if guided { partial } else { 0 },
                     ),

@@ -7,7 +7,7 @@ import sys
 
 import pytest
 
-from tools import puzzle_ir, puzzle_study
+from tools import access, puzzle_ir, puzzle_study
 
 SOLVER = Path("target/release/invisisolver")
 STORY = Path("target/planetfall.z3")
@@ -50,3 +50,49 @@ def test_no_dependency_without_target(monkeypatch):
     )
     with pytest.raises(ValueError, match="story mismatch"):
         puzzle_ir.compile_task(STORY, SOLVER, task)
+
+
+def test_access_panel(tmp_path, monkeypatch, capsys):
+    """Both arms score the same goals after route selection and independent replay."""
+    compiled = puzzle_ir.compile_task(STORY, SOLVER, json.loads(TASK.read_bytes()))
+    assert compiled["access"]["requires"] == {"125": [12, 141], "12": [94]}
+    (tmp_path / "planetfall.json").write_text(json.dumps(compiled), encoding="utf8")
+    monkeypatch.setattr(puzzle_study.plan_study, "ENDINGS", {"planetfall": ("won",)})
+    puzzle_study.main(
+        [
+            str(tmp_path / "panel"),
+            "--access",
+            "--tasks",
+            str(tmp_path),
+            "--seeds",
+            "1",
+            "--match-work",
+            "--probes",
+            "20000",
+            "--vm",
+            str(SOLVER),
+        ]
+    )
+    report = json.loads(capsys.readouterr().out)
+    base = report["inferred"]["planetfall-1"]
+    candidate = report["access"]["planetfall-1"]
+    assert candidate["probes"] == base["probes"]
+    assert set(candidate["achieved"]) == set(base["achieved"]) | {"ladder"}
+    assert "ladder" in base["missing"]
+
+
+def test_dynamic_guards():
+    """Fold direction-dependent guards without freezing live attributes."""
+    test = {
+        "field": "global:82",
+        "direction": 25,
+        "op": "eq_any",
+        "values": [29],
+        "truth": True,
+    }
+    assert access.fold_test(test, 1) is False
+    assert access.fold_test(dict(test, parser=True), 1) is None
+    assert access.fold_test({"field": "array:2:4:2", "op": "zero"}, 1) is None
+    assert access.fold_test(
+        {"field": "attribute:4:11", "op": "zero", "truth": False}, 1
+    ) == {"attribute": [4, 11, True]}

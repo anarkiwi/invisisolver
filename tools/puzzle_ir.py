@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 from itertools import product
 
-from tools import action_sites, dispatch, room_map, victory_slice, world
+from tools import access, action_sites, dispatch, room_map, victory_slice, world
 
 
 def guards(fn, effect):
@@ -168,16 +168,17 @@ def gated_targets(task, fields, graph):
 
 def infer_rules(callbacks, roles, targets, take):
     """Regress a gate through its release flag and tool transfer."""
-    supports = set()
     bindings = defaultdict(lambda: defaultdict(set))
     acquisitions = set()
+    dependencies = set()
     for target, actor, door in targets:
         for lock, key in barriers(callbacks, door, roles, take):
             for tool, action, other in transfers(callbacks, roles, key, actor):
-                supports.update((obj, actor) for obj in (lock, key, tool))
+
                 bindings[tool][action].add(other)
                 acquisitions.add((target, actor))
-    return supports, bindings, acquisitions
+                dependencies.add((actor, door, lock, key, tool))
+    return bindings, acquisitions, dependencies
 
 
 def compile_task(story, solver, task):
@@ -188,7 +189,6 @@ def compile_task(story, solver, task):
     if ir["story_sha256"] != task["story_sha256"]:
         raise ValueError("story mismatch")
     functions, _, slots = action_sites.handler_index(ir)
-    roles = victory_slice.parser_roles(ir["functions"], slots)
     direct = {v: k for k, v in slots.items()}.get("direct")
 
     take = {
@@ -196,16 +196,27 @@ def compile_task(story, solver, task):
         for g in ir["grammar"]["forms"]
         if any(t["template"] == "get <direct>" for t in g["templates"])
     }
-    supports, bindings, acquisitions = infer_rules(
+    graph = room_map.compile_graph(ir, roots, fields)
+    bindings, acquisitions, dependencies = infer_rules(
         object_handlers(functions, roots, ir["grammar"]["directions"]),
-        roles,
-        gated_targets(task, fields, room_map.compile_graph(ir, roots, fields)),
+        victory_slice.parser_roles(ir["functions"], slots),
+        gated_targets(task, fields, graph),
         take,
     )
     return dict(
         task,
+        access=access.compile_access(graph, dependencies),
         inference={
-            "supports": [{"parent": list(pair)} for pair in sorted(supports)],
+            "supports": [
+                {"parent": list(pair)}
+                for pair in sorted(
+                    {
+                        (item, actor)
+                        for actor, _, *items in dependencies
+                        for item in items
+                    }
+                )
+            ],
             "bindings": {
                 str(k): [[a, sorted(ids)] for a, ids in sorted(v.items())]
                 for k, v in bindings.items()

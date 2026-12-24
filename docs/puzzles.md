@@ -21,6 +21,7 @@ All modes generate commands from live object scope, grammar and direction proper
 * `milestones` prioritizes the number of distinct milestones already reached, then the number of currently matching atoms in unfinished goals, then shorter paths. Novelty is partitioned by the achieved set. Wait transitions get a separate partition per room, so observing an event elsewhere cannot suppress the same event at an exit.
 * `subsets` uses the same ranking as `milestones`. It also admits the first occurrence of each nonempty set of currently true atoms within an unfinished conjunction, per achieved milestone set. It records only observed combinations. It does not combine observations from separate paths. States with the same subset can still differ in location, timing or other prerequisites.
 * `inferred` requires a [compiled task](#infer-acquisition-dependencies). It extends subset search with unscored prerequisites, story-derived grammar bindings and weight estimates.
+* `access` uses [live room routing](#live-room-routing) to prioritize commands for unfinished object goals and their dependencies.
 
 `achieved` belongs to one returned path. `reached` is the union across branches with individual witnesses. `unseen_atoms` lists zero-based positions in each conjunction never observed at successor prompts. An empty list on an unreached goal signals a failure to establish the atoms together. Pruning and a finite budget can miss feasible plans.
 
@@ -78,6 +79,43 @@ These patterns produce candidate dependencies. A door can have a bypass,
 a handler can have unrelated branches, and other games can implement
 capacity differently. Unsupported chains leave the policy equivalent
 to `subsets` when no hints are emitted.
+
+## Live room routing
+
+Regenerate the compiled tasks above to include the direction graph.
+Both arms use the same compiled files and original scoring goals.
+
+```sh
+target/release/invisisolver target/planetfall.z3 --puzzles \
+    target/inferred-tasks/planetfall.json access 40000 512 1
+python -m tools.puzzle_study target/access-study --tasks target/inferred-tasks \
+    --access --match-work --probes 40000 >target/access-study.json
+```
+
+[Compilation](../tools/access.py) folds tests on the source room and
+direction, retaining global and attribute tests for evaluation at the
+current prompt. The [planner](../src/puzzles/access.rs) follows containment
+to locate each actor and target. For each actor it runs Dijkstra's algorithm
+with a pair of costs, minimizing the number of failed or unknown crossings
+and then the number of moves. Rooms with zero failed or unknown crossings
+form the estimated reachable region. The planner keeps every equally
+cheap predecessor and backtracks through the resulting directed acyclic
+graph. It can recommend all tied first moves without enumerating all paths.
+Conditions may change en route.
+
+For each destination beyond the region, the planner follows the first
+blocking door's inferred dependencies recursively, skipping held resources
+and breaking cycles. It prefers first moves, available commands mentioning
+local targets or their containers, and drops for an overweight pickup.
+At equal progress, other commands are deferred for later expansion from
+the same VM state. A finite budget can run out before those commands run.
+Every preferred action still costs a VM probe.
+
+Routing uses directional properties and exit routines. Special transfers,
+arrival redirects and goals expressed only as global variables still rely
+on exploration. Guard evaluation can identify a blocked crossing without
+knowing how to enable it. Resource inference currently recognizes the
+door and tool pattern described above.
 
 ## Development panel
 
@@ -250,3 +288,42 @@ the door-opening successor but never attempted pickup within the panel
 budget. Separate follow-up runs at 80,000 probes each acquired it on
 both remaining seeds. Fresh dfrotz replays confirmed possession on
 all four routes. The follow-ups are outside the paired comparison.
+
+### Live routing experiment
+
+The hypothesis was that ranking commands by live route cost would reduce
+the probes spent reaching known goals. The reference was `inferred` in
+the same release build. Both arms used the same five compiled tasks,
+seeds 1, 2, 3 and 42, a depth bound of 512 and 40,000 probes per case.
+
+A development variant that kept only one cheapest predecessor lost the
+club on a separate branch in Zork II seed 3. After the gazebo, north then
+southwest and south then west both reach Path Near Stream. With identical
+subsequent inputs, independent replay found the club only after the first
+approach. The single-predecessor run rejected the second step of that
+approach at probe 27,479. Keeping tied predecessors recovered the club
+at probe 33,916. The distinction concerns route selection. The map still
+cannot predict all outcomes of the Carousel Room.
+
+| Planetfall seed | First ladder probe with live routing | Commands in verified path |
+| --- | ---: | ---: |
+| 1 | 7,852 | 61 |
+| 2 | 10,757 | 62 |
+| 3 | 10,617 | 63 |
+| 42 | 10,083 | 62 |
+
+Independent dfrotz replays confirmed all four pickups. On seed 1 the
+reference needed 23,624 probes to discover the same 61 commands. The
+search records count includes discarded snapshots' path metadata. One
+local 40,000-probe run measured peak RSS of 12,984 KiB for the reference
+and 11,764 KiB for live routing. This single measurement cannot establish
+a general memory improvement.
+
+With tied predecessors, both policies spent 800,000 probes. Single-path
+checks rose from 97 to 99 and coverage across branches rose from 99 to
+101. Planetfall seeds 2 and 42 gained the ladder. The other four games
+retained the same goal coverage. Failed speculative VM probes fell from
+1,101 to 1,028. Neither arm won a game. Both protected literal suites
+retained their results against b24df85. Stoneburner nominated the
+candidate with no measured losses. These are development cases, including
+the seed used to investigate the club. The policy remains experimental.

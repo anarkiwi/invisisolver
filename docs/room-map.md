@@ -52,7 +52,7 @@ door crossings into intermediate graph nodes and computes immediate dominators
 from the actor's initial room. A door dominating the target room becomes a
 candidate prerequisite, even several steps upstream. A mapped bypass can
 remove that prerequisite. Missing edges can create false requirements and
-infeasible edges can hide real ones. The compiler sends hints to the
+infeasible edges can hide real ones. The [live access policy](puzzles.md#live-room-routing) recomputes routes at each expansion. The compiler sends hints to the
 experimental search. The VM still verifies each action.
 
 ## Measure coverage

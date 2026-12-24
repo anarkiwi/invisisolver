@@ -176,6 +176,10 @@ impl Grammar {
         })
     }
 
+    pub(crate) fn direction(&self, id: u8) -> Option<&String> {
+        self.directions.get(&id)
+    }
+
     pub fn directions(&self) -> impl Iterator<Item = &String> {
         self.directions.values()
     }

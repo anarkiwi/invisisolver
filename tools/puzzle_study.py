@@ -145,11 +145,7 @@ def freeze(args, cases):
         budget=1,
         units=sorted(set(stories.values())),
         stories=stories,
-        policies=(
-            ["subsets", "inferred"]
-            if args.inferred
-            else (["milestones", "subsets"] if args.subsets else ["flat", "milestones"])
-        ),
+        policies=args.policies,
         gates=["replay"],
     )
     plan["protocol"].update(
@@ -167,14 +163,19 @@ def main(argv=None):
     """Freeze a deterministic panel or check the independent reference."""
     parser = budget_score.parser_for(__doc__)
     policies = parser.add_mutually_exclusive_group()
-    policies.add_argument(
-        "--inferred", action="store_true", help="compare subsets with compiled IR tasks"
-    )
-    policies.add_argument(
-        "--subsets",
-        action="store_true",
-        help="compare milestones against goal subset novelty",
-    )
+    parser.set_defaults(policies=["flat", "milestones"])
+    for baseline, candidate in (
+        ("milestones", "subsets"),
+        ("subsets", "inferred"),
+        ("inferred", "access"),
+    ):
+        policies.add_argument(
+            f"--{candidate}",
+            action="store_const",
+            dest="policies",
+            const=[baseline, candidate],
+            help=f"compare {baseline} with {candidate}",
+        )
     parser.add_argument("--tasks", type=Path, default=Path("tests/puzzles"))
     parser.add_argument("--seeds", type=int, nargs="+", default=[1, 2, 3, 42])
     parser.add_argument("--depth", type=int, default=512)
