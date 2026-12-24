@@ -91,3 +91,35 @@ Planetfall's booth transfer and arrival redirect have known destination
 candidates but incomplete prompt-level guard agreement. Missing pairs
 elsewhere include Suspended's vehicle, Zork I's mirror, Zork II's balloon
 and timed returns in Zork III. Full map completeness remains unverified.
+
+## Planetfall reachability and the ending
+
+Run the static analysis on the pinned V3 release with one player and room
+global 0. The optional output PC comes from the labelled puzzle fixture.
+
+```sh
+umask 077
+mkdir -p target/maps
+python -m tools.room_closure target/planetfall.z3 --terminal-pc 78302 > target/maps/closure.json
+```
+
+The extractor recognizes paired vocabulary and handler entries through the
+IR copy into a callable property. This exposes the elevator control routine
+41402 and its registered callback 77584. The selector (global 174) and
+door (object 119, attribute 11) gate the exit from room 113 to room 190.
+
+- `walking` closes only projected exits from the initial player location.
+  It reaches four rooms. The pod exits require object 182's open bit.
+- `waves` records changes to reachable rooms and blocked exits as finite
+  rules add possible values. Wave numbers measure propagation, not turns.
+  `sites` follows exact writers recursively. Indirect candidates remain
+  separate. Values from incompatible histories can coexist.
+- `terminal` identifies the handler owning the supplied output. Z3 checks
+  equivalence at handler entry against its literal guards. The main loop
+  dispatches event 6 at PC 23126 to the actor's parent after command
+  processing. In room 190 the output requires that event and nonzero
+  globals 55, 59 and 117. The proof covers the local handler only.
+- Add `--commands PATH --seed 1` for a separate replay of one command per
+  line after extraction. The winning guide visits 65 distinct rooms, all
+  included among the 105 relaxed rooms. Coverage alone cannot establish
+  that a single playable route satisfies the guards.

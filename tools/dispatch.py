@@ -105,7 +105,62 @@ def candidates(ir, fields):
                         yield f"callback:{slot}:{index}", packed
 
 
-def expand(solver, path, story, fields, options):
+def paired_handlers(fn, called):
+    """Recognize handler_property := room_table[2 * index + 1]."""
+
+    def expr(atom):
+        return fn["defs"].get(str(atom.get("ref")), {})
+
+    for effect in fn["effects"]:
+        if effect["op"] != "store_property":
+            continue
+        _, prop, value = effect["args"]
+        load = expr(value)
+        if prop.get("word") not in called or load.get("op") != "word_at":
+            continue
+        base, index = map(expr, load["args"])
+        if base.get("op") != "property_address" or index.get("op") != "add":
+            continue
+        stride, offset = index["args"]
+        mul = expr(stride)
+        if (
+            offset == {"word": 1}
+            and mul.get("op") == "mul"
+            and mul["args"][1] == {"word": 2}
+        ):
+            yield base["args"][1].get("word")
+
+
+def table_handlers(ir, fields):
+    """Find packed routine columns copied into indirectly called properties."""
+    functions = ir["functions"].values()
+    called = set()
+    for fn in functions:
+        for effect in fn["effects"]:
+            if effect["op"] == "call":
+                expr = fn["defs"].get(str(effect["args"][0].get("ref")), {})
+                if expr.get("op") == "property" and "word" in expr["args"][1]:
+                    called.add(expr["args"][1]["word"])
+    tables = {n for fn in functions for n in paired_handlers(fn, called)}
+    for key, field in fields.items():
+        if (
+            key.startswith("property:")
+            and int(key.split(":")[2]) in tables
+            and field["width"] % 4 == 0
+        ):
+            for shift in range(0, field["width"] * 8, 32):
+                yield key, (field["initial"] >> shift) & 65535
+
+
+def _bindings(ir, fields, paired):
+    yield from candidates(ir, fields)
+    if paired:
+        yield from table_handlers(ir, fields)
+
+
+def expand(
+    solver, path, story, fields, options, *, paired=False
+):  # pylint: disable=too-many-arguments
     """Relift the closure of discovered roots, retaining binding evidence."""
     roots = defaultdict(set)
     entry = int.from_bytes(story[6:8], "big") - 1
@@ -125,7 +180,7 @@ def expand(solver, path, story, fields, options):
             raise ValueError("IR story mismatch")
         ir.setdefault("grammar", {"directions": {}, "forms": []})
         found = set()
-        for label, packed in candidates(ir, fields):
+        for label, packed in _bindings(ir, fields, paired):
             pc = packed * 2
             if (
                 64 <= pc < len(story)

@@ -200,6 +200,16 @@ class Slice:
         ]
         if len(start) != 1:
             raise ValueError(f"expected one lifted {operation} instruction")
+        graph = self.dependencies(start)
+        return {
+            "output": start[0],
+            "roles": self.roles,
+            "sites": graph,
+            "definitions": self.definitions(graph),
+        }
+
+    def dependencies(self, start):
+        """Close arbitrary producer sites under data and control dependencies."""
         pending = deque(start)
         graph = {}
         while pending:
@@ -212,12 +222,7 @@ class Slice:
                     pending.extend(read.get("writers", ()))
                     if "call_site" in read:
                         pending.append(read["call_site"])
-        return {
-            "output": start[0],
-            "roles": self.roles,
-            "sites": graph,
-            "definitions": self.definitions(graph),
-        }
+        return graph
 
     def definitions(self, graph):
         """Retain only referenced expressions, including cyclic phi inputs."""

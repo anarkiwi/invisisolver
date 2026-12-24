@@ -225,7 +225,15 @@ class _Transfers:
                 yield from self.extend(key)
 
 
-def closure(initial, rules):
+def _waves(ready, domains, observe):
+    while ready:
+        for _ in range(len(ready)):
+            yield ready.popleft()
+        if observe:
+            observe(domains)
+
+
+def closure(initial, rules, *, observe=None):
     """Fire each assignment once when its last field constraint becomes possible."""
     domains = {key: {value} for key, value in initial.items()}
     transfers = _Transfers(domains)
@@ -243,8 +251,8 @@ def closure(initial, rules):
                 waiting[key].append((i, test))
         if not missing[i]:
             ready.append(i)
-    while ready:
-        for key, values in transfers.apply(relations[ready.popleft()]):
+    for i in _waves(ready, domains, observe):
+        for key, values in transfers.apply(relations[i]):
             for j, test in waiting[key]:
                 if key in missing[j] and (
                     not values.isdisjoint(test[1])

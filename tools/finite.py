@@ -413,12 +413,7 @@ def compile_story(story, solver, output=None, operation="output"):
     data = story.read_bytes()
     fields = world.inventory(data)
     ir, roots = dispatch.expand(solver, story, data, fields, ["--handlers"])
-    report, flow = model.build_with_flow(data, fields, ir)
-    report["motion"] = finite_grammar.motion_functions(
-        report, (solver, story, ir["story_sha256"])
-    )
-    index = bindings.compile_index(story, ir)
-    result = project(report, sorted(set().union(*index.nouns.values())), flow, data)
+    result = compile_ir(story, solver, data, fields, ir)
     if output is not None:
         graph = victory_slice.Slice(ir, roots, fields).trace(output, operation)
         result["victory"] = {
@@ -435,6 +430,16 @@ def compile_story(story, solver, output=None, operation="output"):
             ],
         }
     return result
+
+
+def compile_ir(story, solver, data, fields, ir):
+    """Project an existing lift with its dispatch evidence."""
+    report, flow = model.build_with_flow(data, fields, ir)
+    report["motion"] = finite_grammar.motion_functions(
+        report, (solver, story, ir["story_sha256"])
+    )
+    index = bindings.compile_index(story, ir)
+    return project(report, sorted(set().union(*index.nouns.values())), flow, data)
 
 
 def movement_calls(report, roles, pairs):
