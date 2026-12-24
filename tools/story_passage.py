@@ -2,7 +2,7 @@
 
 import networkx as nx
 
-from tools import blind_access, finite_plan, room_history
+from tools import story_access, finite_plan, room_history
 
 
 def portal(access, arcs, target):
@@ -18,7 +18,7 @@ def portal(access, arcs, target):
             and arc.target in region
             and arc.commands
         ):
-            for item in blind_access.credentials(access, (arc.source, arc.target)):
+            for item in story_access.credentials(access, (arc.source, arc.target)):
                 yield arc, item
 
 

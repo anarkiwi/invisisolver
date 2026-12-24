@@ -28,13 +28,38 @@ def literals(expr, roles, role):
     return {v["word"] for v in args if "word" in v}
 
 
-def loads(functions, direct, actor):
+def fixed_load(helper):
+    """Match a loop merging a recursive weight with a constant increment."""
+    defs = helper["defs"]
+    for expr in defs.values():
+        if not isinstance(expr["op"], dict) or "phi" not in expr["op"]:
+            continue
+        terms = [defs.get(str(a.get("ref")), {}) for a in expr["args"]]
+        if len(terms) != 2 or not all(t.get("op") == "add" for t in terms):
+            continue
+        if terms[0]["args"][0] != terms[1]["args"][0]:
+            continue
+        weights = {k: v for t in terms for k, v in t["args"][1].items()}
+        if "word" in weights and "result" in weights:
+            for test in defs.values():
+                if test["op"] == "attribute" and "word" in test["args"][1]:
+                    return test["args"][1]["word"], weights["word"]
+    return None
+
+
+def loads(functions, direct, actor, actor_slot=None):
     """Recognize weight(item) + weight(actor) > global in the take helper."""
+
+    def receiver(arg):
+        return arg == {"word": actor} or (
+            actor_slot is not None and arg.get("global", {}).get("slot") == actor_slot
+        )
+
     for fn in functions.values():
         calls = {e["pc"]: e["args"] for e in fn["effects"] if e["op"] == "call"}
         if not any(
             e["op"] == "move"
-            and e["args"][1] == {"word": actor}
+            and receiver(e["args"][1])
             and e["args"][0].get("global", {}).get("slot") == direct
             for e in fn["effects"]
         ):
@@ -51,33 +76,47 @@ def loads(functions, direct, actor):
                 len(first) == len(second) == 2
                 and first[0] == second[0]
                 and first[1].get("global", {}).get("slot") == direct
-                and second[1] == {"word": actor}
+                and receiver(second[1])
             ):
                 continue
             helper = functions.get(2 * first[0].get("word", 0))
             if not helper:
                 continue
-            props = {
-                d["args"][1]["word"]
-                for d in helper["defs"].values()
-                if d["op"] == "property"
-                and d["args"][0] == {"input": 0}
-                and "word" in d["args"][1]
+            yield from weight_model(helper, first[0], actor, right["global"]["slot"])
+
+
+def weight_model(helper, target, actor, limit):
+    """Bind recursive child exceptions to the active actor's load test."""
+    props = {
+        d["args"][1]["word"]
+        for d in helper["defs"].values()
+        if d["op"] == "property"
+        and d["args"][0] == {"input": 0}
+        and "word" in d["args"][1]
+    }
+    exclude = {
+        test["args"][1]["word"]
+        for e in helper["effects"]
+        if e["op"] == "call" and e["args"][0] == target
+        for test, truth in guards(helper, e)
+        if not truth and test["op"] == "attribute" and "word" in test["args"][1]
+    }
+    if not exclude and len(props) == 1:
+        if fixed := fixed_load(helper):
+            yield {
+                "actor": actor,
+                "property": props.pop(),
+                "excluded": fixed[0],
+                "increment": fixed[1],
+                "limit": limit,
             }
-            exclude = {
-                test["args"][1]["word"]
-                for e in helper["effects"]
-                if e["op"] == "call" and e["args"][0] == first[0]
-                for test, truth in guards(helper, e)
-                if not truth and test["op"] == "attribute" and "word" in test["args"][1]
-            }
-            if len(props) == len(exclude) == 1:
-                yield {
-                    "actor": actor,
-                    "property": props.pop(),
-                    "excluded": exclude.pop(),
-                    "limit": right["global"]["slot"],
-                }
+    if len(props) == len(exclude) == 1:
+        yield {
+            "actor": actor,
+            "property": props.pop(),
+            "excluded": exclude.pop(),
+            "limit": limit,
+        }
 
 
 def guarded_values(fn, effect, roles, role):

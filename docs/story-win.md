@@ -28,8 +28,8 @@ Only `solved: true` certifies that dfrotz printed the supplied markers.
 A marker for a room description tests arrival only. For example,
 `--ending 'You are behind the white house.'` gives a short reachable
 goal in Zork I. When the ending is blocked, `prefix` is a partial
-native replay for the predicates in `achieved`. The solver tries adding
-one requirement at a time, preserving all requirements it already met.
+native replay for the predicates in `achieved`. Collection search checks deposits together at replay boundaries and can
+borrow deposited tools for later requirements.
 `unreachable` refers to the compiled model. A missing transition in
 that model can leave a solvable puzzle out of reach.
 
@@ -50,18 +50,34 @@ search from the observed state.
 
 ### Experimental results
 
-The four seed-1 runs with default bounds and the ending and score checks
-in `tools.plan_study.ENDINGS` have **no verified full-game wins**.
+The integration test copies each story to an anonymous filename and supplies
+the ending and maximum-result markers from `tools.plan_study.ENDINGS`.
+With seed 1 and the default bounds, each generated command list passes
+a fresh dfrotz replay.
 
-| Story | Verified progress | Remaining gap |
+| Story | Verified result | Planning constraints |
 | --- | --- | --- |
-| Planetfall | Both requests delivered and one repair flag set in 128 commands | Two repairs and the final journey |
-| Zork I | One deposit and one scoring visit in 12 commands | Two of 19 deposits lack relaxed support and 16 more lack a joint replay |
-| Zork III | Two equipment requirements together in 15 commands | Five missing equipment transfers |
-| Suspended | Three caller requirements recovered from code | Multi-actor movement and scheduling have no replay |
+| Planetfall 37 | Promotion and 80/80 | Guarded regions, repeated deliveries, survival and actor access |
+| Zork I 119 | Inside the Barrow and 350/350 | 19 deposits, four visits, actor custody, transport and joint action guards |
+| Zork III 25 | Completed quest and 7/7 | Equipment, one-time awards, movable rooms and remote controls |
+| Suspended 8 | Task complete and rank 1 | Concurrent movement, tool transfers, repair dependencies and selectors |
+
+Run `python -m pytest tools/test_story_win.py -k test_attempt` with the private
+fixtures in `target/`. Keep raw traces and generated command files private.
+
+The planner chooses routines from the structure of the recovered goal,
+object handlers and parser grammar. It reads no release identifier to select
+a strategy. Several routines encode assumptions about specific mechanisms.
+For example, the freight planner recognizes a two-stop carrier and reserves
+independent light sources on each side of a narrow crossing. The actor
+planner expects recognizable repair and selector handlers. These rules
+were developed against the four stories. Transfer to other story families
+and success across arbitrary seeds remain unverified.
 
 Room and item reachability in the relaxed model can combine mutually
-exclusive alternatives. Only a replay establishes that they coexist.
+exclusive alternatives. The planner also tests routes omitted from that
+model using interpreter observations. A failed search establishes no
+impossibility result.
 
 ## Release-specific reference strategies
 

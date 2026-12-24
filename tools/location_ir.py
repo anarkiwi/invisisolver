@@ -197,6 +197,22 @@ class ActorScopeError(ValueError):
         self.ir = ir
 
 
+def load_models(index, player, roles):
+    """Recognize actor-relative and literal inventory transfers."""
+    direct = next(
+        (int(k.split(":")[1]) for k, v in roles.items() if v == "direct"),
+        None,
+    )
+    actor_slot = next(
+        (int(k.split(":")[1]) for k, v in roles.items() if v == "actor"), None
+    )
+    return (
+        list(puzzle_ir.loads(index.functions, direct, player, actor_slot))
+        if direct is not None
+        else []
+    )
+
+
 class Compiler:  # pylint: disable=too-many-instance-attributes
     """Resolve room anchors through exits, dispatch properties and containment."""
 
@@ -249,15 +265,7 @@ class Compiler:  # pylint: disable=too-many-instance-attributes
             for a, rows in self.templates.items()
             if any(t["template"] == "get <direct>" for t in rows)
         }
-        direct = next(
-            (int(k.split(":")[1]) for k, v in index.roles.items() if v == "direct"),
-            None,
-        )
-        self.loads = (
-            list(puzzle_ir.loads(index.functions, direct, self.player))
-            if direct is not None
-            else []
-        )
+        self.loads = load_models(index, self.player, self.roles)
         self.take = take
         self.instruments = defaultdict(set)
         self.transfers = defaultdict(set)

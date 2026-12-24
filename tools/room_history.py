@@ -12,7 +12,6 @@ from tools import (
     endings,
     model,
     panel,
-    puzzle_study,
     room_closure,
     room_map,
     story_routes,
@@ -169,6 +168,8 @@ def verify_arrival(args, commands, goal, target):
 def confirm(args, commands, goal, target):
     """Verify both native arrival state and the independent ending."""
     changes = verify_arrival(args, commands, goal, target)
+    from tools import puzzle_study  # pylint: disable=import-outside-toplevel
+
     if not puzzle_study.ending(args, "planetfall", args.seed, commands):
         raise ValueError("unconfirmed ending")
     return changes

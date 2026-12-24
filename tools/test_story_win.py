@@ -43,11 +43,13 @@ assert not {"tools.specialized_win","tools.suspended","tools.plan_study"} & sys.
 
 
 @pytest.mark.parametrize("game", ["planetfall", "zork1", "zork3", "suspended"])
-def test_attempt(game):
+def test_attempt(game, tmp_path):
     """Each release must expose its own inferred requirements and verified progress."""
     marker, score = plan_study.ENDINGS[game]
+    story = tmp_path / "anonymous.z3"
+    shutil.copyfile(Path("target") / (game + ".z3"), story)
     args = argparse.Namespace(
-        story=Path("target") / (game + ".z3"),
+        story=story,
         solver=Path("target/release/invisisolver"),
         vm=Path("/usr/games/dfrotz"),
         seed=1,
@@ -58,9 +60,9 @@ def test_attempt(game):
     )
     result = story_win.solve(args)
     goal = result["goal"]
-    if result["solved"]:
-        assert story_win.replay(args, result["commands"])
-    elif game == "suspended":
+    assert result["solved"], result["status"]
+    assert story_win.replay(args, result["commands"])
+    if game == "suspended":
         assert goal["status"] == "indexed output" and len(result["actors"]) > 1
         (caller,) = goal["callers"]
         assert {k: v for k, [v], p in caller["guards"] if p} == {
@@ -70,27 +72,23 @@ def test_attempt(game):
         }
     elif game == "zork1":
         assert len(goal["budget"]["items"]) == 19
-        assert ("parent:105", [197], True) in result["achieved"]
-        assert ("@visited:27", [1], True) in result["achieved"]
-        assert result["prefix"]
-        assert not {key for key, _, _ in result["unreachable"]} & {
-            "parent:229",
-            "parent:140",
-            "parent:133",
-        }
+        assert not result["unreachable"]
+        assert not result["failed"]
+        assert set(k for k, _, _ in result["achieved"]) == set(
+            k for k, _, _ in story_win.requirements(goal)
+        )
     elif game == "zork3":
         assert len(goal["gates"][0]["equipment"]) == 7
-        assert {key for key, _, _ in result["achieved"]} >= {"parent:13", "parent:90"}
+        assert {key for key, _, _ in result["achieved"]} >= {
+            "parent:13",
+            "parent:90",
+            "parent:59",
+            "parent:77",
+            "parent:111",
+            "parent:148",
+            "parent:213",
+        }
     else:
-        assert not result["unreachable"]
-        assert result["status"] != "room unreachable in relaxed model"
-        assert result["checkpoints"][0]["phase"] == "production"
-        assert result["transfer_prefix"]
-        assert [
-            s["remaining"] for s in result["checkpoints"] if s["phase"] == "delivery"
-        ] == [1, 0]
-        assert goal["cycles"][0]["test"] in result["achieved"]
-        assert len(goal["cycles"]) == 1
         assert len(goal["guards"]) == 3
 
 

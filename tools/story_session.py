@@ -1,6 +1,6 @@
-"""Execute grounded Planetfall tasks from a fresh interpreter history."""
+"""Execute grounded room operations from a fresh interpreter history."""
 
-from tools import blind_access, finite_plan, joint_replay, room_history
+from tools import story_access, finite_plan, joint_replay, room_history, location_events
 
 
 class Run:
@@ -64,7 +64,7 @@ class Run:
     def transfer(self, verb, items):
         """Issue a multi-object transfer qualified by local vocabulary."""
         nouns = [
-            blind_access.phrase(self.compiler, item, self.room)
+            story_access.phrase(self.compiler, item, self.room)
             for item in sorted(items)
         ]
         if nouns:
@@ -85,3 +85,37 @@ class Run:
             self.achieve(origin, self.access.exits[origin, cabin])
         end = origin if reverse else switch["destination"]
         self.achieve(cabin, self.access.exits[cabin, end])
+
+
+def held(item, player):
+    """Require direct possession of an operand."""
+    return [f"parent:{item}", [player], True]
+
+
+def recruit(compiler, arcs, actor, key):
+    """Join a dormant actor's reward to a callback that can move the actor."""
+    (room,) = compiler.homes(actor)
+    field = f"parent:{key}"
+    handlers = {
+        a.rule["routine"]
+        for a in arcs
+        if a.source == room and a.rule.get("effects", {}).get(field) == compiler.player
+    }
+    commands = {
+        arc.commands
+        for arc, _, writes in location_events.triggers(compiler)
+        if arc.source == room
+        and arc.rule["routine"] in handlers
+        and f"parent:{actor}" in writes
+        and finite_plan.satisfies(
+            finite_plan.normalize(arc.rule["guards"]), compiler.initial
+        )
+    }
+    (activation,) = commands
+    return room, activation
+
+
+def eat(run, pool):
+    """Use an arbitrary accessible member of the discovered reset class."""
+    if finite_plan.satisfies(finite_plan.normalize(pool["guards"]), run.state()):
+        run.issue(*joint_replay.consume(run.compiler, pool, run.args, run.commands))

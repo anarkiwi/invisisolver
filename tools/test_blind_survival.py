@@ -2,7 +2,7 @@
 
 from types import SimpleNamespace
 from tools import (
-    blind_survival as survival,
+    story_resets as survival,
     location_ir,
     recursive_hazards,
     room_history,

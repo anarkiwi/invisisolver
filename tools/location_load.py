@@ -18,7 +18,9 @@ def forest(state, load):
 
     def weight(obj):
         own = state.get(f"property:{obj}:{prop}", state[f"default:{prop}"])
-        return own + sum(weight(child) for child in counted(obj))
+        children = counted(obj)
+        extra = load.get("increment", 0) * (len(tree.contents[obj]) - len(children))
+        return own + extra + sum(weight(child) for child in children)
 
     return tree, counted(load["actor"]), weight
 

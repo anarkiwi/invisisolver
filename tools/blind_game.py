@@ -5,13 +5,13 @@ import json
 
 
 from tools import (
-    blind_access,
-    blind_lab,
-    blind_remote,
-    blind_run,
-    blind_survival,
+    story_access,
+    story_registration,
+    story_device,
+    story_session,
+    story_resets,
     blind_tasks,
-    blind_terminal,
+    story_passage,
     joint_slice,
     location_ir,
     puzzle_study,
@@ -27,7 +27,7 @@ def transport(access, arcs, report):
     """Split recurring and downstream objectives at the inferred transport cut."""
     (motion,) = (cut["motion"] for cut in report["cuts"] if cut["motion"])
     (cycle,) = report["cycles"]
-    switches = dict(blind_access.switches(access, report)).values()
+    switches = dict(story_access.switches(access, report)).values()
     (service,) = (s for s in switches if cycle["target"] in s["goals"])
     (passage,) = (s for s in switches if report["target"] in s["goals"])
     repairs = [s for s in report["repairs"] if s["room"] in passage["goals"]]
@@ -38,7 +38,7 @@ def transport(access, arcs, report):
         "service": service,
         "transport": passage,
         "repairs": repairs,
-        "recruit": blind_tasks.recruit(access.compiler, arcs, actor, passage["key"]),
+        "recruit": story_session.recruit(access.compiler, arcs, actor, passage["key"]),
     }
 
 
@@ -46,29 +46,29 @@ def bind(access, arcs, report, table):
     """Ground producers from the active story without reading an itinerary."""
     c = access.compiler
     task = transport(access, arcs, report)
-    task.update(blind_survival.recover(c, arcs, report))
-    task["boot"] = blind_access.landing(table, report)
+    task.update(story_resets.recover(c, arcs, report))
+    task["boot"] = story_access.landing(table, report)
     (task["pool"],) = report["pools"]
     task["credentials"] = {
         task["service"]["key"],
         task["water"]["card"],
-        *blind_access.carried(task["motion"]["guards"], c.player),
+        *story_access.carried(task["motion"]["guards"], c.player),
     }
     task["pickups"] = [
         s for s in report["pickups"] if s["item"] not in task["credentials"]
     ]
     (task["remote"],) = report["remote"]
-    task["device"] = blind_remote.recover(c, arcs, report)
-    ((task["portal"], task["permit"]),) = blind_terminal.portal(
+    task["device"] = story_device.recover(c, arcs, report)
+    ((task["portal"], task["permit"]),) = story_passage.portal(
         access, arcs, task["remote"]["room"]
     )
-    task["lab"] = blind_lab.recover(c, arcs, task["permit"])
+    task["lab"] = story_registration.recover(c, arcs, task["permit"])
     return task
 
 
 def finish(run, entrance):
     """Satisfy all exit tests at once before taking the terminal action."""
-    blind_terminal.return_path(run, entrance["room"])
+    story_passage.return_path(run, entrance["room"])
     run.solve(entrance)
     run.issue(*entrance["commands"])
 
@@ -101,7 +101,7 @@ def requests(run, task):
     }
     needed = {
         f"parent:{k}"
-        for k in blind_access.carried(motion["guards"], run.compiler.player)
+        for k in story_access.carried(motion["guards"], run.compiler.player)
     }
     yield motion["position"], partial(
         blind_tasks.depart, run, task
@@ -126,17 +126,17 @@ def arrival(run, task):
             if lab["arrival"].get(f"parent:{transfer['actor']}") == 0:
                 removed.add(f"available:{transfer['actor']}")
     permit = f"parent:{task['permit']}"
-    yield permit, partial(blind_terminal.obtain, run, lab, task["permit"]), {
-        crossing
-    }, {permit}, removed
+    yield permit, partial(story_passage.obtain, run, lab, task["permit"]), {crossing}, {
+        permit
+    }, removed
     device = task["device"]
     remote = task["remote"]["test"][0]
-    yield remote, partial(blind_terminal.operate, run, task), {
+    yield remote, partial(story_passage.operate, run, task), {
         permit,
         f"parent:{device['device']}",
     }, {remote}
     escape = device["heat"][0]
-    yield escape, partial(blind_terminal.clear, run, device), {remote}, {escape}
+    yield escape, partial(story_passage.clear, run, device), {remote}, {escape}
     (entrance,) = run.report["entrances"]
     yield "victory", partial(finish, run, entrance), {
         escape,
@@ -153,9 +153,9 @@ def objectives(operators):
 def solve(args, analysis, arcs, table):
     """Execute a grounded partial order and check arrival in the native VM."""
     _, graph, goal, report = analysis
-    access = blind_access.Access(analysis[0], graph, arcs)
+    access = story_access.Access(analysis[0], graph, arcs)
     task = bind(access, arcs, report, table)
-    run = blind_run.Run(args, analysis, access, task["boot"])
+    run = story_session.Run(args, analysis, access, task["boot"])
     tasks = objectives([*requests(run, task), *arrival(run, task)])
 
     def step(_name, operation):

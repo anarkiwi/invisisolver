@@ -13,6 +13,7 @@ from tools import (
     model,
     panel,
     story_cycle,
+    story_equipment,
     story_supplies,
 )
 
@@ -165,13 +166,20 @@ def realize(args, steps, history=()):
     """Wait for callback assignments only until first observed completion."""
     commands = list(history)
     for arc in steps:
-        if "production" in arc.rule or "delivery" in arc.rule:
+        if arc.rule.keys() & {"production", "delivery", "encounter"}:
             try:
-                story_cycle.execute(args, commands, arc)
+                handler = story_equipment if "encounter" in arc.rule else story_cycle
+                handler.execute(args, commands, arc)
             except (ValueError, KeyError, subprocess.CalledProcessError):
                 return None
             continue
         commands.extend(arc.commands)
+        if "interrupts" in arc.rule:
+            turns = panel.replay_trace(args.solver, args.story, args.seed, commands)
+            changes = {k: v for turn in turns for k, _, v in model.deltas(turn)}
+            for key, response in arc.rule["interrupts"].items():
+                if not changes.get(key):
+                    commands.append(response)
         pending = arc.rule.get("completion")
         if not pending:
             continue
@@ -192,8 +200,21 @@ def realize(args, steps, history=()):
 
 
 def execute_plan(args, table, plan, history=()):
-    """Reserve capacity against the regressed demands at each acquisition."""
+    """Resolve live guards and confirm encounter effects against the suffix."""
     steps = [table.arcs[i] for i in plan["path"]]
+    commands = carry(args, table, plan, history, steps)
+    if commands and any("encounter" in arc.rule for arc in steps):
+        try:
+            return story_equipment.reconcile(
+                args, table, plan["bindings"], steps, commands
+            )
+        except (ValueError, subprocess.CalledProcessError):
+            return None
+    return commands
+
+
+def carry(args, table, plan, history, steps):
+    """Reserve capacity against the regressed demands at each acquisition."""
     compiler = getattr(table, "compiler", None)
     if not compiler or not compiler.loads:
         return realize(args, steps, history)

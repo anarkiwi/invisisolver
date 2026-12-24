@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from tools import blind_access as access, containment
+from tools import story_access as access, containment
 
 
 def roads(*edges):

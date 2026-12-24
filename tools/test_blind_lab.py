@@ -1,6 +1,12 @@
 """Verify that the delivery schedule follows the story's branch conditions."""
 
-from tools import blind_lab, finite_plan, location_events, location_ir, room_history
+from tools import (
+    story_registration,
+    finite_plan,
+    location_events,
+    location_ir,
+    room_history,
+)
 
 
 def test_delivery():
@@ -24,8 +30,8 @@ def test_delivery():
         for k, v in goal["effects"].items()
         if k.startswith("parent:") and v in compiler.rooms
     ]
-    plan = blind_lab.recover(compiler, arcs, item)
-    assert blind_lab.recover(compiler, arcs, compiler.player) is None
+    plan = story_registration.recover(compiler, arcs, item)
+    assert story_registration.recover(compiler, arcs, compiler.player) is None
     assert plan["room"] == plan["arrival"][f"parent:{item}"]
     assert plan["prerequisite"]["room"] != plan["room"]
     assert plan["entrance"]["callback"] != plan["callback"]
@@ -50,6 +56,6 @@ def test_delivery():
             if r["routine"] == plan["callback"]
             and finite_plan.satisfies(finite_plan.normalize(r["guards"]), state)
         ]
-        assert branch == goal or blind_lab.safe(compiler, branch)
+        assert branch == goal or story_registration.safe(compiler, branch)
         state[clock] += branch["deltas"][clock]
     assert branch == goal

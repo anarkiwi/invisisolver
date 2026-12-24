@@ -3,8 +3,11 @@
 import argparse
 from dataclasses import replace
 import json
+import logging
 from pathlib import Path
 import subprocess
+
+import networkx as nx
 
 from tools import (
     finite_plan,
@@ -15,15 +18,25 @@ from tools import (
     output_goal,
     panel,
     room_map,
+    story_actors,
+    story_barriers,
     story_calls,
+    story_collection,
+    story_custody,
     story_cost,
     story_cycle,
     story_deposit,
     story_effects,
+    story_equipment,
+    story_equipment_corridor,
     story_ground,
+    story_freight,
     story_motion,
+    story_interrupts,
+    story_interlocks,
     story_inventory,
     story_plan,
+    story_regions,
     story_score,
     story_supplies,
     task_plan,
@@ -81,6 +94,14 @@ def constraints(compiler, ir, goal, arcs):
     if gates:
         goal["gates"] = gates
     story_ground.created(compiler, ir, arcs, goal)
+    if budget:
+        story_barriers.doors(compiler, arcs)
+        story_barriers.closures(compiler, arcs)
+        arcs.extend(list(story_barriers.combat(compiler, arcs)))
+        arcs.extend(story_motion.shortcuts(compiler, ir))
+    story_equipment.expand(
+        compiler, ir, arcs, goal, story_effects.standby(ir["grammar"])
+    )
     arcs.extend(list(story_motion.arcs(compiler, ir, arcs, goal)))
     arcs.extend(list(story_effects.arcs(compiler, ir, arcs, goal)))
     story_cycle.expand(compiler, ir, arcs, goal)
@@ -296,8 +317,77 @@ def search(args, compiler, arcs, goal):
             possible.append(test)
         else:
             result["unreachable"].append(test)
-    result.update(checkpoints(args, table, goal, possible))
+    result.update(subgoals(args, table, goal, possible))
     return result
+
+
+def subgoals(args, table, goal, possible):
+    """Verify independent parts and retry the entrance after closing the inventory."""
+    if goal.get("gates") and (
+        verified := story_equipment.collect(
+            args, table, possible, story_effects.execute_plan
+        )
+    ):
+        if not verified["failed"] and (
+            commands := story_equipment_corridor.finish(
+                args, table, goal, verified["prefix"]
+            )
+        ):
+            if replay(args, commands):
+                verified.update(commands=commands, solved=True, status="verified")
+        return verified
+    result = {}
+    if goal.get("budget"):
+        result.update(
+            story_collection.collect(
+                args, table, list(requirements(goal)), possible, goal["budget"]
+            )
+        )
+        if not result["failed"]:
+            result["unreachable"] = []
+            state = story_effects.prompt_state(args, table, result["prefix"])
+            for key, _, _ in possible:
+                if key.startswith("@visited:"):
+                    state[key] = 1
+            room = state[location_ir.HERE]
+            if (
+                verify_prefix(args, table.initial, result["prefix"], result["achieved"])
+                != "verified"
+            ):
+                raise ValueError("collection replay mismatch")
+            point = story_collection.Prompt(result["prefix"], state, room)
+            trip = story_freight.Trip(args, table, point)
+            if nx.has_path(trip.net, room, goal["room"]):
+                trip.walk(goal["room"])
+                for action in goal["commands"] or [None]:
+                    inputs = [*point.commands, *trip.pending] + (
+                        [action] if action else []
+                    )
+                    if replay(args, inputs):
+                        return dict(
+                            result, commands=inputs, status="verified", solved=True
+                        )
+            current = table.estimate.resume(table, state, room)
+            result.update(witness(args, current, goal, room, result["prefix"]))
+    else:
+        result.update(checkpoints(args, table, goal, possible))
+    return result
+
+
+def regions(args, compiler, arcs, ir):
+    """Try decomposing joint output guards along guarded movement cuts."""
+    try:
+        witness_plan = story_regions.solve(args, compiler, list(arcs), ir)
+        if witness_plan and replay(args, witness_plan["commands"]):
+            return dict(witness_plan, solved=True, status="verified")
+    except (
+        StopIteration,
+        ValueError,
+        nx.NetworkXException,
+        subprocess.CalledProcessError,
+    ) as exc:
+        logging.info("Unconfirmed regional plan %s", exc)
+    return None
 
 
 def solve(args):
@@ -309,16 +399,38 @@ def solve(args):
         goal = output_goal.recover(args, exc.index, args.ending, exc.ir)
         if goal["status"] == "unlifted output":
             goal = story_calls.indexed(args, exc.index, goal)
-        return dict(
-            report, status="unsupported movement actors", actors=exc.actors, goal=goal
+        report.update(
+            status="unsupported movement actors", actors=exc.actors, goal=goal
         )
+        if goal.get("callers"):
+            report.update(story_actors.solve(args, exc, goal))
+            if report.get("commands"):
+                report["solved"] = replay(args, report["commands"])
+                report["status"] = (
+                    "verified" if report["solved"] else "unverified output"
+                )
+        return report
     goal = output_goal.recover(args, compiler.index, args.ending, ir)
     report["goal"] = goal
     if goal["status"] != "ready":
         return dict(report, status=goal["status"])
     options = argparse.Namespace(**vars(args), output=goal["pc"])
     arcs.extend(location_ir.timed(options, compiler.index, boot, compiler.initial))
+    if goal["guards"] and args.wait_limit:
+        if solution := regions(options, compiler, arcs, ir):
+            return report | solution
     constraints(compiler, ir, goal, arcs)
+    if goal.get("budget"):
+        items = goal["budget"]["items"]
+        story_freight.configure(compiler, ir)
+        compiler.exchanges = list(story_custody.exchanges(compiler, ir, items))
+        story_collection.portable(compiler, arcs, items)
+        story_interlocks.expand(compiler, ir, arcs)
+        story_interrupts.expand(compiler, arcs, args.story.read_bytes())
+        story_collection.unlock(compiler, arcs, items)
+        arcs.extend(list(story_collection.withdrawals(compiler, arcs, goal["budget"])))
+    if goal.get("gates"):
+        story_equipment.boards(args, compiler, arcs, goal)
     if goal.get("cycles"):
         compiler.supplies = list(story_supplies.recovery(compiler, ir))
     report.update(search(args, compiler, arcs, goal))

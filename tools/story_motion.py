@@ -8,6 +8,7 @@ from tools import (
     finite_grammar,
     finite_plan,
     location_ir,
+    location_plan,
     transitions,
     victory_slice,
 )
@@ -203,3 +204,32 @@ def illuminated(compiler, ir, existing):
                 [f"parent:{obj}", [compiler.player, arc.target], True],
             ]
             yield replace(arc, rule=dict(arc.rule, guards=guards + tests))
+
+
+def shortcuts(compiler, ir):
+    """Bind room-guarded, single-destination grammar actions without objects."""
+    groups = defaultdict(list)
+    for row in movement(compiler, ir):
+        groups[row["routine"]].append(row)
+    for form in ir["grammar"]["forms"]:
+        rows = groups.get(form["routine"], ())
+        if form["arity"] or len(rows) != 1 or rows[0]["gaps"]:
+            continue
+        row = rows[0]
+        rooms = {
+            r
+            for k, values, include in row["guards"]
+            if include and k == location_ir.HERE
+            for r in values
+        }
+        commands = [
+            entry["template"] for entry in form["templates"] if entry["template"]
+        ]
+        for room in rooms:
+            if commands and room in compiler.rooms:
+                yield location_plan.Arc(
+                    room,
+                    row["effects"][location_ir.HERE],
+                    row,
+                    (min(commands, key=len),),
+                )

@@ -10,7 +10,6 @@ from tools import (
     joint_plan,
     joint_slice,
     model,
-    planet_resources,
     room_history,
 )
 
@@ -97,6 +96,8 @@ def consume(compiler, pool, args, prefix):
 
 def windows(steps):
     """Remove the first dial setting and keep the assisted lab checkpoint."""
+    from tools import planet_resources  # pylint: disable=import-outside-toplevel
+
     for room, cmd, event in planet_resources.strip(steps):
         if cmd == "turn dial to 1" or event and tuple(event) == planet_resources.LIGHT:
             continue
@@ -109,6 +110,8 @@ def windows(steps):
 
 def itinerary(compiler, report, steps):
     """Use fixture windows solely to select assisted and reconstructed segments."""
+    from tools import planet_resources  # pylint: disable=import-outside-toplevel
+
     sites = {s["room"]: s for k in ("repairs", "pickups", "remote") for s in report[k]}
     routes = {c["motion"]["room"]: c["motion"] for c in report["cuts"] if c["motion"]}
     for room, cmd, event in windows(steps):
