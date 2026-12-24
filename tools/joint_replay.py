@@ -136,9 +136,14 @@ def wait_for(compiler, event, args, prefix):
 
 def verify(args, analysis, steps):
     """Replay one path through the derived entrance and check independent victory."""
+    return finish(args, analysis, list(itinerary(analysis[0], analysis[-1], steps)))
+
+
+def finish(args, analysis, steps):
+    """Check a supplied itinerary and the entrance in one VM history."""
     compiler, graph, terminal, report = analysis
     (entrance,) = report["entrances"]
-    work = list(itinerary(compiler, report, steps))
+    work = list(steps)
     work.append((entrance["room"], partial(solve, compiler, entrance, []), None))
     commands, rejected, _ = room_history.construct(args, graph, work)
     commands.extend(entrance["commands"])
@@ -151,14 +156,20 @@ def verify(args, analysis, steps):
     }
 
 
-def main(argv=None):
-    """Print the static slice and optionally check a private reconstruction."""
-    parser = room_history.parser_for(__doc__)
+def arguments(description, argv):
+    """Share story and bounded replay options between dependency studies."""
+    parser = room_history.parser_for(description)
     parser.add_argument("output", type=int)
     parser.add_argument("--fixture", type=Path)
     parser.add_argument("--limit", type=int, default=10000)
     args = parser.parse_args(argv)
     args.story = args.target / "planetfall.z3"
+    return args
+
+
+def main(argv=None):
+    """Print the static slice and optionally check a private reconstruction."""
+    args = arguments(__doc__, argv)
     analysis = joint_slice.derive(args)
     report = analysis[-1]
     if args.fixture:

@@ -384,3 +384,29 @@ prompts. The VM checks the resulting history and dfrotz independently
 checks the ending and score. Projected rules may omit guards and effects.
 The static report alone establishes neither reachability nor a whole-game
 plan. The experiment does not change the incumbent solver.
+
+## Recursive Planetfall study
+
+Run `python -m tools.recursive_search 78302` with the same private story
+and release solver as the joint study. Keep the JSON output private.
+The positional argument identifies the victory output instruction.
+`--limit` bounds joint regression. Add `--fixture PATH` to evaluate a
+private JSON array from `room_history.extract(turns, 113)` after search.
+
+Each condition in `dependencies` has alternative producer actions.
+Each action requires all its guards at the same prompt. Movement uses
+a separate room field. The roots distinguish victory, resource resets
+and alternatives for escaping individual potential losses. A failure
+branch may never execute. Forward support pools values across histories,
+so supported conditions can conflict. Unsupported cycles and unbound
+leaves can belong to optional alternatives.
+
+`search` attempts the terminal conjunction on the location table.
+The hazard and dose projections are diagnostic. Search does not yet
+schedule their recurring demands. `assisted` measures a separate
+reconstruction. Its Planetfall fixture mask supplies task types, visits,
+ride boundaries, delivery count and remaining interactions. The planner
+uses live containment for carried tools, checks requested fluid against
+the selected dose and verifies each decrement. The VM and dfrotz check
+the combined history. Counts describe retained inputs and task windows,
+not the number of commands executed.

@@ -102,8 +102,13 @@ def sites(compiler, arcs, tests):
 def derive(args):
     """Use a labelled output and boot state only, before reading any fixture."""
     compiler, arcs, _, ir = location_ir.compile_story(args)
+    return derive_from(compiler, arcs, ir, args.output)
+
+
+def derive_from(compiler, arcs, ir, output):
+    """Share the lifted image across analyses without re-reading a trace."""
     index = compiler.index
-    terminal, _ = room_closure.terminal(index, ir, args.output)
+    terminal, _ = room_closure.terminal(index, ir, output)
     if not terminal["equivalent"]:
         raise ValueError("unverified terminal condition")
     (target,) = {
