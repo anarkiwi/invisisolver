@@ -334,3 +334,53 @@ The native replay checks the three repairs together at the terminal room.
 Independent dfrotz replay checks promotion and full score. A failed
 prerequisite or missed event stops reconstruction. The prototype does
 not search for alternative pickup windows or recover dropped items.
+
+### Joint dependency recovery
+
+Run the static analysis with the pinned Planetfall story and a terminal
+output PC. The optional second run uses the private seed-matched interaction
+fixture described above. Keep both reports private.
+
+```sh
+umask 077
+python -m tools.joint_replay 78302 >target/joint.json
+python -m tools.joint_replay 78302 --fixture target/interactions.json >target/joint-win.json
+```
+
+The analysis runs before fixture loading. It recovers the terminal room
+and guards, groups grounded producers by work site and follows guard
+dependencies through compatible writes. The report separates several
+kinds of evidence.
+
+- `cuts` groups exits by callbacks that can write their unmet guards.
+  Removing all such edges for a callback identifies disconnected goal
+  sites. A cut can have alternative crossings or other writers. Motion
+  recovery recognizes opposite velocity updates and a unit position
+  counter. The control must be accessible on the departure side.
+- `repairs` and `pickups` record operation alternatives. The analysis
+  adds custody for direct operands consumed by binary actions and joins
+  actor transfers to co-located preparatory actions. Instrument-assisted
+  extraction uses the object's room and resolves names against inventory.
+- `remote` follows a literal call from a carried tool to a helper that
+  changes an entrance condition. `entrances` conjoins the remaining
+  repairs with the final movement guards. A selector can destroy a
+  condition that its registered callback subsequently restores.
+- `pools` collects consumables sharing a guarded removal and reset.
+  Planetfall's goo handler removes one operand, resets hunger and
+  schedules the same callback before selecting the color-specific text.
+  The native test replays every ordered pair of distinct portions.
+  Equivalence applies to this resource effect. Each choice leaves
+  different object identities in the kit.
+- `count_limit` identifies the global compared to the number of direct
+  inventory children before a random drop check. Pickup planning prefers
+  a load-exempt carried container when the object fits its remaining
+  capacity. It does not predict the random draw.
+
+The assisted replay retains interaction windows, meal timing, communications
+inputs, gear collection, cleanup, the lab checkpoint and several other
+puzzles. The fixture adapter removes selected commands and color choices.
+Local regression preserves live repair flags and replans on observed
+prompts. The VM checks the resulting history and dfrotz independently
+checks the ending and score. Projected rules may omit guards and effects.
+The static report alone establishes neither reachability nor a whole-game
+plan. The experiment does not change the incumbent solver.

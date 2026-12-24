@@ -17,7 +17,9 @@ def operand(callback, slot, operation):
     return value
 
 
-def schedule(distance, acceleration, braking):
+def schedule(
+    distance, acceleration, braking, *, forward="push lever", reverse="tug lever"
+):
     """Maximize peak velocity subject to a complete stop at the station."""
     # Departure changes speed before the first distance tick. Neutral takes one tick.
     unit = gcd(acceleration, braking)
@@ -27,11 +29,11 @@ def schedule(distance, acceleration, braking):
     up = cycles * braking // unit
     down = cycles * acceleration // unit
     return (
-        ["push lever"]
+        [forward]
         + ["wait"] * (up - 1)
-        + ["tug lever"]
+        + [reverse]
         + ["wait"] * coast
-        + ["tug lever"]
+        + [reverse]
         + ["wait"] * (down - 1)
     )
 
