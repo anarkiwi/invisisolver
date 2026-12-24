@@ -899,3 +899,29 @@ fn unordered_puzzles() -> Result<()> {
     assert!(solve("tests/puzzles/zork1.json").is_err());
     Ok(())
 }
+
+#[test]
+#[ignore = "requires fixtures"]
+fn puzzle_trace_records_simultaneous_possessions() -> Result<()> {
+    let out = Command::new(env!("CARGO_BIN_EXE_invisisolver"))
+        .env("INVISISOLVER_TRACE", "1")
+        .args([
+            "target/zork2.z3",
+            "--puzzles",
+            "tests/puzzles/zork2.json",
+            "milestones",
+            "500",
+            "512",
+            "1",
+        ])
+        .output()?;
+    let trace = String::from_utf8(out.stderr)?;
+    ensure!(out.status.success(), "{trace}");
+    assert!(trace.lines().any(|line| {
+        line.contains("command=\"get paper\"")
+            && line.contains("gazebo[0]")
+            && line.contains("gazebo[2]")
+            && line.contains("partial=2")
+    }));
+    Ok(())
+}

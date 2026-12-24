@@ -291,6 +291,19 @@ pub(crate) fn run(story: &[u8], args: &[String]) -> Result<()> {
                 .admit(&initial, &world);
             let wait_only = !novel && command == "wait";
             let keep = (novel || wait_only) && level < depth;
+            if trace && !waiting {
+                let mut facts = Vec::new();
+                for (name, group) in &task.goals {
+                    for (i, fact) in group.iter().enumerate() {
+                        if fact.holds(&next.memory) {
+                            facts.push(format!("{name}[{i}]"));
+                        }
+                    }
+                }
+                eprintln!(
+                    "probe={probes} command={command:?} novel={novel} keep={keep} partial={partial} facts={facts:?}"
+                );
+            }
             let better = mask.count_ones() > steps[best].mask.count_ones()
                 || (mask.count_ones() == steps[best].mask.count_ones()
                     && level < steps[best].depth);

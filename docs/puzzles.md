@@ -50,7 +50,7 @@ The guided calibration met all 240 milestone checks. The following examples use 
 | Planetfall | Ladder held by the player | Navigation, lock state and carrying capacity after reaching the flask |
 | Suspended | Ramp left at Hallway Junction | Placement and coordinated travel after Sensa acquires the tools |
 | Zork I | Troll removed | Weapon access and combat outcomes after opening the trapdoor |
-| Zork II | Gazebo supplies held together | Each requested possession appeared separately. Inspect why the frontier lost their conjunction. |
+| Zork II | Gazebo supplies held together | The novelty filter rejected all pairs. See the successor audit below. |
 | Zork III | Amulet held by the player | Repeated attempts and underwater timing |
 
 A missing predicate establishes a bounded miss. It cannot distinguish an absent command from a pruned predecessor without further intervention.
@@ -71,3 +71,33 @@ The counts below sum milestones on the best single path for each of four seeds. 
 Neither policy reached a winning ending. The milestone policy improved single-path counts in every case. At 255,966 probes per arm, coverage across branches rose from 49 to 80. Stoneburner blocked the candidate because Zork III seed 1 lost the key on a separate branch. The best single path there gained the torch alongside the lamp and bread. The fixed-budget run spent 400,000 probes and also incurred work losses on 16 cases where flat search exhausted its queue early.
 
 Zork III speculative actions produced VM errors, including attempts to store outside dynamic memory. The flat search counted 339 failed probes, the matched milestone run 716 and the fixed milestone run 731. These probes consumed budget and contributed no successor. No other story reported probe errors. The comparison remains experimental.
+
+### Auditing a rejected successor
+
+Set `INVISISOLVER_TRACE=1` to see the expanded path and each ordinary
+successor's live facts, novelty decision and queue admission on stderr.
+Fact indices are zero-based within each fixture goal. Wait-only continuations
+are omitted. Keep traces private.
+
+```sh
+INVISISOLVER_TRACE=1 target/release/invisisolver target/zork2.z3 \
+  --puzzles tests/puzzles/zork2.json milestones 20000 512 1 \
+  >target/gazebo.json 2>target/gazebo.trace
+grep 'facts=.*gazebo.*gazebo' target/gazebo.trace
+```
+
+With the e8425b0 policy, the first gazebo expansion retained each single
+possession. The next three expansions rejected every ordered pair.
+Across the run all 20 successors holding two of the three items had
+`novel=false keep=false`. In a diagnostic build, allowing only the first
+such rejection (probe 355) through the admission check left the priority
+rule unchanged. The planner expanded it and completed the conjunction at
+probe 404. Independent dfrotz replay confirmed the three possessions.
+Probe numbers depend on command order and are only identifiers for this
+experiment. The override is absent from the solver.
+
+To reproduce the effect without editing the solver, copy the fixture under
+`target/` and add a separate goal containing any two gazebo facts, retaining
+the original three-fact goal. All three choices reached the original goal
+under the same bounds. This second control changes both novelty partitioning
+and priority. Only the single-admission experiment isolates pruning.
