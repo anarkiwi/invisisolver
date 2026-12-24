@@ -203,3 +203,24 @@ guards or side effects. Shared doors, nested contents, actor scope and
 time-dependent callbacks require VM verification. A successful replay
 checks the requested room and predicates only. This experiment does
 not certify an ending or change the Rust search policy.
+
+### Containment queries
+
+Parent assignments represent moves. A vehicle move leaves its passengers'
+direct parents unchanged. The planner resolves ancestry to the first room
+and rejects assignments that would make an object its own ancestor.
+The following goals use the same room query as above.
+
+| Goal argument | Meaning |
+|---|---|
+| `--goal '{"parent:94":52}'` | The actor directly holds the magnet. |
+| `--goal '{"within:94":52}'` | The actor holds the magnet directly or inside another object. |
+| `--goal '{"access:94":52}'` | The actor holds the magnet and intervening containers satisfy known open tests. |
+| `--goal '{"child:239":0}'` | No object is inside the microfilm reader. |
+
+The compiler infers an access boundary when a transfer into an object
+tests the open attribute identified by the grammar. Missing tests leave
+access optimistic. Only zero versus nonzero child tests derive from
+parent links. First-child identity and sibling order still require
+ordered list semantics. A room goal must have a compiled exit or event
+to reach it, even if the actor is riding in a vehicle.

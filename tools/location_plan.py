@@ -1,13 +1,13 @@
 """Shortest suffixes for guarded room transitions and local operations."""
 
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from heapq import heappop, heappush
 from itertools import count
 
 from tqdm import tqdm
 
-from tools import finite_plan
+from tools import containment, finite_plan
 
 
 @dataclass
@@ -48,17 +48,40 @@ def subset(left, right):
     )
 
 
+def possible_parents(initial, arcs):
+    """Bound ancestry by relaxed reachability before expanding tree tests."""
+    rows = []
+    for arc in arcs:
+        guards = [
+            t
+            for t in arc.rule.get("guards", ())
+            if not t[0].startswith(("child:", "access:", "within:"))
+        ]
+        rows.append(dict(arc.rule, guards=guards))
+    values, _ = finite_plan.closure(initial, rows)
+    return values
+
+
 class Table:
     """Each location maps a conjunction of required fields to a cost-to-go."""
 
-    def __init__(self, arcs, initial):
-        self.arcs = arcs
+    def __init__(self, arcs, initial, rooms=(), boundaries=None):
         self.initial = initial
         self.domains = domains(initial, arcs)
-        self.rules = [finite_plan.Relation(a.rule) for a in arcs]
+        self.projection = containment.Projection(
+            possible_parents(initial, arcs), rooms, boundaries
+        )
+        self.arcs = [
+            replace(a, rule=dict(a.rule, guards=guards))
+            for a in arcs
+            for guards in self.projection.lower(
+                a.rule.get("guards", ()), a.rule.get("effects")
+            )
+        ]
+        self.rules = [finite_plan.Relation(a.rule) for a in self.arcs]
         self.incoming = defaultdict(list)
         self.writers = defaultdict(list)
-        for i, (arc, rule) in enumerate(zip(arcs, self.rules)):
+        for i, (arc, rule) in enumerate(zip(self.arcs, self.rules)):
             if arc.cost < 0:
                 raise ValueError("nonnegative transition cost required")
             if not rule.accepts():
@@ -81,20 +104,25 @@ class Table:
 
     def solve(self, start, target, tests, limit):
         """Regress from a room and arbitrary simultaneous membership tests."""
-        goal = finite_plan.Relation({"guards": tests}).preimage((), self.domains)
-        if goal is None:
+        goals = {}
+        for guards in self.projection.lower(tests):
+            goal = finite_plan.Relation({"guards": guards}).preimage((), self.domains)
+            if goal is not None:
+                goals[goal] = guards
+        if not goals:
             return {"status": "outside domains", "expanded": 0}
-        return Search(self, target, goal).run(start, limit)
+        return Search(self, target, goals).run(start, limit)
 
 
 class Search:
     """Settle suffix labels in increasing cost order with dominance pruning."""
 
-    def __init__(self, table, target, goal):
+    def __init__(self, table, target, goals):
         self.table = table
-        self.queue = [(0, 0, target, goal)]
-        self.serial = count(1)
-        self.best = {(target, goal): 0}
+        self.goals = goals
+        self.queue = [(0, i, target, goal) for i, goal in enumerate(goals)]
+        self.serial = count(len(goals))
+        self.best = {(target, goal): 0 for goal in goals}
         self.successor = {}
         self.settled = defaultdict(list)
 
@@ -131,6 +159,7 @@ class Search:
                     return {
                         "status": "witness",
                         "path": path,
+                        "bindings": self.goals[node[1]],
                         "cost": cost,
                         "expanded": progress.n,
                         "rooms": len(self.settled),

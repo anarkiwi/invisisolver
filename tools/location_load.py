@@ -1,33 +1,41 @@
 """Resolve carry limits at acquisition using the current containment forest."""
 
-from collections import defaultdict
-from tools import producers
+from tools import containment, producers
 
 
 def forest(state, load):
     """Index counted children and compute recursive item weights."""
-    children = defaultdict(list)
-    for key, parent in state.items():
-        if key.startswith("parent:") and parent:
-            obj = int(key.split(":")[1])
-            if not state[f"attribute:{obj}:{load['excluded']}"]:
-                children[parent].append(obj)
+    tree = containment.Forest(state)
+
+    def counted(obj):
+        return [
+            child
+            for child in tree.contents[obj]
+            if not state[f"attribute:{child}:{load['excluded']}"]
+        ]
+
     prop = load["property"]
 
     def weight(obj):
         own = state.get(f"property:{obj}:{prop}", state[f"default:{prop}"])
-        return own + sum(weight(child) for child in children[obj])
+        return own + sum(weight(child) for child in counted(obj))
 
-    return children[load["actor"]], weight
+    return tree, counted(load["actor"]), weight
 
 
 def unload(compiler, state, item, room, needs):
     """Minimize drops while preserving all remaining parent requirements."""
     if len(compiler.loads) != 1:
         return []
-    load = compiler.loads[0]
-    inventory, weight = forest(state, load)
-    excess = weight(compiler.player) + weight(item) - state[f"global:{load['limit']}"]
+
+    tree, inventory, weight = forest(state, compiler.loads[0])
+    if tree.possesses(compiler.player, item):
+        return []
+    excess = (
+        weight(compiler.player)
+        + weight(item)
+        - state[f"global:{compiler.loads[0]['limit']}"]
+    )
     if excess <= 0:
         return []
     candidates = []

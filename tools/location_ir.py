@@ -4,6 +4,8 @@ from collections import defaultdict
 import json
 
 from tools import (
+    action_sites,
+    containment,
     dispatch,
     finite,
     finite_plan,
@@ -106,6 +108,21 @@ def dispatched(arcs, index):
         yield arc
 
 
+def boundaries(rules, bit):
+    """Infer container access tests from transfers guarded by an open flag."""
+    result = {}
+    if bit is not None:
+        for row in rules:
+            for dest in containment.parents(row["effects"]).values():
+                field = f"attribute:{dest}:{bit}"
+                if any(
+                    k == field and yes and values == [1]
+                    for k, values, yes in row.get("guards", ())
+                ):
+                    result[dest] = [(field, [1], True)]
+    return result
+
+
 class Compiler:  # pylint: disable=too-many-instance-attributes
     """Resolve room anchors through exits, dispatch properties and containment."""
 
@@ -119,8 +136,10 @@ class Compiler:  # pylint: disable=too-many-instance-attributes
         for form in self.forms:
             self.templates[form["action"]].extend(form["templates"])
         self.rules = projection["rules"]
+        self.boundaries = boundaries(self.rules, action_sites.open_bit(ir))
         rows = list(model.exits(index.fields, self.directions))
         self.rooms = room_map.rooms_for(rows, index.fields)
+        self.tree = containment.Forest(state, self.rooms)
         self.doors = room_objects(index.fields, rows, self.directions, self.rooms)
         actors = {
             k
@@ -161,16 +180,15 @@ class Compiler:  # pylint: disable=too-many-instance-attributes
                     self.transfers[key].add(tool)
         self.mobile = self.placements()
 
-    def homes(self, obj):
+    def homes(self, item):
         """Follow initial containment, retaining both sides of a shared door."""
-        seen = set()
-        while obj and obj not in seen and obj != self.player:
+        for obj in self.tree.path(item):
+            if obj == self.player:
+                break
             if obj in self.rooms:
                 return {obj}
             if obj in self.doors:
                 return self.doors[obj]
-            seen.add(obj)
-            obj = self.initial.get(f"parent:{obj}")
         return set()
 
     def local(self, row, rule):
@@ -265,14 +283,20 @@ class Compiler:  # pylint: disable=too-many-instance-attributes
                 if obj not in self.transfers[item]:
                     return
                 rooms = sorted(self.homes(item))
-                guards.append([f"parent:{obj}", [self.player], True])
+                guards.append([f"access:{obj}", [self.player], True])
                 indirect = [i for i in indirect if i != item] or indirect
             if self.initial[field] in self.rooms and (
                 obj == item or item in self.transfers
             ):
                 guards.append([field, [self.initial[field]], True])
+        if (
+            obj
+            and len(indirect) == 1
+            and row["effects"].get(f"parent:{obj}") == indirect[0]
+        ):
+            guards.append([f"access:{obj}", [self.player], True])
         if len(indirect) == 1 and indirect[0] in self.instruments.get(obj, ()):
-            guards.append([f"parent:{indirect[0]}", [self.player], True])
+            guards.append([f"access:{indirect[0]}", [self.player], True])
         if obj in self.mobile and not indirect:
             rooms = sorted(set(rooms) | self.mobile[obj])
         if not rooms:
@@ -281,15 +305,19 @@ class Compiler:  # pylint: disable=too-many-instance-attributes
             arc = self.bind(row, room, self.render(rule, room, direct, indirect))
             if arc:
                 arc.rule["guards"].extend(guards)
-                if obj in self.mobile:
-                    key = f"parent:{obj}"
-                    scope = (
-                        [room]
-                        if row["effects"].get(key) == self.player
-                        else [room, self.player]
-                    )
-                    arc.rule["guards"].append([key, scope, True])
+                arc.rule["guards"].extend(self.scope_tests(obj, row, room))
                 yield arc
+
+    def scope_tests(self, obj, row, room):
+        """Require access through the container for a nested pickup."""
+        if not obj:
+            return
+        key = f"parent:{obj}"
+        take = row["effects"].get(key) == self.player
+        if take and self.tree.parent.get(obj) not in self.rooms:
+            yield [f"access:{obj}", [room], True]
+        if obj in self.mobile:
+            yield [key, [room] if take else [room, self.player], True]
 
     def render(self, rule, room, direct, indirect):
         """Bind a literal noun phrase only for a resolved object argument."""
@@ -466,10 +494,15 @@ def frontier(table, compiler):
 
 def interfaces(table, path, tests):
     """Retain the preimage on both sides of every chosen operation."""
-    needs = finite_plan.Relation({"guards": tests}).preimage((), table.domains)
+    # Replay can drop items outside the symbolic assignment domains.
+    domains = {
+        k: vs | {-1} if k.startswith("parent:") else vs
+        for k, vs in table.domains.items()
+    }
+    needs = finite_plan.Relation({"guards": tests}).preimage((), domains)
     result = [dict(needs)]
     for i in reversed(path):
-        needs = table.rules[i].preimage(needs, table.domains)
+        needs = table.rules[i].preimage(needs, domains)
         result.append(dict(needs))
     return result[::-1]
 
@@ -505,6 +538,9 @@ def check(args, steps, compiler, demands):
         turns = panel.replay_trace(args.solver, args.story, args.seed, commands)
         for turn in turns[-(arc.cost + len(drops)) :]:
             state.update((k, v) for k, _, v in model.deltas(turn))
+        physical = containment.Forest(state, compiler.rooms).location(compiler.player)
+        if physical and physical != arc.target:
+            return dict(report, status="wrong actor location", actual=physical, step=i)
         if state[HERE] != arc.target:
             return dict(report, status="wrong room", actual=state[HERE], step=i)
         missed = [k for k, vs in demands[i + 1].items() if state[k] not in vs]
@@ -526,17 +562,22 @@ def main(argv=None):
     if args.room:
         target = args.room
         tests = [(k, [v], True) for k, v in args.goal.items()]
-    table = location_plan.Table(arcs, compiler.initial)
+    table = location_plan.Table(
+        arcs, compiler.initial, compiler.rooms, compiler.boundaries
+    )
     initial = frontier(table, compiler)
     if args.wait_limit and target not in initial["reachable"]:
         arcs = arcs.copy()
         for room in sorted({b["from"] for b in initial["blocked"]}):
             arcs.extend(list(location_events.events(args, table, room, compiler.actor)))
-        table = location_plan.Table(arcs, compiler.initial)
+        table = location_plan.Table(
+            arcs, compiler.initial, compiler.rooms, compiler.boundaries
+        )
+    arcs = table.arcs
     report = table.solve(0, target, tests, args.limit)
     report["frontier"] = frontier(table, compiler)
     if "path" in report:
-        demands = interfaces(table, report["path"], tests)
+        demands = interfaces(table, report["path"], report["bindings"])
         report["carry_before"] = [
             sorted(
                 int(k.split(":")[1])
