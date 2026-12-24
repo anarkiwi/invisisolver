@@ -208,11 +208,9 @@ def reconstruct(args, lifted, steps):
     }
 
 
-def main(argv=None):
-    """Separate fixture extraction from reconstruction."""
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("fixture", type=Path)
-    parser.add_argument("--extract", type=Path)
+def parser_for(description):
+    """Share replay and planning bounds across Planetfall experiments."""
+    parser = argparse.ArgumentParser(description=description)
     parser.add_argument("--target", type=Path, default=Path("target"))
     parser.add_argument(
         "--solver", type=Path, default=Path("target/release/invisisolver")
@@ -220,6 +218,14 @@ def main(argv=None):
     parser.add_argument("--vm", type=Path, default=Path("/usr/games/dfrotz"))
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--horizon", type=int, default=16)
+    return parser
+
+
+def main(argv=None):
+    """Separate fixture extraction from reconstruction."""
+    parser = parser_for(__doc__)
+    parser.add_argument("fixture", type=Path)
+    parser.add_argument("--extract", type=Path)
     args = parser.parse_args(argv)
     if args.extract:
         turns = replay(args, args.extract.read_text(encoding="utf8").splitlines())

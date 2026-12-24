@@ -13,6 +13,17 @@ from tools.routes import append_move, route, topology
 from tools.world import inventory
 
 
+def story_parser(description):
+    """Select the story and seeded native interpreter for a replay."""
+    parser = argparse.ArgumentParser(description=description)
+    parser.add_argument("story", type=Path)
+    parser.add_argument(
+        "--solver", type=Path, default=Path("target/release/invisisolver")
+    )
+    parser.add_argument("--seed", type=int, default=1)
+    return parser
+
+
 def trace_report(solver, story, seed, commands, options=()):
     """Verify the mainline trace while optionally recording isolated probes."""
     with NamedTemporaryFile(dir=story.parent, mode="w", encoding="utf8") as stream:

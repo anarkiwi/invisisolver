@@ -6,6 +6,7 @@ pub mod debug;
 mod delta;
 mod deps;
 pub mod dis;
+mod evolve;
 mod frotz;
 mod grammar;
 mod graph;
@@ -907,6 +908,7 @@ pub fn cli() -> Result<()> {
             "--ir" => ir::run,
             "--disasm" => dis::run,
             "--probe" => probe::run,
+            "--evolve" => evolve::run,
             "--bench" => probe::bench,
             "--compare" => provenance::compare,
             "--index" => index::run,

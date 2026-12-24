@@ -1,6 +1,5 @@
 """Audit relaxed room reachability and a labelled output in a V3 story."""
 
-import argparse
 import json
 from pathlib import Path
 
@@ -191,14 +190,9 @@ def analyze(story, solver, pc):
 
 def main(argv=None):
     """Write a JSON report with optional held-out room coverage."""
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("story", type=Path)
+    parser = panel.story_parser(__doc__)
     parser.add_argument("--commands", type=Path)
-    parser.add_argument(
-        "--solver", type=Path, default=Path("target/release/invisisolver")
-    )
     parser.add_argument("--terminal-pc", type=int)
-    parser.add_argument("--seed", type=int, default=1)
     args = parser.parse_args(argv)
     report = analyze(args.story, args.solver, args.terminal_pc)
     if args.commands:

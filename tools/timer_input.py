@@ -1,8 +1,6 @@
 """Extract V3 timer row addresses and nominal wait decrements from SSA and boot."""
 
-import argparse
 import json
-from pathlib import Path
 
 from tools import clock_model, dispatch, panel, world
 from tools.clock_model import definition
@@ -164,12 +162,7 @@ def extract(story, solver, seed=1):
 
 def main(argv=None):
     """Write timer inputs for the native search."""
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("story", type=Path)
-    parser.add_argument(
-        "--solver", type=Path, default=Path("target/release/invisisolver")
-    )
-    parser.add_argument("--seed", type=int, default=1)
+    parser = panel.story_parser(__doc__)
     args = parser.parse_args(argv)
     print(json.dumps(extract(args.story, args.solver, args.seed)))
 

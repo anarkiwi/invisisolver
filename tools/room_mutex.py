@@ -1,6 +1,5 @@
 """Enumerate correlated Planetfall projections without a guide or VM trace."""
 
-import argparse
 from collections import deque
 from itertools import combinations, pairwise
 from math import prod
@@ -230,15 +229,8 @@ def analyze(args):
 
 def main(argv=None):
     """Print the private projection audit."""
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--target", type=Path, default=Path("target"))
-    parser.add_argument(
-        "--solver", type=Path, default=Path("target/release/invisisolver")
-    )
+    parser = room_history.parser_for(__doc__)
     parser.add_argument("--fixture", type=Path)
-    parser.add_argument("--vm", type=Path, default=Path("/usr/games/dfrotz"))
-    parser.add_argument("--horizon", type=int, default=16)
-    parser.add_argument("--seed", type=int, default=1)
     print(json.dumps(analyze(parser.parse_args(argv))))
 
 
