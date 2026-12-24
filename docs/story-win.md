@@ -84,8 +84,12 @@ alternatives that merge before the output.
   The resulting inventory goal includes 19 intact trophies. The four
   scoring rooms are reported separately. The final walk command must
   imply the output under the recovered event and parser bindings.
-  For the gold, scarab, bauble and diamond, `goal.operations` records
-  the writer, guards and grammar binding. The excavation stops when the
+  For each initially hidden or absent trophy, `goal.operations` records
+  the writer, guards and grammar binding. The solver follows enabled
+  timer registrations back to their commands and recursively resolves
+  missing global conditions with unique literal setters. For the trunk,
+  this yields the button, bolt and wrench, and the drain timer. The VM
+  checks the enable flag and the trunk's visibility. The excavation stops when the
   hidden bit clears, bounded by the counter equality. The conversion
   handler identifies the material, machine and tool.
 * **Zork III** identifies a door transfer guarded by a call that checks
@@ -100,6 +104,8 @@ alternatives that merge before the output.
   cable repairs. The power and vision handlers identify chip placements,
   the required optics, the technician and the tool condition. The planner
   compares those requirements with installed components to select parts.
+  Satisfied chip, optics and cable requirements prune unnecessary pickups,
+  tool installation, fuse isolation and cutter trips.
   The terminal routine is opaque to the symbolic compiler.
   The disassembler checks its output text and dfrotz verifies the result.
 

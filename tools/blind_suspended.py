@@ -39,8 +39,21 @@ def job(resource, needs, actor, room, command, *effects):
     return resource, Work(actor, room, command, effects), needs, {resource}
 
 
-def optics(state, machine, parts):
-    """Exchange the panel component excluded by the vision check."""
+def tools(state, actor, precision, replacements):
+    """Acquire the grasper and the carrier of any missing parts."""
+    tool = robot_parts.number(precision)
+    store = state[f"parent:{tool}"]
+    effects = [parent(tool, actor)]
+    if replacements:
+        (carrier,) = {state[f"parent:{obj}"] for obj in replacements}
+        effects.append(parent(carrier, actor))
+    command = "take container and grasper" if replacements else "take grasper"
+    yield job("tools", set(), actor, store, command, *effects)
+    yield job("precision", {"tools"}, actor, store, "install grasper", (precision, 1))
+
+
+def optics(state, machine, parts, chips):
+    """Require a panel exchange only for missing vision components."""
     panel_id = state[f"child:{IRIS}"]
     opened, actor, precision, vision, needed = parts.optics(panel_id)
     installed = {
@@ -48,41 +61,37 @@ def optics(state, machine, parts):
         for k, v in state.items()
         if k.startswith("parent:") and v == panel_id
     }
-    (replacement,) = needed - installed
-    (damaged,) = installed - needed
-    tool = robot_parts.number(precision)
-    store = state[f"parent:{tool}"]
-    yield job(
-        "tools",
-        set(),
-        actor,
-        store,
-        "take container and grasper",
-        parent(tool, actor),
-        parent(state[f"parent:{replacement}"], actor),
-    )
-    yield job("precision", {"tools"}, actor, store, "install grasper", (precision, 1))
+    missing = set() if state[vision] else needed - installed
+    if chips or missing or not (state[vision] or state[opened]):
+        yield from tools(state, actor, precision, missing.union(chips))
+    if state[vision]:
+        return actor, set()
     yield job("iris at machine", set(), IRIS, machine, "")
-    yield job(
-        "panel open",
-        {"iris at machine", "precision"},
-        actor,
-        machine,
-        "open panel",
-        (opened, 1),
-    )
-    yield job(
-        "optics",
-        {"panel open"},
-        actor,
-        machine,
-        f"replace {parts.code(damaged,'cx')} device with {parts.code(replacement,'rx')} ic",
-        parent(replacement, panel_id),
-    )
-    yield job(
-        "vision", {"optics"}, actor, machine, "close panel", (opened, 0), (vision, 1)
-    )
-    return actor
+    ready = {"iris at machine"}
+    if not state[opened]:
+        yield job(
+            "panel open",
+            ready | {"precision"},
+            actor,
+            machine,
+            "open panel",
+            (opened, 1),
+        )
+        ready = {"panel open"}
+    if missing:
+        (replacement,) = missing
+        (damaged,) = installed - needed
+        yield job(
+            "optics",
+            ready if not state[opened] else ready | {"precision"},
+            actor,
+            machine,
+            f"replace {parts.code(damaged,'cx')} device with {parts.code(replacement,'rx')} ic",
+            parent(replacement, panel_id),
+        )
+        ready = {"optics"}
+    yield job("vision", ready, actor, machine, "close panel", (opened, 0), (vision, 1))
+    return actor, {"vision"}
 
 
 def insertions(state, sockets, actor, machine, parts):
@@ -104,7 +113,7 @@ def insertions(state, sockets, actor, machine, parts):
             *(parent(obj, actor) for obj in old),
         )
         ready = {"sockets empty"}
-    required = {"vision"}
+    required = set()
     for chip, socket in sorted(sockets.items()):
         resource = f"parent:{chip}={socket}"
         required.add(resource)
@@ -123,9 +132,16 @@ def hardware(state, device, spares, fuse, parts):
     """Regress chip replacements from the power and vision handlers."""
     machine = state[f"parent:{device}"]
     power, push, sockets = parts.power(device, fuse)
-    actor = yield from optics(state, machine, parts)
-    required = yield from insertions(state, sockets, actor, machine, parts)
+    sockets = {
+        chip: socket
+        for chip, socket in sockets.items()
+        if state[f"parent:{chip}"] != socket
+    }
+    actor, required = yield from optics(state, machine, parts, sockets)
+    required.update((yield from insertions(state, sockets, actor, machine, parts)))
     yield job("power", required, IRIS, machine, push, (power, 1))
+    if not spares:
+        return "power"
     yield job("isolated", {"power"}, IRIS, machine, "get fuse", parent(fuse, IRIS))
     yield job(
         "fuse seated",
@@ -135,6 +151,7 @@ def hardware(state, device, spares, fuse, parts):
         "put fuse in machine",
         parent(fuse, device),
     )
+    return "fuse seated"
 
 
 def instruments(home):
@@ -214,27 +231,32 @@ def repairs(story, solver, guards, state):
         return state[f"parent:{obj}"]
 
     ((key, machine),) = ((k, v) for k, v in guards.items() if k.startswith("parent:"))
-    fuse = int(key.split(":")[1])
-    wires = {k: v for k, v in sorted(guards.items()) if k.startswith("global:")}
+    wires = {
+        k: v
+        for k, v in sorted(guards.items())
+        if k.startswith("global:") and state[k] != v
+    }
     data = story.read_bytes()
     fields = suspended.inventory(data)
     ir, roots = dispatch.expand(solver, story, data, fields, ["--handlers"])
-    yield from hardware(
+    ready = yield from hardware(
         state,
         machine,
         {f"wire:{wire}" for wire in wires.values() if home(wire) == machine},
-        fuse,
+        robot_parts.number(key),
         robot_parts.Parts(data, ir, roots, fields),
     )
     yield from instruments(home)
-    yield from salvage(home)
+    if any(home(wire) != machine for wire in wires.values()):
+        yield from salvage(home)
     render = partial(exchange.command, data, fields, ir)
-    yield from cables(home, wires, state, render, machine)
+    required = yield from cables(home, wires, state, render, machine)
+    yield job("reset", required | {ready, "transmitter"}, IRIS, home(machine), "")
 
 
 def cables(home, wires, state, render, machine):
     """Bind the spare wire to isolation and the salvaged wire to the cutter."""
-    required = {"fuse seated", "transmitter"}
+    required = set()
     for key, wire in wires.items():
         old = state[key]
         held = f"wire:{wire}"
@@ -253,7 +275,7 @@ def cables(home, wires, state, render, machine):
             (key, wire),
         )
         required.add(key)
-    yield job("reset", required, IRIS, home(machine), "")
+    return required
 
 
 class Crew:

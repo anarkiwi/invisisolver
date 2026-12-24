@@ -97,13 +97,40 @@ class Game:
                 lines.append(line)
         raise RuntimeError(op)
 
+    def hidden(self, item):
+        """Read the invisible attribute at a prompt."""
+        row = re.search(r"\[([0-9a-f, ]+)\]", self.query(f"object {item}"))[1]
+        return bool(int(row.split(",")[0], 16) & 1)
+
+    def scalar(self, field):
+        """Read a global without changing the synchronized room."""
+        print("global", field.split(":")[1], file=self.vm.stdin, flush=True)
+        for line in self.vm.stdout:
+            if line.startswith("value="):
+                return int(line[6:])
+        raise Blocked(field)
+
+    def prepare(self, op):
+        """Establish missing flags at their control objects."""
+        origin = self.room
+        for child in op["requires"]:
+            target = child["result"]["word"]
+            if self.scalar(child["field"]) == target:
+                continue
+            self.prepare(child)
+            self.walk(self.parent(child["direct"]))
+            self.issue(child["command"])
+            if self.scalar(child["field"]) != target:
+                raise Blocked(child)
+        self.walk(origin)
+
     def reveal(self, item):
         """Stop on the visibility bit or the counter bound."""
         op = self.ops[item]
+        self.prepare(op)
         for _ in range(op["limit"]):
             self.issue(op["command"])
-            row = re.search(r"\[([0-9a-f, ]+)\]", self.query(f"object {item}"))[1]
-            if not int(row.split(",")[0], 16) & 1:
+            if not self.hidden(item):
                 return
         raise Blocked(op)
 
@@ -190,12 +217,7 @@ def session(story, solver, seed):
     goal = story_goal.discover(story, solver, ir, roots, "zork1")
     goal.update(story_score.budget(index, ir["grammar"], goal["room"]))
     names = ir["objects"]
-    goal["operations"] = {
-        154: story_ops.producer(index, names, "attribute:154:7", 0),
-        126: story_ops.producer(index, names, "attribute:126:7", 0),
-        133: story_ops.producer(index, names, "parent:133"),
-        192: story_ops.conversion(index, names, 192),
-    }
+    goal["operations"] = story_ops.discover(index, names, goal["items"], hidden=7)
     goal["command"] = min(
         story_goal.directions(ir, index, goal), key=lambda cmd: (len(cmd), cmd)
     )
@@ -376,6 +398,7 @@ def bird(g):
     """Use the intact canary in the forest."""
     g.issue("turn off lamp")
     g.walk(238)
+    g.prepare(g.ops[133])
     g.issue(g.ops[133]["command"])
     g.get(133)
     g.deposit(g.ops[133]["direct"], 133)
@@ -389,14 +412,22 @@ def dam(g):
     g.get(201)
     tool = g.ops[192]["tool"]
     g.walk(g.parent(tool))
-    g.get(236, tool)
-    g.issue("push yellow button")
-    g.walk(178)
-    g.issue("turn bolt with wrench")
-    g.drop(236)
+    drain = g.ops[229]
+    wrench = drain["tool"]
+    g.get(tool)
+    g.walk(g.parent(wrench))
+    g.get(wrench)
+    g.prepare(drain)
+    g.walk(g.parent(drain["direct"]))
+    g.issue(drain["command"])
+    g.drop(wrench)
     g.walk(123)
-    while "dropping" in g.issue("look"):
+    for _ in range(drain["delay"]):
+        if not g.hidden(229):
+            break
         g.issue("wait")
+    if g.hidden(229):
+        raise Blocked(drain)
     g.walk(95)
     g.drop(tool, 217)
     g.walk(4)
@@ -450,6 +481,7 @@ def mine(g):
     g.issue("open " + name)
     g.put(material, op["box"], name)
     g.issue("close " + name)
+    g.prepare(op)
     g.issue(op["command"])
     g.issue("open " + name)
     g.get(192)

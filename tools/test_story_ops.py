@@ -48,3 +48,33 @@ def test_intersection():
         ("global:1", [2], False),
     ]
     assert story_ops.bindings(guards, {"global:1": "action"}) == {"action": [3]}
+
+
+def test_callback_chain():
+    """The hidden trophy demands a timer trigger and its missing enable flag."""
+    story = Path("target/zork1.z3")
+    data = story.read_bytes()
+    fields = world.inventory(data)
+    ir, roots = dispatch.expand(
+        Path("target/release/invisisolver"), story, data, fields, ["--handlers"]
+    )
+    index = victory_slice.Slice(ir, roots, fields)
+
+    def discover(items):
+        return story_ops.discover(index, ir["objects"], items, hidden=7)
+
+    assert not discover([92])
+    drain = discover([229])[229]
+    assert drain["delay"] == 8
+    assert drain["tool"] == 236
+    (button,) = drain["requires"]
+    assert button["command"] == "push yellow button"
+    assert button["field"] == "global:88"
+    fields["global:88"]["initial"] = 1
+    assert discover([229])[229]["requires"] == []
+    fields["global:88"]["initial"] = 0
+    index.writers["global:88"] = [(drain["site"], {"word": 1})]
+    with pytest.raises(ValueError, match="cyclic prerequisite"):
+        discover([229])
+    fields["attribute:229:7"]["initial"] = 0
+    assert not discover([229])
