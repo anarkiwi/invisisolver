@@ -21,6 +21,36 @@ class Arc:
     cost: int = 1
 
 
+class Arrivals:
+    """Verified command prefixes indexed by room, matched on live fields only."""
+
+    def __init__(self, initial):
+        self.initial = initial
+        self.rooms = defaultdict(dict)
+
+    def remember(self, room, commands, changes):
+        """Keep each concrete history distinct even if it shares a location."""
+        key = tuple(commands)
+        if key not in self.rooms[room]:
+            self.rooms[room][key] = Arc(
+                0, room, {"effects": changes.copy(), "checkpoint": room}, key, len(key)
+            )
+
+    def match(self, room, needs):
+        """Every pending requirement must hold in the same arrival."""
+        return min(
+            (
+                arc
+                for arc in self.rooms.get(room, {}).values()
+                if all(
+                    arc.rule["effects"].get(k, self.initial[k]) in vs for k, vs in needs
+                )
+            ),
+            key=lambda arc: arc.cost,
+            default=None,
+        )
+
+
 def domains(initial, arcs):
     """Bound assignment fields by their producers without relaxing arithmetic."""
     values = defaultdict(set)
@@ -102,7 +132,7 @@ class Table:
             if prior is not None:
                 yield i, prior
 
-    def solve(self, start, target, tests, limit):
+    def solve(self, start, target, tests, limit, arrivals=None):
         """Regress from a room and arbitrary simultaneous membership tests."""
         goals = {}
         for guards in self.projection.lower(tests):
@@ -111,7 +141,7 @@ class Table:
                 goals[goal] = guards
         if not goals:
             return {"status": "outside domains", "expanded": 0}
-        return Search(self, target, goals).run(start, limit)
+        return Search(self, target, goals).run(start, limit, arrivals)
 
 
 class Search:
@@ -137,7 +167,7 @@ class Search:
                 self.successor[key] = i, node
                 heappush(self.queue, (candidate, next(self.serial), *key))
 
-    def run(self, start, limit):
+    def run(self, start, limit, arrivals):
         """Find a settled entry satisfied by the complete boot state."""
         with tqdm(desc="interfaces", unit="state") as progress:
             while self.queue and progress.n < limit:
@@ -149,8 +179,10 @@ class Search:
                     continue
                 self.settled[room].append(needs)
                 progress.update()
-                if room == start and all(
-                    self.table.initial[k] in vs for k, vs in needs
+                prefix = arrivals.match(room, needs) if arrivals else None
+                if prefix or (
+                    room == start
+                    and all(self.table.initial[k] in vs for k, vs in needs)
                 ):
                     path = []
                     while node in self.successor:
@@ -160,7 +192,8 @@ class Search:
                         "status": "witness",
                         "path": path,
                         "bindings": self.goals[node[1]],
-                        "cost": cost,
+                        "cost": cost + (prefix.cost if prefix else 0),
+                        "prefix": prefix,
                         "expanded": progress.n,
                         "rooms": len(self.settled),
                     }

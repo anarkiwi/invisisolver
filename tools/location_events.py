@@ -110,24 +110,25 @@ def triggers(compiler):
                 yield arc, callback, writes[callback]
 
 
-def events(args, table, room, actor, scheduled=()):
+def events(args, table, room, actor):
     """Probe waits and relevant registering commands from concrete arrivals."""
     tests = demands(table, room)
-    fields = {test[0] for test in tests}
     for obj, commands in histories(table, room, actor, args.limit):
         arrival = (room, actor, obj)
         for event, _ in crossings(args, table, arrival, commands, tests):
             yield event
-        for arc, callback, writes in scheduled:
-            if arc.source != room or not fields.intersection(writes):
-                continue
-            for event, changes in crossings(
-                args, table, arrival, commands + list(arc.commands), tests
-            ):
-                if writes.intersection(event.rule["event"]):
-                    yield completion(
-                        (arc, callback, writes), event, changes, len(commands)
-                    )
+
+
+def triggered(args, table, trigger, actor, commands):
+    """Check a registered command after replaying its joint prerequisites."""
+    arc, _, writes = trigger
+    room = arc.source
+    tests = demands(table, room)
+    for event, changes in crossings(
+        args, table, (room, actor, room), commands + list(arc.commands), tests
+    ):
+        if writes.intersection(event.rule["event"]):
+            yield completion(trigger, event, changes, len(commands))
 
 
 def completion(trigger, event, changes, start):

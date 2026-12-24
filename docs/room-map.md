@@ -227,7 +227,7 @@ to reach it, even if the actor is riding in a vehicle.
 
 ### Scheduled exits
 
-For each newly reached blocked room, the planner follows local producers
+For each newly reached room with a relevant timer or blocked exit, the planner follows local producers
 backward from exit guards. It looks for an object handler that registers a
 known callback and enables the returned timer row. When that callback
 writes a required field, the planner probes the handler's command followed
@@ -238,7 +238,29 @@ vary with history and seed.
 
 Use `--room 234` or `--room 93` to test calling and entering the upper or
 lower elevator. Inspect `steps[].rule.callback` and `steps[].commands`.
-The probe uses a reachable arrival history. It does not acquire additional
-items to satisfy a control's prerequisites. A relaxed room can also depend
-on incompatible histories. The status `outside relaxed frontier` means the
-compiled graph lacks a route even with correlations ignored.
+Use `--room 168` or `--room 114` for the upper and lower rides. The planner
+regresses the control's guards through local actions and carried items.
+For binary actions with a known direct object and a unique handler owner,
+the owner can supply the missing indirect object. Inspect
+`frontier.probes` for the trigger, callback, prerequisite search status,
+and replay mismatches.
+
+### Reusing verified arrivals
+
+Within a run, the planner records command prefixes and VM field changes
+at verified arrivals. Backward search can join a suffix to a prefix in
+the same room if that one history satisfies every live field constraint.
+This permits reuse of a deployed ladder across queries with different
+goals. A suffix requiring both a card and a deployed ladder needs one
+history satisfying both. The cache does not merge inventory from different
+histories.
+
+`reused` counts commands in the selected prefix. The first reported step
+then contains the cached commands and checkpoint room. `path` indexes
+the remaining symbolic operations. The first compatible join can be
+longer than the shortest plan. Replay still runs from boot because
+unmodeled state and timer delays can invalidate a symbolic suffix.
+
+A relaxed room can depend on incompatible histories. The status
+`outside relaxed frontier` means the compiled graph lacks a route even
+with correlations ignored.

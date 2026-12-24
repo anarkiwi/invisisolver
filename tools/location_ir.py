@@ -108,12 +108,19 @@ def dispatched(arcs, index):
         yield arc
 
 
-def boundaries(rules, bit):
+def boundaries(rules, bit, containers=()):
     """Infer container access tests from transfers guarded by an open flag."""
     result = {}
     if bit is not None:
         for row in rules:
-            for dest in containment.parents(row["effects"]).values():
+            candidates = set(containment.parents(row["effects"]).values())
+            if containers:
+                candidates.update(
+                    containers.intersection(
+                        positive(finite_plan.Relation(row), "direct")
+                    )
+                )
+            for dest in candidates:
                 field = f"attribute:{dest}:{bit}"
                 if any(
                     k == field and yes and values == [1]
@@ -129,6 +136,7 @@ class Compiler:  # pylint: disable=too-many-instance-attributes
     def __init__(self, ir, index, projection, state):
         self.lexicon = None
         self.initial = state
+        self.arrivals = location_plan.Arrivals(state)
         self.directions = ir["grammar"]["directions"]
         self.index = index
         self.forms = projection["forms"]
@@ -136,7 +144,6 @@ class Compiler:  # pylint: disable=too-many-instance-attributes
         for form in self.forms:
             self.templates[form["action"]].extend(form["templates"])
         self.rules = projection["rules"]
-        self.boundaries = boundaries(self.rules, action_sites.open_bit(ir))
         rows = list(model.exits(index.fields, self.directions))
         self.rooms = room_map.rooms_for(rows, index.fields)
         self.tree = containment.Forest(state, self.rooms)
@@ -150,6 +157,11 @@ class Compiler:  # pylint: disable=too-many-instance-attributes
         }
         (self.actor,) = actors
         self.player = int(self.actor.split(":")[1])
+        self.boundaries = boundaries(
+            self.rules,
+            action_sites.open_bit(ir),
+            self.tree.contents.keys() - self.rooms - {self.player},
+        )
         self.unplaced = set()
         callbacks = puzzle_ir.object_handlers(
             index.functions, index.roots, self.directions
@@ -200,6 +212,15 @@ class Compiler:  # pylint: disable=too-many-instance-attributes
         ]
         direct = positive(rule, "direct") or owners
         indirect = positive(rule, "indirect")
+        if len(owners) == 1 and direct and owners[0] not in direct and not indirect:
+            templates = [
+                t["template"]
+                for action in positive(rule, "action")
+                for t in self.templates[action]
+                if t["template"]
+            ]
+            if templates and all("<indirect>" in t for t in templates):
+                indirect = owners
         if len(direct) == 1 and self.instruments.get(direct[0], set()).intersection(
             indirect
         ):
@@ -292,7 +313,7 @@ class Compiler:  # pylint: disable=too-many-instance-attributes
         if (
             obj
             and len(indirect) == 1
-            and row["effects"].get(f"parent:{obj}") == indirect[0]
+            and row["effects"].get(f"parent:{obj}") in (indirect[0], self.player)
         ):
             guards.append([f"access:{obj}", [self.player], True])
         if len(indirect) == 1 and indirect[0] in self.instruments.get(obj, ()):
@@ -314,6 +335,8 @@ class Compiler:  # pylint: disable=too-many-instance-attributes
             return
         key = f"parent:{obj}"
         take = row["effects"].get(key) == self.player
+        if take and self.take.intersection(row.get("actions", ())):
+            yield [key, [self.player], False]
         if take and self.tree.parent.get(obj) not in self.rooms:
             yield [f"access:{obj}", [room], True]
         if obj in self.mobile:
@@ -519,10 +542,17 @@ def prepare(compiler, arc, state, needs):
     return []
 
 
+def observed(args, commands, count):
+    """Return the last writes during one operation, including capacity drops."""
+    turns = panel.replay_trace(args.solver, args.story, args.seed, commands)
+    return {k: v for turn in turns[-count:] for k, _, v in model.deltas(turn)}
+
+
 def check(args, steps, compiler, demands):
     """Validate all suffix requirements against the native prompt history."""
     state = compiler.initial.copy()
     commands = []
+    changes = {}
     report = {"commands": commands, "unloaded": []}
     for i, arc in enumerate(steps):
         if not arc.cost:
@@ -535,9 +565,8 @@ def check(args, steps, compiler, demands):
         commands.extend(cmd for _, cmd in drops)
         report["unloaded"].extend(obj for obj, _ in drops)
         commands.extend(arc.commands)
-        turns = panel.replay_trace(args.solver, args.story, args.seed, commands)
-        for turn in turns[-(arc.cost + len(drops)) :]:
-            state.update((k, v) for k, _, v in model.deltas(turn))
+        changes.update(observed(args, commands, arc.cost + len(drops)))
+        state.update(changes)
         physical = containment.Forest(state, compiler.rooms).location(compiler.player)
         if physical and physical != arc.target:
             return dict(report, status="wrong actor location", actual=physical, step=i)
@@ -546,29 +575,95 @@ def check(args, steps, compiler, demands):
         missed = [k for k, vs in demands[i + 1].items() if state[k] not in vs]
         if missed:
             return dict(report, status="guard mismatch", fields=missed, step=i)
+        compiler.arrivals.remember(arc.target, commands, changes)
     return dict(report, status="predicates reached")
 
 
-def discover(args, compiler, arcs, target):
+def probe(args, compiler, table, trigger, log):
+    """Regress through the registering handler before observing its timer."""
+    arc, callback, _ = trigger
+    tests = arc.rule["guards"] + [(compiler.actor, [arc.source], True)]
+    plan = solve(args, compiler, table, arc.source, tests)
+    replay = plan.get("replay", {})
+    status = replay.get("status", plan["status"])
+    commands = replay.get("commands", [])
+    events = []
+    if status == "predicates reached":
+        events = list(
+            location_events.triggered(args, table, trigger, compiler.actor, commands)
+        )
+        status = "observed" if events else "no crossing"
+    log.append(
+        {
+            "room": arc.source,
+            "trigger": arc.commands,
+            "callback": callback,
+            "status": status,
+            "expanded": plan["expanded"],
+            "reused": plan.get("reused", 0),
+            "last": commands[-3:],
+            "missed": replay.get("fields", []),
+        }
+    )
+    return events
+
+
+def pickup_rooms(table, trigger, player):
+    """Locate acquisitions feeding local authorization guards."""
+    arc, _, _ = trigger
+    for field, values, positive_test in arc.rule["guards"]:
+        if (table.initial[field] in values) == positive_test:
+            continue
+        for i in table.writers[arc.source, field]:
+            for key, _, _ in table.rules[i].guards.values():
+                if not key.startswith("parent:") or key == f"parent:{player}":
+                    continue
+                for step in table.arcs:
+                    if (
+                        step.source != arc.source
+                        and step.rule.get("effects", {}).get(key) == player
+                    ):
+                        yield step.source
+
+
+def discover(args, compiler, arcs):
     """Follow newly reachable frontiers without repeating a room probe."""
     scheduled = list(location_events.triggers(compiler)) if args.wait_limit else []
     seen = set()
+    log = []
     while True:
         table = location_plan.Table(
             arcs, compiler.initial, compiler.rooms, compiler.boundaries
         )
         coverage = frontier(table, compiler)
+        coverage["probes"] = log
         rooms = {b["from"] for b in coverage["blocked"]} - seen
-        if not args.wait_limit or target in coverage["reachable"] or not rooms:
+        if not args.wait_limit:
             return table, coverage
-        seen.update(rooms)
         extra = [
             event
             for room in sorted(rooms)
-            for event in location_events.events(
-                args, table, room, compiler.actor, scheduled
-            )
+            for event in location_events.events(args, table, room, compiler.actor)
         ]
+        sites = {
+            room
+            for trigger in scheduled
+            if trigger[0].source in coverage["reachable"]
+            and trigger[0].source not in seen
+            for room in pickup_rooms(table, trigger, compiler.player)
+            if room in coverage["reachable"]
+        }
+        for room in sorted(sites):
+            solve(args, compiler, table, room, [])
+        for trigger in scheduled:
+            arc, _, writes = trigger
+            if arc.source in seen or arc.source not in coverage["reachable"]:
+                continue
+            if any(
+                test[0] in writes for test in location_events.demands(table, arc.source)
+            ):
+                extra.extend(probe(args, compiler, table, trigger, log))
+        seen.update(coverage["reachable"])
         if not extra:
             return table, coverage
         arcs = arcs + extra
@@ -587,7 +682,7 @@ def main(argv=None):
     if args.room:
         target = args.room
         tests = [(k, [v], True) for k, v in args.goal.items()]
-    table, coverage = discover(args, compiler, arcs, target)
+    table, coverage = discover(args, compiler, arcs)
     report = (
         solve(args, compiler, table, target, tests)
         if target in coverage["reachable"]
@@ -605,9 +700,14 @@ def main(argv=None):
 def solve(args, compiler, table, target, tests):
     """Recover and replay a witness from the populated room table."""
     arcs = table.arcs
-    report = table.solve(0, target, tests, args.limit)
+    report = table.solve(0, target, tests, args.limit, compiler.arrivals)
+    steps = [arcs[i] for i in report.get("path", [])]
     if "path" in report:
         demands = interfaces(table, report["path"], report["bindings"])
+        if prefix := report.pop("prefix"):
+            steps.insert(0, prefix)
+            demands.insert(0, {})
+            report["reused"] = prefix.cost
         report["carry_before"] = [
             sorted(
                 int(k.split(":")[1])
@@ -616,15 +716,13 @@ def solve(args, compiler, table, target, tests):
             )
             for need in demands[:-1]
         ]
-        report["replay"] = check(
-            args, [arcs[i] for i in report["path"]], compiler, demands
-        )
+        report["replay"] = check(args, steps, compiler, demands)
     report.update(
         target=target,
         tests=tests,
         arcs=len(arcs),
         unplaced=sorted(compiler.unplaced),
-        steps=[vars(arcs[i]) for i in report.get("path", [])],
+        steps=[vars(step) for step in steps],
     )
     return report
 

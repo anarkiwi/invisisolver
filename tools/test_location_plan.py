@@ -1,6 +1,6 @@
 """Exercise room interfaces and inventory regression from boot."""
 
-import json
+from copy import copy
 from pathlib import Path
 from types import SimpleNamespace
 import pytest
@@ -31,10 +31,10 @@ def test_revisit():
     assert not location_plan.subset((), (("tool", {1}),))
 
 
-def test_rift(capsys):
+def test_rift(planetfall):
     """Discover the gate chain from story IR and verify transport in the VM."""
-    location_ir.main(["target/planetfall.z3", "78302", "--room", "106"])
-    report = json.loads(capsys.readouterr().out)
+    args, compiler, table, _ = planetfall
+    report = location_ir.solve(args, cold(compiler), table, 106, [])
     assert report["replay"]["status"] == "predicates reached"
     assert set(report["replay"]["unloaded"]) == {94, 141}
     transits = [
@@ -61,8 +61,9 @@ def test_early_termination(monkeypatch):
     assert location_events.observe(args, ["enter"]) == ["enter", "wait"]
 
 
-def test_elevator_calls():
-    """Reach both cars by pressing independent local buttons and waiting."""
+@pytest.fixture(scope="module", name="planetfall")
+def planetfall_fixture():
+    """Share one IR and discovery pass across cold and warm searches."""
     args = SimpleNamespace(
         story=Path("target/planetfall.z3"),
         solver=Path("target/release/invisisolver"),
@@ -71,17 +72,65 @@ def test_elevator_calls():
         wait_limit=16,
         limit=10000,
     )
-    compiler, arcs, target, _ = location_ir.build(args)
-    table, coverage = location_ir.discover(args, compiler, arcs, target)
+    compiler, arcs, _, _ = location_ir.build(args)
+    table, coverage = location_ir.discover(args, compiler, arcs)
+    return args, compiler, table, coverage
+
+
+def cold(compiler):
+    """Check the underlying symbolic route independently of cached arrivals."""
+    fresh = copy(compiler)
+    fresh.arrivals = location_plan.Arrivals(compiler.initial)
+    return fresh
+
+
+def test_elevator_calls(planetfall):
+    """Reach both cars by pressing independent local buttons and waiting."""
+    args, compiler, table, coverage = planetfall
     for room, button, callback in [
         (234, "push blue button", 70132),
         (93, "push red button", 70180),
     ]:
         assert room in coverage["reachable"]
-        result = location_ir.solve(args, compiler, table, room, [])
+        result = location_ir.solve(args, cold(compiler), table, room, [])
         assert result["replay"]["status"] == "predicates reached"
         (call,) = [a for a in result["steps"] if a["rule"].get("callback") == callback]
         assert call["source"] == call["target"] == 35
         assert call["commands"][0] == button
         assert set(call["commands"][1:]) == {"wait"}
         assert call["cost"] == len(call["commands"])
+
+
+def test_cached_arrivals():
+    """Accept unrelated changes but never combine mutually exclusive arrivals."""
+    state = {"ladder": 0, "card": 0, "clock": 0}
+    cache = location_plan.Arrivals(state)
+    cache.remember(1, ["take card"], {"card": 1})
+    cache.remember(1, ["get ladder", "deploy"], {"ladder": 1, "clock": 3})
+    table = Table(
+        [
+            Arc(1, 2, {"guards": [("ladder", [1], True)]}),
+            Arc(3, 3, {"effects": {"ladder": 1, "card": 1}}),
+        ],
+        state,
+    )
+    hit = table.solve(0, 2, [], 10, cache)
+    assert hit["prefix"].commands == ("get ladder", "deploy")
+    assert hit["cost"] == 3
+    assert table.solve(0, 2, [("card", [1], True)], 10, cache)["status"] == "exhausted"
+
+
+@pytest.mark.parametrize(
+    "room,card,callback", [(114, "lower", 70562), (168, "upper", 70524)]
+)
+def test_ride(planetfall, room, card, callback):
+    """Reuse a verified authorization history and complete the ride from boot."""
+    args, compiler, table, coverage = planetfall
+    result = location_ir.solve(args, compiler, table, room, [])
+    assert result["replay"]["status"] == "predicates reached"
+    assert result["reused"] > 0
+    assert any(card + " card thru slot" in cmd for cmd in result["replay"]["commands"])
+    assert any(
+        p["callback"] == callback and p["status"] == "observed" and p["reused"]
+        for p in coverage["probes"]
+    )
