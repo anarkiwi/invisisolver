@@ -106,8 +106,10 @@ def dependencies(actions):
     return graph
 
 
-def interactions(actions, turns, entrance):
-    """Attach requests to vertices, placing waits after any movement."""
+def interactions(actions, turns, report):
+    """Use observed counter resets before incidental object changes."""
+    entrance = report["entrances"][0]["room"]
+    resets = {r["field"]: r["value"] for r in report["hazards"]["resets"]}
     for i, block in blocks(turns):
         action = actions[i]
         steps = action["steps"] = []
@@ -120,7 +122,15 @@ def interactions(actions, turns, entrance):
         waits = [t for t in block if t["command"] == "wait"]
         if waits:
             after = action["effects"].get("global:0", room)
-            steps.append([after, None, room_history.event(waits)])
+            goals = [
+                (k, v)
+                for t in waits
+                for k, _, v in model.deltas(t)
+                if resets.get(k) == v
+            ]
+            steps.append(
+                [after, None, goals[-1] if goals else room_history.event(waits)]
+            )
 
 
 def schedule(graph):
@@ -169,7 +179,7 @@ def compile_graph(args, analysis):
     ]
     tests = predicates(compiler, report["cycles"])
     actions = dict(contracts(world.inventory(story.read_bytes()), turns, tests))
-    interactions(actions, turns, report["entrances"][0]["room"])
+    interactions(actions, turns, report)
     graph = dependencies(actions)
     order = schedule(graph)
     room_history.confirm(
