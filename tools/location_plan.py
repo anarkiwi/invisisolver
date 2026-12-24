@@ -95,6 +95,8 @@ def possible_parents(initial, arcs):
 class Table:
     """Each location maps a conjunction of required fields to a cost-to-go."""
 
+    estimate = None
+
     def __init__(self, arcs, initial, rooms=(), boundaries=None):
         self.initial = initial
         self.domains = domains(initial, arcs)
@@ -149,6 +151,42 @@ class Table:
         return Search(self, rooms, goals).run(start, limit, arrivals)
 
 
+class Labels:
+    """Index suffix requirements by sorted field names and allowed values."""
+
+    def __init__(self):
+        self.cost = float("inf")
+        self.children = {}
+
+    def dominates(self, needs, cost, start=0):
+        """A cheaper label dominates if each constrained field admits the new set."""
+        if self.cost <= cost:
+            return True
+        for i in range(start, len(needs)):
+            key, values = needs[i]
+            if key in self.children:
+                for allowed, child in self.children[key].items():
+                    if allowed.intersection(values) == values and child.dominates(
+                        needs, cost, i + 1
+                    ):
+                        return True
+        return False
+
+    def settle(self, needs, cost):
+        """Insert only undominated labels, allowing cheaper replacements."""
+        ordered = sorted(needs)
+        if self.dominates(ordered, cost):
+            return False
+        node = self
+        for key, values in ordered:
+            branches = node.children.setdefault(key, {})
+            if values not in branches:
+                branches[values] = Labels()
+            node = branches[values]
+        node.cost = cost
+        return True
+
+
 class Search:
     """Settle suffix labels in increasing cost order with dominance pruning."""
 
@@ -156,10 +194,18 @@ class Search:
         self.table = table
         self.goals = goals
         self.best = {(room, goal): 0 for room in rooms for goal in goals}
-        self.queue = [(0, i, *node) for i, node in enumerate(self.best)]
-        self.serial = count(len(self.queue))
+        self.queue = []
+        self.serial = count()
+        for node in self.best:
+            self.enqueue(node, 0)
         self.successor = {}
-        self.settled = defaultdict(list)
+        self.settled = defaultdict(Labels)
+
+    def enqueue(self, node, cost):
+        """Use the remaining prefix bound only for boot-rooted searches."""
+        prior = self.table.estimate(*node) if self.table.estimate else 0
+        if prior != float("inf"):
+            heappush(self.queue, (cost + prior, prior, next(self.serial), cost, *node))
 
     def relax(self, node, cost):
         """Replace a backpointer only on strict cost improvement."""
@@ -170,19 +216,18 @@ class Search:
             if key not in self.best or candidate < self.best[key]:
                 self.best[key] = candidate
                 self.successor[key] = i, node
-                heappush(self.queue, (candidate, next(self.serial), *key))
+                self.enqueue(key, candidate)
 
     def run(self, start, limit, arrivals):
         """Find a settled entry satisfied by the complete boot state."""
         with tqdm(desc="interfaces", unit="state") as progress:
             while self.queue and progress.n < limit:
-                cost, _, room, needs = heappop(self.queue)
+                _, _, _, cost, room, needs = heappop(self.queue)
                 node = (room, needs)
-                if cost != self.best[node] or any(
-                    subset(needs, old) for old in self.settled[room]
+                if cost != self.best[node] or not self.settled[room].settle(
+                    needs, cost
                 ):
                     continue
-                self.settled[room].append(needs)
                 progress.update()
                 prefix = arrivals.match(room, needs) if arrivals else None
                 if prefix or (

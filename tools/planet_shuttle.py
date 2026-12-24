@@ -1,8 +1,6 @@
 """Plan a stopped Alfie arrival from Planetfall's lifted shuttle callback."""
 
-from math import gcd
-
-from tools import model, room_history
+from tools import joint_motion, model, room_history
 
 
 def operand(callback, slot, operation):
@@ -20,21 +18,12 @@ def operand(callback, slot, operation):
 def schedule(
     distance, acceleration, braking, *, forward="push lever", reverse="tug lever"
 ):
-    """Maximize peak velocity subject to a complete stop at the station."""
-    # Departure changes speed before the first distance tick. Neutral takes one tick.
-    unit = gcd(acceleration, braking)
-    cycles, coast = divmod(distance, (acceleration + braking) // unit)
-    if not cycles:
-        raise ValueError("no stopped shuttle trajectory")
-    up = cycles * braking // unit
-    down = cycles * acceleration // unit
-    return (
-        [forward]
-        + ["wait"] * (up - 1)
-        + [reverse]
-        + ["wait"] * coast
-        + [reverse]
-        + ["wait"] * (down - 1)
+    """Use the shared paired-counter solver with reference command defaults."""
+    return joint_motion.schedule(
+        distance,
+        acceleration,
+        braking,
+        (forward, reverse, "wait"),
     )
 
 

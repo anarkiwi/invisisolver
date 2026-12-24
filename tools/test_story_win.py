@@ -61,16 +61,36 @@ def test_attempt(game):
     if result["solved"]:
         assert story_win.replay(args, result["commands"])
     elif game == "suspended":
-        assert goal["status"] == "unlifted output" and len(result["actors"]) > 1
+        assert goal["status"] == "indexed output" and len(result["actors"]) > 1
+        (caller,) = goal["callers"]
+        assert {k: v for k, [v], p in caller["guards"] if p} == {
+            "parent:10": 13,
+            "global:174": 11,
+            "global:175": 59,
+        }
     elif game == "zork1":
         assert len(goal["budget"]["items"]) == 19
         assert ("parent:105", [197], True) in result["achieved"]
         assert ("@visited:27", [1], True) in result["achieved"]
         assert result["prefix"]
+        assert not {key for key, _, _ in result["unreachable"]} & {
+            "parent:229",
+            "parent:140",
+            "parent:133",
+        }
     elif game == "zork3":
         assert len(goal["gates"][0]["equipment"]) == 7
+        assert {key for key, _, _ in result["achieved"]} >= {"parent:13", "parent:90"}
     else:
-        assert result["reachable_rooms"] > 4
+        assert not result["unreachable"]
+        assert result["status"] != "room unreachable in relaxed model"
+        assert result["checkpoints"][0]["phase"] == "production"
+        assert result["transfer_prefix"]
+        assert [
+            s["remaining"] for s in result["checkpoints"] if s["phase"] == "delivery"
+        ] == [1, 0]
+        assert goal["cycles"][0]["test"] in result["achieved"]
+        assert len(goal["cycles"]) == 1
         assert len(goal["guards"]) == 3
 
 

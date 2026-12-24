@@ -15,10 +15,17 @@ from tools import (
     output_goal,
     panel,
     room_map,
+    story_calls,
+    story_cost,
+    story_cycle,
     story_deposit,
+    story_effects,
+    story_ground,
+    story_motion,
     story_inventory,
     story_plan,
     story_score,
+    story_supplies,
     task_plan,
 )
 
@@ -73,6 +80,11 @@ def constraints(compiler, ir, goal, arcs):
         )
     if gates:
         goal["gates"] = gates
+    story_ground.created(compiler, ir, arcs, goal)
+    arcs.extend(list(story_motion.arcs(compiler, ir, arcs, goal)))
+    arcs.extend(list(story_effects.arcs(compiler, ir, arcs, goal)))
+    story_cycle.expand(compiler, ir, arcs, goal)
+    arcs[:] = story_motion.illuminated(compiler, ir, arcs)
 
 
 def reachable(table):
@@ -104,14 +116,16 @@ def replay(args, commands):
     )
 
 
-def witness(args, table, goal):
+def witness(args, table, goal, start=0, history=()):
     """Regress simultaneous output guards, then test each bound final action."""
-    plan = table.solve(0, goal["room"], goal["guards"], args.limit)
+    plan = table.solve(start, goal["room"], goal["guards"], args.limit)
     result = {"status": plan["status"], "expanded": plan["expanded"]}
     if "path" not in plan:
         return result
     steps = [table.arcs[i] for i in plan["path"]]
-    commands = [cmd for arc in steps for cmd in arc.commands]
+    commands = story_effects.execute_plan(args, table, plan, history)
+    if commands is None:
+        return dict(result, status="callback incomplete")
     for action in goal["commands"] or [None]:
         inputs = commands + [action] if action else commands
         if replay(args, inputs):
@@ -154,18 +168,45 @@ def verify_prefix(args, initial, commands, tests):
     return "verified"
 
 
-def progress(args, table, tests):
+def checkpoints(args, table, goal, possible):
+    """Regress a suffix from each confirmed transfer boundary."""
+    result = {"checkpoints": []}
+    for cycle in goal.get("cycles", ()):
+        for phase, count, commands, state in story_effects.transfers(
+            args, table, cycle
+        ):
+            result["checkpoints"].append(
+                {"phase": phase, "remaining": count, "length": len(commands)}
+            )
+            result["transfer_prefix"] = commands
+            if count or not finite_plan.matches(state[cycle["test"][0]], cycle["test"]):
+                continue
+            room = state[location_ir.HERE]
+            suffix = table.estimate.resume(table, state, room)
+            attempt = witness(args, suffix, goal, room, commands)
+            if attempt.get("solved"):
+                return result | attempt
+            ordered = [cycle["test"], *(t for t in possible if t != cycle["test"])]
+            return result | progress(args, suffix, ordered, room, commands)
+    return result | progress(args, table, possible)
+
+
+def progress(args, table, tests, start=0, history=()):
     """Verify feasible subsets together from boot, preserving all achieved tests."""
     achieved = []
     commands = []
     failures = []
     for test in tests:
         needs = achieved + [test]
-        plan = table.solve(0, None, needs, args.limit)
+        plan = table.solve(start, None, needs, args.limit)
         status = plan["status"]
         if "path" in plan:
-            candidate = [cmd for i in plan["path"] for cmd in table.arcs[i].commands]
-            status = verify_prefix(args, table.initial, candidate, needs)
+            candidate = story_effects.execute_plan(args, table, plan, history)
+            status = (
+                verify_prefix(args, table.initial, candidate, needs)
+                if candidate is not None
+                else "callback incomplete"
+            )
             if status == "verified":
                 achieved.append(test)
                 commands = candidate
@@ -217,7 +258,7 @@ def search(args, compiler, arcs, goal):
     bound = [
         arc
         for arc in story_plan.supported(compiler.initial, arcs, excluded)
-        if arc.commands or not arc.cost
+        if arc.commands or not arc.cost or "production" in arc.rule
     ]
     table = location_plan.Table(
         bound, compiler.initial, compiler.rooms, compiler.boundaries
@@ -231,9 +272,17 @@ def search(args, compiler, arcs, goal):
     result = {
         "excluded": sorted(excluded),
         "reachable_rooms": len(values["@room"] - {0}),
-        "arcs": len(enabled),
     }
+    enabled = sorted(story_cost.localize(table, enabled, values))
+    result["arcs"] = len(enabled)
     restrict(table, enabled)
+    for cycle in goal.get("cycles", ()):
+        cycle["access"] = story_cost.custody(
+            table, enabled, values, compiler.player, cycle["target"]
+        )
+    table.compiler = compiler
+    table.supplies = getattr(compiler, "supplies", ())
+    table.estimate = story_cost.Support(table, enabled, values)
     if goal["room"] in values["@room"]:
         result.update(witness(args, table, goal))
         if result.get("solved"):
@@ -247,7 +296,7 @@ def search(args, compiler, arcs, goal):
             possible.append(test)
         else:
             result["unreachable"].append(test)
-    result.update(progress(args, table, possible))
+    result.update(checkpoints(args, table, goal, possible))
     return result
 
 
@@ -258,6 +307,8 @@ def solve(args):
         compiler, arcs, boot, ir = location_ir.compile_story(args)
     except location_ir.ActorScopeError as exc:
         goal = output_goal.recover(args, exc.index, args.ending, exc.ir)
+        if goal["status"] == "unlifted output":
+            goal = story_calls.indexed(args, exc.index, goal)
         return dict(
             report, status="unsupported movement actors", actors=exc.actors, goal=goal
         )
@@ -268,6 +319,8 @@ def solve(args):
     options = argparse.Namespace(**vars(args), output=goal["pc"])
     arcs.extend(location_ir.timed(options, compiler.index, boot, compiler.initial))
     constraints(compiler, ir, goal, arcs)
+    if goal.get("cycles"):
+        compiler.supplies = list(story_supplies.recovery(compiler, ir))
     report.update(search(args, compiler, arcs, goal))
     return report
 

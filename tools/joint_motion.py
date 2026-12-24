@@ -1,8 +1,9 @@
 """Recognize a discrete motion controller from a guarded exit and timer IR."""
 
 from collections import ChainMap, defaultdict
+from math import gcd
 
-from tools import finite_plan, location_events, planet_shuttle, transitions
+from tools import finite_plan, location_events, transitions
 
 
 def paired_updates(rows):
@@ -52,7 +53,26 @@ def motion(rows, callback):
             }
 
 
-def controls(arcs, spec):
+def schedule(distance, acceleration, braking, commands):
+    """Maximize peak velocity subject to a complete stop at the target counter."""
+    forward, reverse, standby = commands
+    unit = gcd(acceleration, braking)
+    cycles, coast = divmod(distance, (acceleration + braking) // unit)
+    if not cycles:
+        raise ValueError("no stopped shuttle trajectory")
+    up = cycles * braking // unit
+    down = cycles * acceleration // unit
+    return (
+        [forward]
+        + [standby] * (up - 1)
+        + [reverse]
+        + [standby] * coast
+        + [reverse]
+        + [standby] * (down - 1)
+    )
+
+
+def controls(arcs, spec, standby):
     """Resolve acceleration, neutral and braking through the registering handler."""
     key = spec["selector"]
     options = defaultdict(set)
@@ -62,12 +82,11 @@ def controls(arcs, spec):
     up = options[spec["forward"]]
     down = options[spec["reverse"]] & options[0]
     if len(up) == len(down) == 1:
-        return planet_shuttle.schedule(
+        return schedule(
             spec["distance"],
             spec["acceleration"],
             spec["braking"],
-            forward=up.pop(),
-            reverse=down.pop(),
+            (up.pop(), down.pop(), standby),
         )
     return None
 
@@ -102,7 +121,7 @@ def arrival(rows, test, spec):
     return None
 
 
-def recover(compiler, arcs, test):
+def recover(compiler, arcs, test, *, standby="wait"):
     """Infer a candidate stopped crossing from an unsatisfied station predicate."""
     if finite_plan.matches(compiler.initial[test[0]], test):
         return None
@@ -115,7 +134,7 @@ def recover(compiler, arcs, test):
         ]
         handler = [a for a in local if a.rule.get("routine") == trigger.rule["routine"]]
         for spec in motion(rows, compiler.index.functions[callback]):
-            moves = controls(handler, spec)
+            moves = controls(handler, spec, standby)
             if not moves or moves[0] not in trigger.commands:
                 continue
             effects = arrival(rows, test, spec)

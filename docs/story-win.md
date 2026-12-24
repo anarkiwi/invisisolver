@@ -33,10 +33,35 @@ one requirement at a time, preserving all requirements it already met.
 `unreachable` refers to the compiled model. A missing transition in
 that model can leave a solvable puzzle out of reach.
 
-The generic search has no verified full-game wins on these four releases.
-Zork I lacks producers for several deposits, Zork III lacks reachable
-equipment transfers and Planetfall lacks reachable repair transitions.
-Suspended has multiple movement actors and an opaque terminal routine.
+The search propagates finite values along room transitions, restricts
+actions to their receivers and derives pickup sites from creation effects.
+It uses simultaneous action guards and shortest travel through required
+producers to bound the cost of reaching a partial plan. Timed transitions
+are checked against the interpreter at the prompt where they complete.
+
+For a repeated delivery, the planner removes each possible acquisition and
+checks whether the destination remains reachable. This identifies access
+requirements that can be secured before carrying the payload. The planner
+chooses each production action from the live request. It can stage a
+portable counter reset on a repeated room visit and verify its effect.
+`checkpoints` records production and delivery boundaries. `transfer_prefix`
+holds the corresponding replay. A complete cycle is followed by another
+search from the observed state.
+
+### Experimental results
+
+The four seed-1 runs with default bounds and the ending and score checks
+in `tools.plan_study.ENDINGS` have **no verified full-game wins**.
+
+| Story | Verified progress | Remaining gap |
+| --- | --- | --- |
+| Planetfall | Both requests delivered and one repair flag set in 128 commands | Two repairs and the final journey |
+| Zork I | One deposit and one scoring visit in 12 commands | Two of 19 deposits lack relaxed support and 16 more lack a joint replay |
+| Zork III | Two equipment requirements together in 15 commands | Five missing equipment transfers |
+| Suspended | Three caller requirements recovered from code | Multi-actor movement and scheduling have no replay |
+
+Room and item reachability in the relaxed model can combine mutually
+exclusive alternatives. Only a replay establishes that they coexist.
 
 ## Release-specific reference strategies
 
