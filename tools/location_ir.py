@@ -10,6 +10,7 @@ from tools import (
     finite,
     finite_plan,
     location_plan,
+    location_static,
     location_load,
     location_events,
     model,
@@ -191,6 +192,9 @@ class Compiler:  # pylint: disable=too-many-instance-attributes
 
     def __init__(self, ir, index, projection, state):
         self.lexicon = None
+        self.room_nouns = {}
+        self.number_token = projection.get("number_token")
+        self.roles = projection["roles"]
         self.initial = state
         self.arrivals = location_plan.Arrivals(state)
         self.directions = ir["grammar"]["directions"]
@@ -200,6 +204,12 @@ class Compiler:  # pylint: disable=too-many-instance-attributes
         for form in self.forms:
             self.templates[form["action"]].extend(form["templates"])
         self.rules = projection["rules"]
+        self.excluded = projection.get("excluded", {})
+        self.rules.extend(
+            list(
+                location_static.argument_stores(index, projection["roles"], self.rules)
+            )
+        )
         rows = list(model.exits(index.fields, self.directions))
         self.rooms = room_map.rooms_for(rows, index.fields)
         self.tree = containment.Forest(state, self.rooms)
@@ -267,6 +277,10 @@ class Compiler:  # pylint: disable=too-many-instance-attributes
             if s.startswith("property:")
         ]
         direct = positive(rule, "direct") or owners
+        if positive(rule, "number") and HERE in rule.guards:
+            _, rooms, yes = rule.guards[HERE]
+            if yes:
+                return sorted(self.rooms.intersection(rooms)), direct, []
         indirect = positive(rule, "indirect")
         if len(owners) == 1 and direct and owners[0] not in direct and not indirect:
             templates = [
@@ -350,7 +364,25 @@ class Compiler:  # pylint: disable=too-many-instance-attributes
     def scoped(self, row, rule):
         """Constrain mobile-object callbacks to the room or carried inventory."""
         rooms, direct, indirect = self.local(row, rule)
-        obj = direct[0] if len(direct) == 1 else None
+        if len(direct) > 1:
+            yield from self.alternatives(row, direct)
+            return
+        yield from self.ground(row, rule, (rooms, direct, indirect))
+
+    def alternatives(self, row, direct):
+        """Resolve a shared handler to a single direct object per command."""
+        for item in direct:
+            variant = dict(
+                row, params=row.get("params", []) + [["direct", [item], True]]
+            )
+            bound = finite_plan.Relation(variant)
+            if bound.accepts():
+                yield from self.scoped(variant, bound)
+
+    def ground(self, row, rule, binding):
+        """Apply possession and source constraints to a resolved binding."""
+        rooms, direct, indirect = binding
+        obj = direct[0] if direct else None
         guards = []
         for field, value in row["effects"].items():
             if not field.startswith("parent:") or value != self.player:
@@ -362,8 +394,12 @@ class Compiler:  # pylint: disable=too-many-instance-attributes
                 rooms = sorted(self.homes(item))
                 guards.append([f"access:{obj}", [self.player], True])
                 indirect = [i for i in indirect if i != item] or indirect
-            if self.initial[field] in self.rooms and (
-                obj == item or item in self.transfers
+            if field in rule.guards and obj == item:
+                _, containers, included = rule.guards[field]
+                if included:
+                    rooms = sorted(set().union(*(self.homes(o) for o in containers)))
+            elif self.initial[field] in self.rooms and (
+                (obj == item and not indirect) or item in self.transfers
             ):
                 guards.append([field, [self.initial[field]], True])
         if (
@@ -374,31 +410,65 @@ class Compiler:  # pylint: disable=too-many-instance-attributes
             guards.append([f"access:{obj}", [self.player], True])
         if len(indirect) == 1 and indirect[0] in self.instruments.get(obj, ()):
             guards.append([f"access:{indirect[0]}", [self.player], True])
-        if obj in self.mobile and not indirect:
+        if (
+            obj in self.mobile
+            and not indirect
+            and not rule.guards.get(f"parent:{obj}", (None, None, False))[2]
+        ):
             rooms = sorted(set(rooms) | self.mobile[obj])
         if not rooms:
             self.unplaced.add(row["routine"])
+        yield from self.at_sites(row, rule, (rooms, direct, indirect), guards)
+
+    def at_sites(self, row, rule, binding, guards):
+        """Resolve HERE only after selecting the receiver."""
+        rooms, direct, indirect = binding
+        obj = direct[0] if direct else None
         for room in rooms:
-            arc = self.bind(row, room, self.render(rule, room, direct, indirect))
-            if arc:
-                arc.rule["guards"].extend(guards)
-                arc.rule["guards"].extend(self.scope_tests(obj, row, room))
-                yield arc
+            source = (
+                location_static.bind_prefix(self.index, row, room, direct, indirect)
+                if "prefix" in row
+                else row
+            )
+            if source:
+                commands = self.render(rule, room, direct, indirect, row["routine"])
+                if arc := self.bind(source, room, commands):
+                    arc.rule["guards"].extend(guards)
+                    for item in source.get("present", ()):
+                        arc.rule["guards"].append([f"parent:{item}", [room], True])
+                    arc.rule["guards"].extend(self.scope_tests(obj, source, room))
+                    yield arc
 
     def scope_tests(self, obj, row, room):
         """Require access through the container for a nested pickup."""
         if not obj:
             return
         key = f"parent:{obj}"
-        take = row["effects"].get(key) == self.player
-        if take and self.take.intersection(row.get("actions", ())):
+        take = row["effects"].get(key) == self.player and self.take.intersection(
+            row.get("actions", ())
+        )
+        if "prefix" in row and row["effects"].get(key) == room:
+            yield [f"access:{obj}", [self.player], True]
+        if take:
             yield [key, [self.player], False]
         if take and self.tree.parent.get(obj) not in self.rooms:
             yield [f"access:{obj}", [room], True]
-        if obj in self.mobile:
+        if obj in self.mobile and not any(
+            g[0] == key and g[2] for g in row.get("guards", ())
+        ):
             yield [key, [room] if take else [room, self.player], True]
 
-    def render(self, rule, room, direct, indirect):
+    def noun(self, rule, room, obj, root):
+        """Bind a numeric token or a paired room-local vocabulary entry."""
+        numbers = positive(rule, "number")
+        if len(numbers) == 1 and self.number_token in self.lexicon[1].get(obj, ()):
+            return str(numbers[0])
+        nouns = self.room_nouns.get((root, room), ())
+        if obj == room and len(nouns) == 1:
+            return next(iter(nouns))
+        return producers.object_phrase(self.lexicon, obj, self.player, room)
+
+    def render(self, rule, room, direct, indirect, root=None):
         """Bind a literal noun phrase only for a resolved object argument."""
         choices = []
         for action in positive(rule, "action"):
@@ -408,9 +478,7 @@ class Compiler:  # pylint: disable=too-many-instance-attributes
                     continue
                 for slot, objects in (("<direct>", direct), ("<indirect>", indirect)):
                     if slot in cmd and len(objects) == 1:
-                        noun = producers.object_phrase(
-                            self.lexicon, objects[0], self.player, room
-                        )
+                        noun = self.noun(rule, room, objects[0], root)
                         if noun:
                             cmd = cmd.replace(slot, noun)
                 if "<" not in cmd:
@@ -423,7 +491,16 @@ class Compiler:  # pylint: disable=too-many-instance-attributes
         if target not in self.rooms:
             return None
         fn = self.index.functions.get(row["routine"])
-        guards = list(comparisons(fn, row)) if fn else []
+        guards = []
+        for test in comparisons(fn, row) if fn else ():
+            if test[0] in self.roles:
+                values = positive(finite_plan.Relation(row), self.roles[test[0]])
+                if values and not finite_plan.intersect(
+                    set(values), finite_plan.normalize([test])[test[0]]
+                ):
+                    return None
+            else:
+                guards.append(test)
         for test in row.get("guards", ()):
             if test[0] != HERE:
                 guards.append(test)
@@ -524,9 +601,17 @@ def compile_story(args):
     state = {k: v["initial"] for k, v in fields.items()}
     state.update((k, v) for k, _, v in model.deltas(boot))
     projection = finite.compile_ir(args.story, args.solver, data, fields, ir)
+    projection["excluded"] = {}
+    projection["rules"] = list(
+        location_static.specialize(
+            index, state, projection["rules"], projection["excluded"]
+        )
+    )
     if not getattr(args, "without_helpers", False):
         projection["rules"] += list(helper_rules(index, projection["rules"]))
+        projection["rules"] += list(location_static.grammar_calls(index, projection))
     compiler = Compiler(ir, index, projection, state)
+    compiler.room_nouns = location_static.room_nouns(ir, fields, data)
     lexicon = producers.object_vocabulary(data, tuple(ir["objects"].items()))
     arcs = list(dispatched(list(compiler.arcs(lexicon)), index))
     arcs.extend(list(compiler.leave(arcs)))
