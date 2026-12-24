@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 use std::{collections::HashSet, fs, time::Instant};
 
 pub(super) fn prefix_digest(commands: &[String]) -> String {
-    format!("{:x}", Sha256::digest(commands.join("\n")))
+    crate::hex(Sha256::digest(commands.join("\n")))
 }
 
 pub(super) fn validate(goals: &[Checkpoint]) -> Result<()> {
@@ -123,7 +123,7 @@ impl Case {
                 && fixture.version == 2
                 && fixture.seed == self.seed
                 && fixture.actors == (self.generator == "actors")
-                && fixture.story_sha256 == format!("{:x}", Sha256::digest(&story)),
+                && fixture.story_sha256 == crate::hex(Sha256::digest(&story)),
             "wrong fixture inputs"
         );
         validate(&fixture.goals)?;

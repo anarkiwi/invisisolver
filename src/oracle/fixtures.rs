@@ -285,7 +285,7 @@ pub fn run(story: &[u8], flag: &str, args: &[String]) -> Result<()> {
         story.len() >= 64 && story[0] == 3,
         "expected trusted V3 story"
     );
-    let story_sha256 = format!("{:x}", Sha256::digest(story));
+    let story_sha256 = crate::hex(Sha256::digest(story));
     if flag == "--audit-transition" {
         return audit::run(story, args);
     }

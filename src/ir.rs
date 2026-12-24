@@ -352,7 +352,7 @@ pub fn run(story: &[u8], args: &[String]) -> Result<()> {
         "DOT requires explicit routines only"
     );
     let vm = machine(story, seed);
-    let mut report = json!({"version":1,"story_sha256":format!("{:x}",Sha256::digest(story))});
+    let mut report = json!({"version":1,"story_sha256":crate::hex(Sha256::digest(story))});
     if handlers || roots.is_empty() && path.is_none() {
         let t = syntax::parse(story, vm.entries())?;
         roots.extend(

@@ -9,7 +9,7 @@ use std::{fs, time::Instant};
 pub fn run(story: &[u8], args: &[String]) -> Result<()> {
     let (file, flags) = args.split_first().context("expected database path")?;
     let start = Instant::now();
-    let digest = format!("{:x}", Sha256::digest(story));
+    let digest = crate::hex(Sha256::digest(story));
     let (_, data) = dis::report(story, flags)?;
     let mut db = Connection::open(file)?;
     let tx = db.transaction()?;

@@ -80,7 +80,7 @@ fn search(case: &Case, story: &[u8], mode: Mode) -> Result<Value> {
         .map(|commands| json!({"commands":commands,"hit":true}))
         .collect();
     Ok(
-        json!({"story_sha256":format!("{:x}",Sha256::digest(story)),"seed":case.seed,
+        json!({"story_sha256":crate::hex(Sha256::digest(story)),"seed":case.seed,
         "turns":work.turns,"executed":work.executed,"stop":stop,"results":results}),
     )
 }
