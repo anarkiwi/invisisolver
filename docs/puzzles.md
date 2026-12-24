@@ -121,3 +121,51 @@ showed no milestone gains. Stoneburner nominated the candidate on counts,
 which do not protect individual goal identities. The policy remains
 experimental pending independent confirmation. Both protected literal
 suites retained their results against fcc2af3.
+
+### Planetfall ladder audit
+
+With the 66a24d1 `subsets` policy, seed 1, depth 512 and 20,000 probes,
+the route through the flask retained the magnet at probe 9821. The
+northeast exit at 10332 then failed novelty. Admitting only that successor
+moved the rejection to the next forward move at 11312. No expansion in
+the crevice room carried the magnet in the original run.
+
+A diagnostic task added possession of the magnet as a milestone. That
+brought it to the crevice. The generator in [grammar.rs](../src/grammar.rs)
+offers containment with “in” but omits placement with “on” and “over”.
+From this state dfrotz rejected putting the magnet in the crevice and
+taking the key directly. Putting the magnet on or over the crevice
+transferred the key to the player.
+
+A private diagnostic build appended one placement action to the ordinary
+options in room 50. With the magnet milestone, the key appeared at probe
+14169 but the southward return was pruned at 15466. Crediting key possession
+enabled travel to the lock and the existing generator supplied the unlock
+action at 18147. Opening the door also requires removing the padlock.
+
+The following controls used 80,000 probes each, the same seed and depth,
+and no admission overrides. Extra predicates are cumulative. The first
+three require objects 94, 12 and 141 respectively to have parent 52.
+The last requires objects 94, 141, 53, 123 and 214 together in room 187.
+
+| Extra predicates | Placement offered | Ladder held |
+| --- | --- | --- |
+| None | Yes | No |
+| Magnet | Yes | No |
+| Magnet, key | Yes | No |
+| Magnet, key, padlock | Yes | No |
+| All four including unloading | No | No |
+| All four including unloading | Yes | Yes |
+
+On reaching Storage West, the first ladder attempt failed at 24931.
+Independent replay reported excess weight. Testing all drop sets of up
+to five of the seven loose items found no success below five drops and
+five successful sets of size five. The diagnostic goal used one such set.
+The planner reached the ladder at 25432. A fresh dfrotz replay of its
+61 commands confirmed that attempting to take the can dislodged the
+padlock, then four explicit drops freed enough capacity.
+
+This is a seed-specific assisted witness. The controls establish a missing
+action and concrete pruning decisions. Added goals change both ranking and
+novelty, so these runs cannot establish that every hint is necessary.
+The shipped generator and fixtures are unchanged.
