@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 from itertools import product
 
-from tools import action_sites, dispatch, model, victory_slice, world
+from tools import action_sites, dispatch, room_map, victory_slice, world
 
 
 def guards(fn, effect):
@@ -149,18 +149,20 @@ def object_handlers(functions, roots, directions):
     return callbacks
 
 
-def gated_targets(task, fields, grammar):
-    """Find doors on incoming edges to the starting room of a target."""
-    incoming = defaultdict(set)
-    for edge in model.exits(fields, grammar["directions"]):
-        if edge.get("to") and edge.get("door"):
-            incoming[edge["to"]].add(edge["door"])
+def gated_targets(task, fields, graph):
+    """Regress possession through gates dominating the object's starting room."""
+    by_actor = {}
     for group in task["goals"].values():
         for fact in group:
-            if "parent" in fact and fact["parent"][1]:
-                target, actor = fact["parent"]
-                room = fields[f"parent:{target}"]["initial"]
-                for door in sorted(incoming[room]):
+            if "parent" not in fact or not fact["parent"][1]:
+                continue
+            target, actor = fact["parent"]
+            if actor not in by_actor:
+                start = fields[f"parent:{actor}"]["initial"]
+                by_actor[actor] = list(room_map.gates(graph, start))
+            room = fields[f"parent:{target}"]["initial"]
+            for dest, door in by_actor[actor]:
+                if dest == room:
                     yield target, actor, door
 
 
@@ -197,7 +199,7 @@ def compile_task(story, solver, task):
     supports, bindings, acquisitions = infer_rules(
         object_handlers(functions, roots, ir["grammar"]["directions"]),
         roles,
-        gated_targets(task, fields, ir["grammar"]),
+        gated_targets(task, fields, room_map.compile_graph(ir, roots, fields)),
         take,
     )
     return dict(

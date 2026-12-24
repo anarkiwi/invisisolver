@@ -11,7 +11,7 @@ from tools import action_sites, bindings, dispatch, model
 from tools.world import inventory
 
 
-def _redirects(functions, owner, rooms):
+def movement_calls(functions, owner, rooms):
     """Recognize a room callback passing a room constant to a move helper."""
     for call in functions.get(str(owner), {}).get("effects", ()):
         if call["op"] != "call":
@@ -48,7 +48,7 @@ def _callbacks(ir, roots, exits):
                 callbacks[int(obj)].append(owner)
                 if int(obj) in rooms:
                     redirects[int(obj)].extend(
-                        _redirects(ir["functions"], owner, rooms)
+                        movement_calls(ir["functions"], owner, rooms)
                     )
     for row in exits.values():
         if options := redirects.get(row.get("to")):

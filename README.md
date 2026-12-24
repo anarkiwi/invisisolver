@@ -4,6 +4,7 @@ Rust solver and analysis tools for trusted V3 Z-machine stories. The solver fork
 
 | Task | Inputs | Verified result |
 |---|---|---|
+| [Static room maps](docs/room-map.md) | Five V3 stories | 492 of 533 distinct directed pairs on seed 1 winning replays |
 | [Discovery](docs/discovery.md) | Suspended story and containment goals | Joint movement in 2 inputs, joint inventory in 6, camera retrieval in 21 |
 | [Ending search](docs/victory.md) | Zork I story and victory text | Partial route with six treasures deposited |
 | [Planetfall solver](docs/planetfall.md) | Release 37, walkthrough and seed | 80/80 and promotion in dfrotz |

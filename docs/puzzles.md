@@ -56,8 +56,8 @@ python -m tools.puzzle_study target/inferred-study --tasks target/inferred-tasks
     --inferred --match-work --probes 40000 >target/inferred-study.json
 ```
 
-For a possession goal, the compiler looks for a door leading to the
-object's starting room. It follows a flag required to open the door to
+For a possession goal, the compiler finds doors dominating the object's
+starting room on the [static map](room-map.md). It follows a flag required to open the door to
 an object whose acquisition sets that flag. Positive parser tests on
 that object's attribute writers suggest a key. A callback transferring
 the key to the actor supplies the tool, action numbers and indirect

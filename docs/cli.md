@@ -47,6 +47,7 @@ invisisolver STORY GOAL DEPTH [SEED [--world[=FILE]|--world-globals|--iw|--iw1|-
 
 ## Goals and commands
 
+- [Extract a static room graph](room-map.md) with `python -m tools.room_map STORY`. Use `--dot` or `--route FROM TO`.
 - [Search for unordered puzzle goals](puzzles.md) from a fresh story with `--puzzles`.
 - Run [time-bounded native search](budget.md) with story-derived commands and offline replay scoring.
 - Trace [Zork I victory conditions](victory.md) and search from a fresh game with `--victory "Inside the Barrow" 50000`. Check `search.won` for completion.
