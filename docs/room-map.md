@@ -296,3 +296,41 @@ handlers retain object provenance. Actor and timer provenance alone
 does not establish that a routine will run. The audit tests individual
 predicates and can miss contradictions across fields, incomplete IR,
 and command failures. Use the VM replay to check a concrete route.
+
+### Planetfall resource prototype
+
+This assisted experiment replaces selected interactions in a seed-matched
+[room history](#reconstruct-one-assisted-history). Prepare the story,
+guide and dfrotz as in the [Planetfall fixture](planetfall.md). Keep the
+commands and reports private.
+
+```sh
+umask 077
+tests/planetfall-solve.sh 1
+python -m tools.room_history target/interactions.json --extract target/planetfall-solve/seed-1.commands
+python -m tools.planet_resources target/interactions.json --seed 1 >target/resources.json
+```
+
+The prototype retains the guide's pickup windows, ordering between
+puzzles, communications inputs, inventory cleanup and most lab actions.
+It uses hand-selected Planetfall field IDs and command bindings. The
+location planner and incumbent solver remain unchanged.
+
+- The shuttle planner reads the station distance and acceleration and
+  braking steps from callback 35422. For acceleration A and braking B,
+  a complete speed cycle needs B/gcd(A,B) accelerating ticks and
+  A/gcd(A,B) braking ticks. It uses the largest whole number of cycles
+  that fit, coasts for the remainder and checks the station change and
+  zero velocity together in replay.
+- Repair goals require the corresponding inventory in the same history.
+  The defense goal adds a trip to the repair room, checks Floyd's presence
+  before each order and requires the board in the player's possession
+  before installation. The computer room light is checked on arrival.
+- The laser fires until the door opens. The existing symbolic lift planner
+  schedules the selector and arrival callback. Inspect
+  `changes["attribute:119:11"]` for opening, closure and reopening.
+
+The native replay checks the three repairs together at the terminal room.
+Independent dfrotz replay checks promotion and full score. A failed
+prerequisite or missed event stops reconstruction. The prototype does
+not search for alternative pickup windows or recover dropped items.

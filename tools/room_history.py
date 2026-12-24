@@ -136,7 +136,9 @@ def construct(args, graph, steps):
                     break
             else:
                 raise ValueError((len(commands), dest, trigger))
-        if cmd:
+        if callable(cmd):
+            commands.extend(cmd(args, commands))
+        elif cmd:
             commands.append(cmd)
     return commands, rejected, checkpoints
 
