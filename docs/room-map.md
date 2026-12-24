@@ -264,3 +264,35 @@ unmodeled state and timer delays can invalidate a symbolic suffix.
 A relaxed room can depend on incompatible histories. The status
 `outside relaxed frontier` means the compiled graph lacks a route even
 with correlations ignored.
+
+### Stranded resources
+
+Run the audit on a pinned V3 story. The static pass starts at the boot
+prompt and needs no solution or terminal label. Keep reports private.
+
+```sh
+python -m tools.stranded target/planetfall.z3 >target/stranded.json
+python -m tools.stranded target/planetfall.z3 --terminal-pc 78302 >target/with-events.json
+```
+
+The second command adds terminal guards, timer discovery and the probe
+log. Use `--without-helpers` to compare against compilation without direct
+helper composition. The compiler reuses guarded write prefixes from
+literal zero-argument callees one level deep, carrying the caller's
+parser bindings and discharging guards on known preceding writes.
+
+`fixed` lists tested fields with a single value in the relaxed command
+closure. A constant can be intentional. Each finding identifies an
+unsatisfied test, its initial value, readers and compatible writers.
+Start with `unbound helper` and inspect the call PCs under `origins`.
+A `blocked command` has a binding but lacks a reachable producer for
+the requested value. An `unprojected` write exists in raw IR only.
+Dynamic selectors are listed as possible aliases. A missing direct
+writer can indicate a static property or unresolved alias.
+
+Timer roots come from registered callback tables. Supply repeated
+`--actor OBJECT_ID` arguments for known actor handlers. Other property
+handlers retain object provenance. Actor and timer provenance alone
+does not establish that a routine will run. The audit tests individual
+predicates and can miss contradictions across fields, incomplete IR,
+and command failures. Use the VM replay to check a concrete route.

@@ -7,6 +7,7 @@ Start with the [build and fixture setup](../README.md#build-and-run). Commands a
 | Question | Start here | Evidence |
 |---|---|---|
 | What can the solver discover from a binary? | [Suspended discovery](discovery.md) and [Zork I ending search](victory.md) | Replayed subgoals and known gaps |
+| Which conditions lack a playable producer? | [Stranded resources](room-map.md#stranded-resources) | Guard values, command bindings and call sites |
 | What must the player carry between rooms? | [Room and inventory planning](room-map.md#room-and-inventory-planning) | Regressed requirements and VM replay |
 | How do I win Planetfall from the walkthrough? | [Planetfall solver](planetfall.md) | Adaptive execution and independent replay |
 | Can the solver reconstruct shuffled interactions? | [Genetic search](evolution.md) | Assisted genomes, VM work and independent replay |

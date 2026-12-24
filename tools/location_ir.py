@@ -130,6 +130,62 @@ def boundaries(rules, bit, containers=()):
     return result
 
 
+def helper_rules(index, rules):
+    """Reuse projected helper writes at guarded, literal V3 command calls."""
+    summaries = defaultdict(list)
+    for row in rules:
+        if "exit" not in row and not row.get("deltas") and not row.get("actions"):
+            summaries[row["routine"]].append(row)
+    for root, fn in index.functions.items():
+        if not index.roots[root]:
+            continue
+        paths = None
+        for e in fn["effects"]:
+            if e["op"] != "call" or len(e["args"]) != 1:
+                continue
+            dest = 2 * e["args"][0].get("word", 0)
+            if dest == root or dest not in summaries:
+                continue
+            if paths is None:
+                paths = dict(finite.dominators(fn))
+            yield from compose_call(
+                index, root, e["pc"], paths[e["pc"]][:-1], summaries[dest]
+            )
+
+
+def compose_call(index, root, pc, prefix, rows):
+    """Discharge callee tests on fields already assigned by the caller."""
+    guards, params, gaps, constants = finite.conditions(
+        index.functions[root], pc, index.roles, index.fields
+    )
+    if not any(key == "action" and yes for key, _, yes in params):
+        return
+    effects = {}
+    for site in prefix:
+        assignment = finite.assignment(index.functions[root], site, constants)
+        if not assignment or assignment[0] not in index.fields or assignment[1] is None:
+            return
+        effects[assignment[0]] = assignment[1]
+    for row in rows:
+        child = index.functions[row["routine"]]
+        tests = row.get("guards", []) + list(comparisons(child, row))
+        if any(
+            k in effects and not finite_plan.matches(effects[k], test)
+            for k, test in finite_plan.normalize(tests).items()
+        ):
+            continue
+        yield {
+            **row,
+            "routine": root,
+            "pc": pc,
+            "helper": [row["routine"], row["pc"]],
+            "guards": guards + [test for test in tests if test[0] not in effects],
+            "effects": effects | row["effects"],
+            "params": params + row.get("params", []),
+            "gaps": gaps + row.get("gaps", []),
+        }
+
+
 class Compiler:  # pylint: disable=too-many-instance-attributes
     """Resolve room anchors through exits, dispatch properties and containment."""
 
@@ -454,14 +510,34 @@ def timed(args, index, boot, state):
             )
 
 
-def build(args):
-    """Start from boot and a labelled terminal site without a guide."""
+def compile_story(args):
+    """Lift the playable operations independently of any particular goal."""
     data = args.story.read_bytes()
     fields = world.inventory(data)
     ir, roots = dispatch.expand(
         args.solver, args.story, data, fields, ["--handlers"], paired=True
     )
     index = victory_slice.Slice(ir, roots, fields)
+    (boot,) = panel.trace_report(
+        args.solver, args.story, args.seed, [], ["--prompt-bytes"]
+    )["turns"]
+    state = {k: v["initial"] for k, v in fields.items()}
+    state.update((k, v) for k, _, v in model.deltas(boot))
+    projection = finite.compile_ir(args.story, args.solver, data, fields, ir)
+    if not getattr(args, "without_helpers", False):
+        projection["rules"] += list(helper_rules(index, projection["rules"]))
+    compiler = Compiler(ir, index, projection, state)
+    lexicon = producers.object_vocabulary(data, tuple(ir["objects"].items()))
+    arcs = list(dispatched(list(compiler.arcs(lexicon)), index))
+    arcs.extend(list(compiler.leave(arcs)))
+    arcs.append(location_plan.Arc(0, state[HERE], {}, cost=0))
+    return compiler, arcs, boot, ir
+
+
+def build(args):
+    """Start from boot and a labelled terminal site without a guide."""
+    compiler, arcs, boot, ir = compile_story(args)
+    index = compiler.index
     terminal, _ = room_closure.terminal(index, ir, args.output)
     if not terminal["equivalent"]:
         raise ValueError("unsupported terminal")
@@ -471,20 +547,9 @@ def build(args):
     tests = [
         (g["field"], g.get("in", g.get("not_in")), "in" in g)
         for g in terminal["guards"]
-        if g["field"] in fields
+        if g["field"] in index.fields
     ]
-    (boot,) = panel.trace_report(
-        args.solver, args.story, args.seed, [], ["--prompt-bytes"]
-    )["turns"]
-    state = {k: v["initial"] for k, v in fields.items()}
-    state.update((k, v) for k, _, v in model.deltas(boot))
-    projection = finite.compile_ir(args.story, args.solver, data, fields, ir)
-    compiler = Compiler(ir, index, projection, state)
-    lexicon = producers.object_vocabulary(data, tuple(ir["objects"].items()))
-    arcs = list(dispatched(list(compiler.arcs(lexicon)), index))
-    arcs.extend(list(compiler.leave(arcs)))
-    arcs.append(location_plan.Arc(0, state[HERE], {}, cost=0))
-    arcs.extend(timed(args, index, boot, state))
+    arcs.extend(timed(args, index, boot, compiler.initial))
     return compiler, arcs, target, tests
 
 
@@ -626,10 +691,21 @@ def pickup_rooms(table, trigger, player):
                         yield step.source
 
 
+def relevant(table, trigger, blocked=None):
+    """Only queue timers whose effects can contribute to a local exit."""
+    arc, _, writes = trigger
+    if blocked is not None and not any(
+        writes.intersection(b["missing"]) for b in blocked
+    ):
+        return False
+    return any(test[0] in writes for test in location_events.demands(table, arc.source))
+
+
 def discover(args, compiler, arcs):
-    """Follow newly reachable frontiers without repeating a room probe."""
+    """Retry unreachable trigger guards as new transitions become available."""
     scheduled = list(location_events.triggers(compiler)) if args.wait_limit else []
     seen = set()
+    completed = set()
     log = []
     while True:
         table = location_plan.Table(
@@ -655,14 +731,18 @@ def discover(args, compiler, arcs):
         }
         for room in sorted(sites):
             solve(args, compiler, table, room, [])
-        for trigger in scheduled:
-            arc, _, writes = trigger
-            if arc.source in seen or arc.source not in coverage["reachable"]:
+        for n, trigger in enumerate(scheduled):
+            if n in completed or trigger[0].source not in coverage["reachable"]:
                 continue
-            if any(
-                test[0] in writes for test in location_events.demands(table, arc.source)
+            if not relevant(
+                table,
+                trigger,
+                coverage["blocked"] if trigger[0].source in seen else None,
             ):
-                extra.extend(probe(args, compiler, table, trigger, log))
+                continue
+            extra.extend(probe(args, compiler, table, trigger, log))
+            if log[-1]["status"] not in ("exhausted", "outside domains"):
+                completed.add(n)
         seen.update(coverage["reachable"])
         if not extra:
             return table, coverage
