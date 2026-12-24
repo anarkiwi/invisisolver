@@ -42,6 +42,11 @@ def test_ledger(tmp_path, monkeypatch, capsys):
     assert result == json.loads(capsys.readouterr().out)
     with pytest.raises(ValueError, match="changed scoring"):
         puzzle_study.main([*args, "--depth", "2"])
+    args[0] = str(tmp_path / "subsets")
+    puzzle_study.main([*args, "--subsets"])
+    paired = json.loads(capsys.readouterr().out)
+    assert paired["baseline"] == "milestones"
+    assert paired["subsets"]["zork3-1"]["first"]["lamp"] == 1
     with pytest.raises(SystemExit):
         puzzle_study.main([*args, "--seeds", "1", "1"])
 

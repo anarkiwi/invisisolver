@@ -19,7 +19,7 @@ invisisolver STORY --audit-transition SOLUTION FROM_ID TO_ID GENERATOR SEED STAT
 invisisolver STORY --check-goals FIXTURE_JSON COMMAND_FILE
 invisisolver STORY --oracle GOAL COMMAND_FILE [SEED]
 invisisolver STORY --refine=PROBE GOAL COMMAND_FILE [SEED]
-invisisolver STORY --puzzles TASK_JSON flat|milestones PROBES DEPTH SEED
+invisisolver STORY --puzzles TASK_JSON flat|milestones|subsets PROBES DEPTH SEED
 invisisolver STORY --budget-search MODEL_JSON forward|bidirectional SECONDS SEED
 invisisolver STORY --planetfall WALKTHROUGH [SEED] [--plan=FILE] [--show-plan]
 invisisolver STORY --suspended WALKTHROUGH [SEED] [--plan=FILE] [--show-plan]

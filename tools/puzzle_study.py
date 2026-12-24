@@ -145,7 +145,7 @@ def freeze(args, cases):
         budget=1,
         units=sorted(set(stories.values())),
         stories=stories,
-        policies=["flat", "milestones"],
+        policies=["milestones", "subsets"] if args.subsets else ["flat", "milestones"],
         gates=["replay"],
     )
     plan["protocol"].update(
@@ -162,6 +162,11 @@ def freeze(args, cases):
 def main(argv=None):
     """Freeze a deterministic panel or check the independent reference."""
     parser = budget_score.parser_for(__doc__)
+    parser.add_argument(
+        "--subsets",
+        action="store_true",
+        help="compare milestones against goal subset novelty",
+    )
     parser.add_argument("--tasks", type=Path, default=Path("tests/puzzles"))
     parser.add_argument("--seeds", type=int, nargs="+", default=[1, 2, 3, 42])
     parser.add_argument("--depth", type=int, default=512)
@@ -186,10 +191,12 @@ def main(argv=None):
 
         def evaluate(key, arm):
             limit = (
-                work[key] if args.match_work and arm == "milestones" else args.probes
+                work[key]
+                if args.match_work and arm == plan["policies"][1]
+                else args.probes
             )
             row = measure(args, cases[key], arm, limit)
-            if arm == "flat":
+            if arm == plan["policies"][0]:
                 work[key] = row["probes"]
             return row
 

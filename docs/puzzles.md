@@ -15,10 +15,11 @@ jq '{achieved,reached,unseen_atoms,terminal,probes,errors,commands}' target/puzz
 
 Each goal is a conjunction of exact `parent [object, destination]`, `attribute [object, bit, boolean]` and `global [slot, value]` tests. A destination of zero means detached. Every atom in a goal must hold at the same input prompt. Once achieved, a milestone stays credited along that path even when the object is later consumed. The task supports up to 64 milestones. A terminal PC hit is provisional until the independent interpreter confirms the ending and score or rank.
 
-Both modes generate commands from live object scope, grammar and direction properties, using the robot generator for Suspended. They also offer waiting and leaving a containing object. A wait chain can continue through prompts without novel object facts. A non-novel wait only expands to another wait. Each VM attempt costs one probe, including failed speculative commands. Set `INVISISOLVER_TRACE=1` for paths, options and VM errors.
+All modes generate commands from live object scope, grammar and direction properties, using the robot generator for Suspended. They also offer waiting and leaving a containing object. A wait chain can continue through prompts without novel object facts. A non-novel wait only expands to another wait. Each VM attempt costs one probe, including failed speculative commands. Set `INVISISOLVER_TRACE=1` for paths, options and VM errors.
 
 * `flat` expands breadth first using a shared width-one novelty table. Goals are scored after each probe.
 * `milestones` prioritizes the number of distinct milestones already reached, then the number of currently matching atoms in unfinished goals, then shorter paths. Novelty is partitioned by the achieved set. Wait transitions get a separate partition per room, so observing an event elsewhere cannot suppress the same event at an exit.
+* `subsets` uses the same ranking as `milestones`. It also admits the first occurrence of each nonempty set of currently true atoms within an unfinished conjunction, per achieved milestone set. It records only observed combinations. It does not combine observations from separate paths. States with the same subset can still differ in location, timing or other prerequisites.
 
 `achieved` belongs to one returned path. `reached` is the union across branches with individual witnesses. `unseen_atoms` lists zero-based positions in each conjunction never observed at successor prompts. An empty list on an unreached goal signals a failure to establish the atoms together. Pruning and a finite budget can miss feasible plans.
 
@@ -29,6 +30,7 @@ Use the [Stoneburner environment](stoneburner.md). The optional calibration comm
 ```sh
 python -m tools.puzzle_study target/reference-check --calibrate >target/calibration.json
 python -m tools.puzzle_study target/puzzle-study >target/puzzle-study.json
+python -m tools.puzzle_study target/subset-study --subsets --match-work >target/subset-study.json
 jq '.arms, .milestones["planetfall-1"] | del(.witnesses)' target/puzzle-study.json
 ```
 
@@ -101,3 +103,21 @@ To reproduce the effect without editing the solver, copy the fixture under
 the original three-fact goal. All three choices reached the original goal
 under the same bounds. This second control changes both novelty partitioning
 and priority. Only the single-admission experiment isolates pruning.
+
+### Goal subset experiment
+
+The hypothesis was that retaining observed partial conjunctions would
+recover the gazebo without changing priorities or supplying extra goals.
+The `--subsets --match-work` study compared `milestones` and `subsets`
+in one release build on seeds 1, 2, 3 and 42, with depth 512 and 20,000
+probes per case. Both arms spent 400,000 probes. Single-path checks and
+union counts each rose from 84 to 87 out of 240. Neither arm won a game.
+Both recorded 731 failed VM probes in Zork III.
+
+Zork II gained the gazebo on all four seeds. On seed 1 the policy retained
+the pair at probe 355 and completed the goal at 404. On seed 2 it lost
+the club within budget, leaving the count unchanged. The other games
+showed no milestone gains. Stoneburner nominated the candidate on counts,
+which do not protect individual goal identities. The policy remains
+experimental pending independent confirmation. Both protected literal
+suites retained their results against fcc2af3.

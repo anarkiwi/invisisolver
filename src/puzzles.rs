@@ -102,6 +102,7 @@ struct Frontier {
     queue: BinaryHeap<(u32, usize, Reverse<usize>, Reverse<usize>)>,
     live: HashMap<usize, (State, bool)>,
     novelty: HashMap<(u64, u16), Novelty>,
+    subsets: HashSet<(u64, usize, Vec<usize>)>,
     waits: HashSet<(u64, u16)>,
 }
 
@@ -136,7 +137,7 @@ fn actions(generator: &Generator, state: &State) -> Vec<String> {
 
 pub(crate) fn run(story: &[u8], args: &[String]) -> Result<()> {
     let [file, mode, limit, depth, seed] = args else {
-        bail!("--puzzles FILE flat|milestones PROBES DEPTH SEED")
+        bail!("--puzzles FILE flat|milestones|subsets PROBES DEPTH SEED")
     };
     let budget = limit.parse::<usize>()?;
     let depth = depth.parse::<usize>()?;
@@ -144,7 +145,10 @@ pub(crate) fn run(story: &[u8], args: &[String]) -> Result<()> {
     let task: Task = serde_json::from_slice(&fs::read(file)?)?;
     let count = World::read(story)?.objects.len() / 9;
     ensure!(
-        matches!(mode.as_str(), "flat" | "milestones") && seed > 0 && budget > 0 && depth > 0,
+        matches!(mode.as_str(), "flat" | "milestones" | "subsets")
+            && seed > 0
+            && budget > 0
+            && depth > 0,
         "invalid search bounds or policy"
     );
     ensure!(
@@ -160,7 +164,7 @@ pub(crate) fn run(story: &[u8], args: &[String]) -> Result<()> {
                 .all(|g| !g.is_empty() && g.iter().all(|f| f.valid(count))),
         "invalid goal set"
     );
-    let guided = mode == "milestones";
+    let guided = mode != "flat";
     let mut vm = machine(story, seed);
     frotz::configure(&mut vm, seed);
     let generator = Generator::from_story(
@@ -277,7 +281,7 @@ pub(crate) fn run(story: &[u8], args: &[String]) -> Result<()> {
             let (mask, partial) = task.evaluate(&next.memory, previous);
             let history = if guided { mask } else { 0 };
             let world = World::read(&next.memory)?;
-            let novel = frontier
+            let mut novel = frontier
                 .novelty
                 .entry((
                     history,
@@ -289,6 +293,21 @@ pub(crate) fn run(story: &[u8], args: &[String]) -> Result<()> {
                 ))
                 .or_insert_with(|| Novelty::new(false))
                 .admit(&initial, &world);
+            if mode == "subsets" && partial > 0 {
+                for (i, group) in task.goals.values().enumerate() {
+                    if group.len() < 2 || mask & (1 << i) != 0 {
+                        continue;
+                    }
+                    let held: Vec<_> = group
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(j, fact)| fact.holds(&next.memory).then_some(j))
+                        .collect();
+                    if !held.is_empty() {
+                        novel |= frontier.subsets.insert((mask, i, held));
+                    }
+                }
+            }
             let wait_only = !novel && command == "wait";
             let keep = (novel || wait_only) && level < depth;
             if trace && !waiting {

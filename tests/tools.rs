@@ -925,3 +925,37 @@ fn puzzle_trace_records_simultaneous_possessions() -> Result<()> {
     }));
     Ok(())
 }
+
+#[test]
+#[ignore = "requires fixtures"]
+fn subset_novelty_recovers_gazebo() -> Result<()> {
+    let fixture = "tests/puzzles/zork2.json";
+    let mut task: Value = serde_json::from_str(&fs::read_to_string(fixture)?)?;
+    let file = tempfile::NamedTempFile::new()?;
+    let path = file.path().to_str().unwrap();
+    let solve = |policy: &str| -> Result<Value> {
+        Ok(serde_json::from_str(&cli(
+            "zork2",
+            &["--puzzles", path, policy, "500", "512", "1"],
+        )?)?)
+    };
+    fs::write(path, task.to_string())?;
+    let base = solve("milestones")?;
+    assert!(
+        !base["reached"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("gazebo"))
+    );
+    let candidate = solve("subsets")?;
+    assert!(
+        candidate["achieved"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("gazebo"))
+    );
+    task["goals"]["gazebo"].as_array_mut().unwrap().reverse();
+    fs::write(path, task.to_string())?;
+    assert_eq!(solve("subsets")?, candidate);
+    Ok(())
+}
