@@ -18,6 +18,7 @@ from tools import (
     location_ir,
     recursive_search,
     room_history,
+    task_plan,
 )
 
 
@@ -82,7 +83,9 @@ def requests(run, task):
     }
     inputs = {f"parent:{s['item']}" for s in task["pickups"]}
     inputs.add(f"parent:{task['transport']['key']}")
-    yield "supply", partial(blind_tasks.supply, run, task), {reserve}, inputs | {stock}
+    yield "supply", partial(blind_tasks.supply, run, task), {reserve}, inputs | {
+        stock
+    } | {f"available:{t['actor']}" for site in task["repairs"] for t in site["actors"]}
     cycle = task["cycle"]["test"][0]
     delivery = {
         stock,
@@ -111,17 +114,20 @@ def arrival(run, task):
     """Protect actor use from a destructive transfer and bind the guarded return."""
     crossing = task["motion"]["position"]
     lab = task["lab"]
-    prior = {crossing}
+    removed = set()
     for site in task["repairs"]:
         field = site["test"][0]
-        yield field, partial(blind_tasks.repair, run, site), {crossing}, {field}
+        actors = {f"available:{t['actor']}" for t in site["actors"]}
+        yield field, partial(blind_tasks.repair, run, site), {crossing} | actors, {
+            field
+        }
         for transfer in site["actors"]:
             if lab["arrival"].get(f"parent:{transfer['actor']}") == 0:
-                prior.add(field)
+                removed.add(f"available:{transfer['actor']}")
     permit = f"parent:{task['permit']}"
-    yield permit, partial(blind_terminal.obtain, run, lab, task["permit"]), prior, {
-        permit
-    }
+    yield permit, partial(blind_terminal.obtain, run, lab, task["permit"]), {
+        crossing
+    }, {permit}, removed
     device = task["device"]
     remote = task["remote"]["test"][0]
     yield remote, partial(blind_terminal.operate, run, task), {
@@ -139,22 +145,8 @@ def arrival(run, task):
 
 
 def objectives(operators):
-    """Regress demand through unique macro producers, retaining each shared field."""
-    graph = nx.DiGraph()
-    writers = {}
-    for name, operation, inputs, outputs in operators:
-        graph.add_node(name, operation=operation, inputs=inputs)
-        for field in outputs:
-            if field in writers:
-                raise ValueError(("ambiguous writer", field))
-            writers[field] = name
-    for name, data in graph.nodes(data=True):
-        for field in sorted(data["inputs"]):
-            writer = writers[field]
-            if not graph.has_edge(writer, name):
-                graph.add_edge(writer, name, fields=[])
-            graph[writer][name]["fields"].append(field)
-    return graph.subgraph(nx.ancestors(graph, "victory") | {"victory"})
+    """Select producers and protect consumed resources through the last use."""
+    return task_plan.schedule(operators, "victory")
 
 
 def solve(args, analysis, arcs, table):

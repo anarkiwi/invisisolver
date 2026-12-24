@@ -141,18 +141,23 @@ class Table:
                 goals[goal] = guards
         if not goals:
             return {"status": "outside domains", "expanded": 0}
-        return Search(self, target, goals).run(start, limit, arrivals)
+        rooms = (
+            [target]
+            if target is not None
+            else sorted({start} | {a.target for a in self.arcs})
+        )
+        return Search(self, rooms, goals).run(start, limit, arrivals)
 
 
 class Search:
     """Settle suffix labels in increasing cost order with dominance pruning."""
 
-    def __init__(self, table, target, goals):
+    def __init__(self, table, rooms, goals):
         self.table = table
         self.goals = goals
-        self.queue = [(0, i, target, goal) for i, goal in enumerate(goals)]
-        self.serial = count(len(goals))
-        self.best = {(target, goal): 0 for goal in goals}
+        self.best = {(room, goal): 0 for room in rooms for goal in goals}
+        self.queue = [(0, i, *node) for i, node in enumerate(self.best)]
+        self.serial = count(len(self.queue))
         self.successor = {}
         self.settled = defaultdict(list)
 

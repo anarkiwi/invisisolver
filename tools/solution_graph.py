@@ -8,6 +8,7 @@ from pathlib import Path
 import networkx as nx
 from tqdm import tqdm
 
+from tools.task_plan import dependencies
 from tools import (
     joint_replay,
     finite_plan,
@@ -76,34 +77,6 @@ def contracts(fields, turns, tests):
             "effects": effects,
         }
         state.update(writes)
-
-
-def link(graph, a, b, kind, key):
-    """Retain all justifications for a precedence edge."""
-    if a != b:
-        if not graph.has_edge(a, b):
-            graph.add_edge(a, b)
-        graph[a][b].setdefault(kind, []).append(key)
-
-
-def dependencies(actions):
-    """Protect every observed read from competing writes on either side."""
-    graph = nx.DiGraph()
-    graph.add_nodes_from(actions)
-    latest = {}
-    readers = defaultdict(set)
-    for i, action in actions.items():
-        for key in action["needs"]:
-            if key in latest:
-                link(graph, latest[key], i, "supports", key)
-            readers[key].add(i)
-        for key in action["effects"]:
-            if key in latest:
-                link(graph, latest[key], i, "overwrites", key)
-            for reader in readers.pop(key, ()):
-                link(graph, reader, i, "protects", key)
-            latest[key] = i
-    return graph
 
 
 def interactions(actions, turns, report):

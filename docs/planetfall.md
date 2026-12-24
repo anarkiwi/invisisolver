@@ -56,8 +56,11 @@ The planner starts at boot. Its only game inputs are the story and the
 output address. It reads no external route, command history, trained
 graph or walkthrough. It reconstructs the ending guards, movement and
 inventory rules, callback registrations, carrying limits and control
-operands. `dependencies` records producer edges with their required
-fields. `objectives` records the command count after each operation.
+operands. The [joint planner](story-plan.md) selects producers, including
+repeated uses, and derives ordering constraints from reads and writes.
+For example, recruitment makes an actor available and a transfer can
+remove that availability. `dependencies` records the fields that justify
+each ordering edge. `objectives` records the command count after each operation.
 `rejected` records failed movement proposals. The VM checks the terminal
 room and repair flags. A separate dfrotz replay checks the score and
 promotion.
@@ -66,8 +69,10 @@ The code contains hand-written Planetfall planning rules informed by
 earlier guided experiments. They specify which kinds of operations to
 look for, how to group them, and when to stage equipment, rest and use
 consumables. For example, the solver traces an authorization requirement
-through doors and tool transfers. It caches supplies on a shared return
-path if the carrying limit prevents a necessary pickup. It protects an
+through doors and tool transfers. It chooses a deposit site by directed
+travel distance when the
+carrying limit prevents one or more pickups. This assumes the reserve
+can stay there until the conflicting pickups finish. It protects an
 actor's earlier work when another operation removes that actor. The
 planner derives object identities, control values, room paths, callback
 phases and the delivery count at runtime.

@@ -138,8 +138,9 @@ def motion_pairs(functions, roles, players):
         if not stores or not moves_by_pc:
             continue
         for block, pcs in fn["blocks"].items():
-            following = fn["exits"][block].get("pc")
-            for pc, nxt in zip(pcs, [*pcs[1:], following], strict=True):
+            exit_op = fn["exits"][block]
+            exit_op = exit_op.get("pc") if isinstance(exit_op, dict) else None
+            for pc, nxt in zip(pcs, [*pcs[1:], exit_op], strict=True):
                 if pc not in moves_by_pc or nxt not in stores:
                     continue
                 obj, dest = moves_by_pc[pc]
