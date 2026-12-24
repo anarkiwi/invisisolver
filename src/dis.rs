@@ -144,7 +144,7 @@ pub fn report(story: &[u8], args: &[String]) -> Result<(String, Value)> {
             if let Some(hash) = v.get("story_sha256") {
                 use sha2::{Digest, Sha256};
                 ensure!(
-                    *hash == format!("{:x}", Sha256::digest(story)),
+                    *hash == crate::hex(Sha256::digest(story)),
                     "coverage story mismatch"
                 );
             }
@@ -557,7 +557,7 @@ mod tests {
         ];
         let (_, plain) = report(&s, &args[..1])?;
         assert_eq!(plain["instructions"].as_array().unwrap().len(), 2);
-        fs::write(path.path(),json!({"story_sha256":format!("{:x}",Sha256::digest(&s)),"calls":[[pc,pc+6]],"coverage":[pc]}).to_string())?;
+        fs::write(path.path(),json!({"story_sha256":crate::hex(Sha256::digest(&s)),"calls":[[pc,pc+6]],"coverage":[pc]}).to_string())?;
         let (_, observed) = report(&s, &args)?;
         assert_eq!(observed["instructions"].as_array().unwrap().len(), 3);
         assert!(render("--dot", &observed).contains("style=dotted"));

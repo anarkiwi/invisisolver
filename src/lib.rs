@@ -58,6 +58,10 @@ impl UI for Output {
 pub type Vm = Zmachine<Output>;
 type State = Arc<Prompt>;
 
+fn hex(bytes: impl AsRef<[u8]>) -> String {
+    bytes.as_ref().iter().map(|b| format!("{b:02x}")).collect()
+}
+
 pub fn machine(story: &[u8], seed: u32) -> Vm {
     let mut options = Options::default();
     options.rand_seed[0] = seed;

@@ -288,7 +288,7 @@ impl Probe {
             .flat_map(|(_, c)| c.calls)
             .collect::<BTreeSet<_>>();
         let coverage = edges.iter().map(|edge| edge.1).collect::<BTreeSet<_>>();
-        let mut report = json!({"calls":calls,"story_sha256":format!("{:x}",Sha256::digest(story)),"seed":self.seed,"frotz":self.frotz,"breakpoint":self.pc,"change":self.change,"turns":turns,"edges":edges.len(),"coverage":coverage,"results":results});
+        let mut report = json!({"calls":calls,"story_sha256":crate::hex(Sha256::digest(story)),"seed":self.seed,"frotz":self.frotz,"breakpoint":self.pc,"change":self.change,"turns":turns,"edges":edges.len(),"coverage":coverage,"results":results});
         if study.is_some() {
             report["stop"] = json!(stop);
             report["executed"] = json!(executed);
@@ -348,7 +348,7 @@ pub fn run(story: &[u8], args: &[String]) -> Result<()> {
 
 pub fn replay(story: &[u8], report: &Value, index: usize) -> Result<(Vm, bool)> {
     ensure!(
-        report["story_sha256"] == format!("{:x}", Sha256::digest(story)),
+        report["story_sha256"] == crate::hex(Sha256::digest(story)),
         "witness story mismatch"
     );
     let spec = Probe {

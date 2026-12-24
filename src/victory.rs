@@ -525,7 +525,7 @@ fn attempt(story: &[u8], ending: &str, limit: usize, mut rules: Rules) -> Result
         "score replay mismatch"
     );
     Ok(json!({
-        "story_sha256": format!("{:x}", Sha256::digest(story)),
+        "story_sha256": crate::hex(Sha256::digest(story)),
         "seed": seed,
         "state_limit": limit,
         "won": won,
