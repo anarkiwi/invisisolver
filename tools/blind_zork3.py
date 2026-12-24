@@ -8,7 +8,7 @@ from struct import unpack_from
 import networkx as nx
 from tqdm import tqdm
 
-from tools import model, panel, room_map, world
+from tools import model, panel, room_map, story_routes, task_plan, world
 
 DIRECTIONS = {-6: "north", 6: "south", 1: "east", -1: "west"}
 BOOK = 22
@@ -177,16 +177,19 @@ class Run:
         self.solver = solver
         self.seed = seed
         self.data = story.read_bytes()
-        self.graph = nx.DiGraph()
-        for edge in room_map.extract(story, solver)["edges"]:
-            a, b = edge["object"], edge["to"]
-            if "directions" in edge and not self.graph.has_edge(a, b):
-                self.graph.add_edge(
-                    a, b, move=edge["directions"][0], door=edge.get("door")
-                )
+        self.graph = story_routes.network(room_map.extract(story, solver))
         self.state = {k: v["initial"] for k, v in world.inventory(self.data).items()}
         self.commands = []
         self.issue()
+
+    def save(self, _name):
+        """Snapshot the observed state at an accepted input boundary."""
+        return self.state.copy(), len(self.commands)
+
+    def restore(self, _name, checkpoint):
+        """The next replay reconstructs the VM from the accepted prefix."""
+        self.state, count = checkpoint
+        del self.commands[count:]
 
     def value(self, slot):
         """Read an observed global."""
@@ -202,33 +205,29 @@ class Run:
         turns = panel.replay_trace(self.solver, self.story, self.seed, prefix)
         for turn in turns[len(self.commands) + bool(self.commands) :]:
             self.state.update((k, v) for k, _, v in model.deltas(turn))
-        self.commands = prefix
+        self.commands[:] = prefix
         if self.value(2) >= 1000:
             raise ValueError(("deadline", commands))
 
     def travel(self, target, push=False):
         """Bind moves and door operations from the lifted graph."""
-        path = nx.shortest_path(
+        path = story_routes.itinerary(
             self.graph,
             self.value(0),
             target,
-            weight=lambda a, b, d: 1
-            + bool(d["door"] and not self.state[f"attribute:{d['door']}:11"]),
+            closed=lambda door: not self.state[f"attribute:{door}:11"],
         )
         actions = []
-        for a, b in nx.utils.pairwise(path):
-            edge = self.graph[a][b]
-            door = edge["door"]
-            if door and not self.state[f"attribute:{door}:11"]:
+        for move, _, door in path:
+            if door:
                 actions.append("open " + DOORS[door])
-            move = edge["move"]
             if push:
                 move = "push golden machine " + {"e": "east", "s": "south"}[move]
             actions.append(move)
         if actions:
             self.issue(*actions)
         if self.value(0) != target:
-            raise ValueError(("route", path, actions, self.value(0)))
+            raise ValueError(("route", target, actions, self.value(0)))
 
     def wait(self, slot, value=1, action="wait"):
         """Synchronize with a callback's observed state."""
@@ -283,15 +282,14 @@ def crossing(run):
     run.issue("get bread")
     run.travel(93)
     run.issue("drop bread")
-    while True:
-        state, commands = run.state.copy(), run.commands
-        if lake(run):
-            break
-        run.state, run.commands = state, commands
-        run.travel(172)
-        run.travel(93)
-        if not run.value(66):
+
+    def reposition(game):
+        game.travel(172)
+        game.travel(93)
+        if not game.value(66):
             raise ValueError("aqueduct collapsed")
+
+    task_plan.retry(run, lake, reposition)
     run.issue("get bread")
     run.travel(172)
     while run.parent(97) != run.value(0):
@@ -312,24 +310,23 @@ def cliff(run):
     run.travel(181)
     run.wait(164)
     run.issue("hello sailor", "get vial")
-    run.require({22})
 
 
 def duel(run):
     """Recover the hood without killing the figure or losing the duel."""
-    while True:
-        state, commands = run.state.copy(), run.commands
-        run.travel(123)
-        while run.parent(110) != 123:
-            run.issue("wait")
-        while run.value(0) == 123 and run.value(16) > 1:
-            run.issue("kill figure with sword")
-        if run.value(0) == 123:
-            run.issue("remove hood")
-            if run.parent(148) == 35:
-                break
-        run.state, run.commands = state, commands
-        run.issue("wait")
+
+    def unmask(game):
+        game.travel(123)
+        while game.parent(110) != 123:
+            game.issue("wait")
+        while game.value(0) == 123 and game.value(16) > 1:
+            game.issue("kill figure with sword")
+        if game.value(0) != 123:
+            return False
+        game.issue("remove hood")
+        return game.parent(148) == 35
+
+    task_plan.retry(run, unmask, lambda game: game.issue("wait"))
     run.issue("drop sword", "get cloak")
     run.travel(6)
     run.issue("drop chest")
@@ -358,12 +355,10 @@ def museum(run):
     )
     run.travel(run.parent(13))
     run.issue("get all")
-    run.require(EQUIPMENT - {77})
 
 
 def dungeon(run):
     """Rotate the mirror, evade the sentinels and enlist the Dungeon Master."""
-    run.require(EQUIPMENT | {22})
     run.travel(98)
     run.issue("press button")
     while run.value(0) != 160 and run.value(107):
@@ -383,22 +378,23 @@ def dungeon(run):
     run.issue("unlock bronze door with key", "open bronze door")
     if run.value(0) != 204 or run.value(1) != 7:
         raise ValueError("incomplete quest")
-    run.commands.append(run.graph[204][46]["move"])
+    run.commands.append(run.graph[204][46]["cmd"])
 
 
 def puzzle(run):
     """Solve the current board and return by the ladder."""
     run.travel(194)
     run.issue(*royal(run.data, run.value(94), run.value(106)))
-    run.require({77})
 
 
-def plan(story, solver, seed):
-    """Plan from boot using the release-specific puzzle rules."""
+def plan(story, solver, seed, report=None):
+    """Regress dungeon equipment through the operations that secure it."""
     run = Run(story, solver, seed)
-    for task in (
-        progress := tqdm([crossing, cliff, duel, museum, puzzle, dungeon], unit="goal")
-    ):
-        progress.set_description(task.__name__)
-        task(run)
-    return run.commands
+    providers = {
+        crossing: (set(), {13, 18, 90}),
+        cliff: ({18}, {22, 65, 213}),
+        duel: ({65}, {59, 148}),
+        museum: (EQUIPMENT - {77, 111}, {111}),
+        puzzle: ({18}, {77}),
+    }
+    return task_plan.collect(run, providers, (dungeon, EQUIPMENT | {22}), 35, report)

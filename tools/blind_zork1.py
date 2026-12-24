@@ -3,13 +3,11 @@
 import logging
 import re
 import subprocess
-from collections import defaultdict
 from contextlib import contextmanager
 
 import networkx as nx
-from tqdm import tqdm
 
-from tools import room_map, task_plan, world
+from tools import room_map, story_routes, task_plan, world
 
 NOUNS = {
     10: "jade",
@@ -56,16 +54,9 @@ class Blocked(ValueError):
 
 def routes(graph):
     """Keep deterministic walks and the Loud Room entry before its special prompt."""
-    exits = defaultdict(set)
-    for edge in graph["edges"]:
-        if "directions" in edge:
-            exits[edge["object"], edge["directions"][0]].add(edge["to"])
-    net = nx.DiGraph()
-    for (src, cmd), targets in exits.items():
-        if len(targets) == 1:
-            net.add_edge(src, next(iter(targets)), cmd=cmd)
-        elif 205 in targets:
-            net.add_edge(src, 205, cmd=cmd)
+    net = story_routes.network(
+        graph, resolve=lambda targets: 205 if 205 in targets else None, prefer_last=True
+    )
     chimney = [(220, 27), (27, 220)]
     grating = [(160, 216), (216, 160)]
     cyclops = [(75, 117), (78, 117)]
@@ -117,11 +108,10 @@ class Game:
         """Validate each shortest-path step and handle room prompts."""
         while self.room != dest:
             try:
-                nxt = nx.shortest_path(self.net, self.room, dest)[1]
+                cmd, nxt, _ = next(story_routes.itinerary(self.net, self.room, dest))
             except nx.NetworkXNoPath as err:
                 raise Blocked(self.room, dest) from err
             src = self.room
-            cmd = self.net[src][nxt]["cmd"]
             if src == 75 and nxt == 33 and self.parent(150) == 0:
                 self.issue("open trap door")
             text = self.issue(cmd)
@@ -319,16 +309,13 @@ def thief(g):
 
 def retry(g, operation):
     """Shift the encounter from a safe prompt while light remains."""
-    while g.lit():
-        start = g.save(operation.__name__)
-        try:
-            operation(g)
-            return
-        except Blocked as exc:
-            logging.debug("rejected %s", exc)
-            g.restore(operation.__name__, start)
-            g.issue("hello")
-    raise Blocked(operation.__name__)
+
+    def advance(game):
+        game.issue("hello")
+        if not game.lit():
+            raise Blocked(operation.__name__)
+
+    task_plan.retry(g, operation, advance, rejected=Blocked)
 
 
 def treasury(g):
@@ -481,26 +468,11 @@ def expeditions(story):
         mine: ({"portable light", "garlic"}, {192, 214, 10}),
         trunk: ({192, "drained"}, {229, 12}),
     }
-    ops = [
-        (fn.__name__, fn, {str(k) for k in needs}, {str(k) for k in outputs})
-        for fn, (needs, outputs) in providers.items()
-    ]
-    ops.append(("barrow", barrow, set(map(str, trophies)), set()))
-    return task_plan.schedule(ops, "barrow"), trophies
+    return providers, trophies
 
 
-def plan(story, solver, seed):
+def plan(story, solver, seed, report=None):
     """Execute a trophy plan with live containment and encounter checks."""
-    graph, trophies = expeditions(story)
-    with session(story, solver, seed) as game, tqdm(
-        total=len(graph), unit="goal"
-    ) as progress:
-        for name in nx.lexicographical_topological_sort(graph, key=list(graph).index):
-            progress.set_description(name)
-            if name == "barrow":
-                missing = {i for i in trophies if game.parent(i) != CASE}
-                if missing:
-                    raise Blocked("undeposited treasures", missing)
-            graph.nodes[name]["operation"](game)
-            progress.update()
-        return game.commands
+    providers, trophies = expeditions(story)
+    with session(story, solver, seed) as game:
+        return task_plan.collect(game, providers, (barrow, trophies), CASE, report)

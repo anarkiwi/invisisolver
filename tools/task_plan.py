@@ -1,8 +1,10 @@
 """Regress joint goals and recover causal order from grounded operators."""
 
 from collections import defaultdict
+import logging
 
 import networkx as nx
+from tqdm import tqdm
 
 from tools import location_plan
 
@@ -71,7 +73,7 @@ def macro_arc(rank, operator, goal):
     )
 
 
-def mandatory(arcs):
+def mandatory(arcs, initial):
     """Trace single-producer monotone goals without enumerating independent subsets."""
     writers = {}
     for i, arc in enumerate(arcs):
@@ -88,7 +90,7 @@ def mandatory(arcs):
         i = writers[key]
         if i in graph:
             continue
-        needs = [g[0] for g in arcs[i].rule["guards"]]
+        needs = [g[0] for g in arcs[i].rule["guards"] if g[0] not in initial]
         graph.add_node(i, needs=needs)
         pending.extend(needs)
     for i, needs in graph.nodes(data="needs"):
@@ -102,7 +104,7 @@ def schedule(operators, goal, initial=(), limit=10000):
     """Select a minimum-length sequence of macros with add/delete effects."""
     arcs = [macro_arc(i, op, goal) for i, op in enumerate(operators)]
     state = {f"fact:{k}": 1 for k in initial}
-    if not state and limit >= len(arcs) and (direct := mandatory(arcs)) is not None:
+    if limit >= len(arcs) and (direct := mandatory(arcs, state)) is not None:
         return direct
     for arc in arcs:
         for field in {g[0] for g in arc.rule["guards"]} | arc.rule["effects"].keys():
@@ -133,3 +135,116 @@ def named_order(steps):
         )
         graph.add_edge(names[i], names[j], fields=fields)
     return graph
+
+
+def retry(run, operation, advance, *, rejected=()):
+    """Discard an unsuccessful branch and advance from the last safe prompt."""
+    name = operation.__name__
+    while True:
+        checkpoint = run.save(name)
+        count = len(run.commands)
+        try:
+            if operation(run) is not False:
+                return
+        except rejected as exc:
+            logging.debug("rejected %s: %s", name, exc)
+        run.restore(name, checkpoint)
+        advance(run)
+        if len(run.commands) <= count:
+            raise ValueError(("retry made no progress", name))
+
+
+def dispatch(graph, step, priority, idle):
+    """Offer ready jobs until one advances, releasing consumers on completion."""
+    depth = {}
+    for name in reversed(list(nx.topological_sort(graph))):
+        depth[name] = 1 + max((depth[n] for n in graph[name]), default=0)
+    rank = {name: i for i, name in enumerate(graph)}
+    pending = dict(graph.in_degree())
+    ready = {name for name, count in pending.items() if not count}
+
+    def key(name):
+        score = (
+            priority(name, graph.nodes[name]["operation"], depth[name])
+            if priority
+            else ()
+        )
+        return score, rank[name]
+
+    while ready:
+        for name in sorted(ready, key=key):
+            result = step(name, graph.nodes[name]["operation"])
+            if result is None:
+                continue
+            if result:
+                ready.remove(name)
+                for child in graph[name]:
+                    pending[child] -= 1
+                    if not pending[child]:
+                        ready.add(child)
+                yield name
+            break
+        else:
+            if idle is None:
+                raise ValueError(("no runnable objective", sorted(ready, key=key)))
+            idle()
+
+
+def execute(graph, run, step, *, priority=None, report=None):
+    """Record completed operations in the accepted history, excluding rolled-back probes.
+
+    A step returns True for completion, False for work in progress, or None
+    when the operation must defer to another ready job or a clock tick.
+    """
+    history = []
+    with tqdm(total=len(graph), unit="objective") as progress:
+        for name in dispatch(graph, step, priority, getattr(run, "idle", None)):
+            progress.set_description(str(name))
+            history.append([name, len(run.commands)])
+            progress.update()
+    if report is not None:
+        report.update(dependencies=list(graph.edges(data=True)), objectives=history)
+    return history
+
+
+def collect(run, providers, goal, holder, report=None):
+    """Regress an inventory goal and check custody before and after each operation.
+
+    Integer resources denote direct children of the holder. Other resources
+    denote milestones established by a domain operation.
+    """
+    finish, items = goal
+    jobs = {**providers, finish: (items, set())}
+
+    def fact(key):
+        return f"parent:{key}={holder}" if isinstance(key, int) else key
+
+    resources = {
+        key for needs, _ in jobs.values() for key in needs if isinstance(key, int)
+    }
+    initial = {fact(key) for key in resources if run.parent(key) == holder}
+    graph = schedule(
+        (
+            (fn.__name__, fn, set(map(fact, needs)), set(map(fact, outputs)))
+            for fn, (needs, outputs) in jobs.items()
+        ),
+        finish.__name__,
+        initial,
+    )
+
+    def check(name, resources):
+        missing = {
+            i for i in resources if isinstance(i, int) and run.parent(i) != holder
+        }
+        if missing:
+            raise ValueError(("missing inventory", name, holder, sorted(missing)))
+
+    def step(name, operation):
+        needs, outputs = jobs[operation]
+        check(name, needs)
+        operation(run)
+        check(name, outputs)
+        return True
+
+    execute(graph, run, step, report=report)
+    return run.commands

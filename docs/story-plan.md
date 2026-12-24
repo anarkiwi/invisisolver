@@ -35,8 +35,7 @@ replays the commands from boot and the solver checks the final bindings.
 `excluded_fields` lists fields that caused operations to be excluded from
 search. A failed replay or exhausted search leaves the goal unresolved.
 
-The [Planetfall experiment](planetfall.md#story-only-experiment) uses the
-same regression and dependency algorithms on larger operations. Discovering
-those operations and translating the victory output into goals still
-requires Planetfall-specific code. The Zork examples verify state goals
-only.
+The [full-game planners](story-win.md) use the same regression and
+dependency algorithms on larger operations. Their game-specific adapters
+define puzzle operations and victory goals. The examples here verify only
+the requested state predicates.

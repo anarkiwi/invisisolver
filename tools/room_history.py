@@ -5,7 +5,6 @@ import json
 import sys
 from pathlib import Path
 
-import networkx as nx
 from tqdm import tqdm
 
 from tools import (
@@ -16,6 +15,7 @@ from tools import (
     puzzle_study,
     room_closure,
     room_map,
+    story_routes,
     victory_slice,
     world,
 )
@@ -68,24 +68,17 @@ def extract(turns, destination):
 
 def itinerary(graph, source, dest, banned):
     """Plan through direction edges, excluding refuted transitions."""
-    net = nx.DiGraph()
-    for edge in graph["edges"]:
-        a, b = edge["object"], edge["to"]
-        if "directions" not in edge or net.has_edge(a, b):
-            continue
-        words = edge["directions"]
-        cmd = next((w for w in words if w in COMPASS), words[0])
-        if (a, cmd, b) in banned:
-            continue
-        net.add_edge(a, b, cmd=cmd)
-    path = nx.shortest_path(net, source, dest)
-    return [(net[a][b]["cmd"], b) for a, b in nx.utils.pairwise(path)]
+    net = story_routes.network(graph, preferred=COMPASS, banned=banned)
+    return [(cmd, b) for cmd, b, _ in story_routes.itinerary(net, source, dest)]
 
 
 def replay(args, commands):
     """Replay a whole prefix from boot without editing VM state."""
     return panel.replay_trace(
-        args.solver, args.target / "planetfall.z3", args.seed, commands
+        args.solver,
+        getattr(args, "story", args.target / "planetfall.z3"),
+        args.seed,
+        commands,
     )
 
 
@@ -157,7 +150,7 @@ def construct(args, graph, steps, safety=None):
     return commands, rejected, checkpoints
 
 
-def confirm(args, commands, goal, target):
+def verify_arrival(args, commands, goal, target):
     """Retain every door transition and check the joint goal at arrival."""
     turns = replay(args, commands)
     flags = {g["field"] for g in goal["guards"] if g["field"].startswith("global:")}
@@ -170,6 +163,12 @@ def confirm(args, commands, goal, target):
         changes[k] and changes[k][-1][1] for k in flags
     ):
         raise ValueError("joint goal missing")
+    return changes
+
+
+def confirm(args, commands, goal, target):
+    """Verify both native arrival state and the independent ending."""
+    changes = verify_arrival(args, commands, goal, target)
     if not puzzle_study.ending(args, "planetfall", args.seed, commands):
         raise ValueError("unconfirmed ending")
     return changes

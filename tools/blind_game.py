@@ -3,8 +3,6 @@
 from functools import partial
 import json
 
-import networkx as nx
-from tqdm import tqdm
 
 from tools import (
     blind_access,
@@ -16,6 +14,7 @@ from tools import (
     blind_terminal,
     joint_slice,
     location_ir,
+    puzzle_study,
     recursive_search,
     room_history,
     task_plan,
@@ -150,20 +149,19 @@ def objectives(operators):
 
 
 def solve(args, analysis, arcs, table):
-    """Execute a grounded partial order and independently check the ending."""
+    """Execute a grounded partial order and check arrival in the native VM."""
     _, graph, goal, report = analysis
     access = blind_access.Access(analysis[0], graph, arcs)
     task = bind(access, arcs, report, table)
     run = blind_run.Run(args, analysis, access, task["boot"])
     tasks = objectives([*requests(run, task), *arrival(run, task)])
-    history = []
-    with tqdm(total=len(tasks), unit="objective") as progress:
-        for field in nx.topological_sort(tasks):
-            progress.set_description(field)
-            tasks.nodes[field]["operation"]()
-            history.append([field, len(run.commands)])
-            progress.update()
-    changes = room_history.confirm(args, run.commands, goal, report["target"])
+
+    def step(_name, operation):
+        operation()
+        return True
+
+    history = task_plan.execute(tasks, run, step)
+    changes = room_history.verify_arrival(args, run.commands, goal, report["target"])
     return {
         "seed": args.seed,
         "story": report["story_sha256"],
@@ -175,6 +173,33 @@ def solve(args, analysis, arcs, table):
     }
 
 
+def compile_plan(args):
+    """Bind the victory output and ground game actions from the supplied story."""
+    args.wait_limit = args.horizon
+    compiler, arcs, boot, ir = location_ir.compile_story(args)
+    analysis = joint_slice.derive_from(compiler, arcs, ir, args.output)
+    recursive_search.binding(compiler, arcs, ir, analysis[-1])
+    arcs.extend(location_ir.timed(args, compiler.index, boot, compiler.initial))
+    table = recursive_search.bootstrap(args, compiler, arcs)
+    return solve(args, analysis, arcs, table)
+
+
+def plan(story, solver, seed, report=None):
+    """Use the release 37 victory site with the common replay driver."""
+    args = room_history.parser_for(__doc__).parse_args([])
+    args.story, args.solver, args.seed = story, solver, seed
+    args.target, args.output, args.limit = story.parent, 78302, 10000
+    result = compile_plan(args)
+    if report is not None:
+        report.update(
+            {
+                k: result[k]
+                for k in ("dependencies", "objectives", "changes", "rejected")
+            }
+        )
+    return result["commands"]
+
+
 def main(argv=None):
     """Accept story location, interpreter paths, seed and goal only."""
     parser = room_history.parser_for(__doc__)
@@ -182,13 +207,10 @@ def main(argv=None):
     parser.add_argument("--limit", type=int, default=10000)
     args = parser.parse_args(argv)
     args.story = args.target / "planetfall.z3"
-    args.wait_limit = args.horizon
-    compiler, arcs, boot, ir = location_ir.compile_story(args)
-    analysis = joint_slice.derive_from(compiler, arcs, ir, args.output)
-    recursive_search.binding(compiler, arcs, ir, analysis[-1])
-    arcs.extend(location_ir.timed(args, compiler.index, boot, compiler.initial))
-    table = recursive_search.bootstrap(args, compiler, arcs)
-    print(json.dumps(solve(args, analysis, arcs, table)))
+    result = compile_plan(args)
+    if not puzzle_study.ending(args, "planetfall", args.seed, result["commands"]):
+        raise ValueError("unconfirmed ending")
+    print(json.dumps(result))
 
 
 if __name__ == "__main__":

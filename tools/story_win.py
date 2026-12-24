@@ -7,6 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from tools import (
+    blind_game,
     blind_suspended,
     blind_zork1,
     blind_zork3,
@@ -16,6 +17,7 @@ from tools import (
 )
 
 POLICIES = {
+    endings.PLANET: ("planetfall", blind_game.plan),
     endings.ZORK: ("zork1", blind_zork1.plan),
     "b637a242865d059890184164ce8dec28554cc80901dcbf26c740b2d1ed0d4eb8": (
         "zork3",
@@ -35,7 +37,8 @@ def solve(args):
     with TemporaryDirectory() as temp:
         story = Path(temp) / "story.z3"
         story.write_bytes(data)
-        commands = policy(story, args.solver, args.seed)
+        report = {}
+        commands = policy(story, args.solver, args.seed, report=report)
         transcript = plan_study.invoke(
             [args.vm, "-m", "-p", "-w", "240", "-s", str(args.seed), story],
             "\n".join(commands) + "\n",
@@ -44,6 +47,7 @@ def solve(args):
     if not all(marker in transcript for marker in markers):
         raise ValueError(("unverified ending", game, args.seed, transcript[-500:]))
     return {
+        **report,
         "game": game,
         "story_sha256": digest,
         "seed": args.seed,

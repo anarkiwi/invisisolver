@@ -9,7 +9,7 @@ Start with the [build and fixture setup](../README.md#build-and-run). Commands a
 | What can the solver discover from a binary? | [Suspended discovery](discovery.md) and [Zork I ending search](victory.md) | Replayed subgoals and known gaps |
 | Which conditions lack a playable producer? | [Stranded resources](room-map.md#stranded-resources) | Guard values, command bindings and call sites |
 | What must the player carry between rooms? | [Room and inventory planning](room-map.md#room-and-inventory-planning) | Regressed requirements and VM replay |
-| How do I win Zork I, Zork III or Suspended with only the story? | [Story-only wins](story-win.md) | Release-specific planners and verified endings |
+| How do I win Planetfall, Zork I, Zork III or Suspended with only the story? | [Story-only wins](story-win.md) | Release-specific planners and verified endings |
 | Can I run Planetfall with just the story and victory condition? | [Story-only experiment](planetfall.md#story-only-experiment) | Game-specific planning and independent verification |
 | How do I win Planetfall from the walkthrough? | [Planetfall solver](planetfall.md) | Adaptive execution and independent replay |
 | Can the solver reconstruct shuffled interactions? | [Genetic search](evolution.md) | Assisted genomes, VM work and independent replay |

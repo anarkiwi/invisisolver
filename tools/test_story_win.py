@@ -9,7 +9,7 @@ import pytest
 from tools import plan_study, story_win
 
 
-@pytest.mark.parametrize("game", ["zork1", "zork3", "suspended"])
+@pytest.mark.parametrize("game", ["zork1", "zork3", "suspended", "planetfall"])
 @pytest.mark.parametrize("seed", [1, 2])
 def test_win(tmp_path, monkeypatch, capsys, game, seed):
     """A renamed story must yield a maximum-result dfrotz witness."""
@@ -24,6 +24,13 @@ def test_win(tmp_path, monkeypatch, capsys, game, seed):
     assert result["seed"] == seed
     assert result["commands"]
     assert result["solved"]
+    history = dict(result["objectives"])
+    assert list(history.values()) == sorted(history.values())
+    assert result["objectives"][-1][1] == len(result["commands"])
+    assert result["dependencies"]
+    for source, target, data in result["dependencies"]:
+        assert history[source] <= history[target]
+        assert data["fields"]
     assert list(tmp_path.iterdir()) == [story]
 
 
@@ -39,7 +46,9 @@ def test_incomplete(monkeypatch):
     """A maximum score alone cannot certify entry into the barrow."""
     story = Path("target/zork1.z3")
     monkeypatch.setitem(
-        story_win.POLICIES, story_win.endings.ZORK, ("zork1", lambda *_: ["score"])
+        story_win.POLICIES,
+        story_win.endings.ZORK,
+        ("zork1", lambda *_, report: ["score"]),
     )
     monkeypatch.setattr(plan_study, "invoke", lambda *_: plan_study.ENDINGS["zork1"][1])
     with pytest.raises(ValueError, match="unverified ending"):
