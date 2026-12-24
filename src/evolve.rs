@@ -1,7 +1,7 @@
 //! Evolution of priority permutations over assisted, room-bound operations.
 use crate::{Goal, Outcome, State, Vm, advance, frotz, machine};
 use anyhow::{Result, bail, ensure};
-use rand::{Rng, SeedableRng, rngs::StdRng, seq::SliceRandom};
+use rand::{RngExt, SeedableRng, rngs::StdRng, seq::SliceRandom};
 use serde::Deserialize;
 use serde_json::json;
 use sha2::{Digest, Sha256};
