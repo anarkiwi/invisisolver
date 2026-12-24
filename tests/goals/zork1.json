@@ -1,0 +1,10 @@
+{
+  "story_sha256": "37084966477dff679282de42974b2077156b1bd68fad92a65d4ea94d8eb64d79",
+  "seed": 1,
+  "goals": [
+    {"id": "score", "reach": "score=350"},
+    {"id": "won", "reach": "text=Inside the Barrow", "after": ["score"]},
+    {"id": "kept", "final": "score=350"},
+    {"id": "alive", "never": "text=You have died"}
+  ]
+}

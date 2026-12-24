@@ -21,33 +21,42 @@ pub struct Relations {
     carriers: [bool; 256],
 }
 
+/// Find the object with a name, or with the number after #.
+pub(crate) fn resolve(name: &str, story: &[u8], vm: &Vm, robots: bool) -> Result<u8> {
+    let count = (World::read(story)?.objects.len() / 9) as u8;
+    let name = name.trim();
+    ensure!(!name.is_empty(), "missing object name");
+    if let Some(id) = name.strip_prefix('#') {
+        let id = id.parse().context("expected an object number")?;
+        ensure!((1..=count).contains(&id), "unknown object {name}");
+        return Ok(id);
+    }
+    let mut ids = (1..=count).filter(|&id| {
+        if robots {
+            actors::matches(story, vm, id, name)
+        } else {
+            vm.get_object_name(id.into()).eq_ignore_ascii_case(name)
+        }
+    });
+    let id = ids
+        .next()
+        .with_context(|| format!("unknown object {name}"))?;
+    if ids.next().is_none() {
+        return Ok(id);
+    }
+    ensure!(!robots, "ambiguous object {name}");
+    let mut exact = (1..=count).filter(|&id| vm.get_object_name(id.into()) == name);
+    let id = exact
+        .next()
+        .with_context(|| format!("ambiguous object {name}"))?;
+    ensure!(exact.next().is_none(), "ambiguous object {name}");
+    Ok(id)
+}
+
 impl Relations {
     pub fn parse(spec: &str, story: &[u8], vm: &Vm, robots: bool) -> Result<Self> {
         let count = (World::read(story)?.objects.len() / 9) as u8;
-        let resolve = |name: &str| -> Result<u8> {
-            let name = name.trim();
-            ensure!(!name.is_empty(), "missing object name");
-            let mut ids = (1..=count).filter(|&id| {
-                if robots {
-                    actors::matches(story, vm, id, name)
-                } else {
-                    vm.get_object_name(id.into()).eq_ignore_ascii_case(name)
-                }
-            });
-            let id = ids
-                .next()
-                .with_context(|| format!("unknown object {name}"))?;
-            if ids.next().is_none() {
-                return Ok(id);
-            }
-            ensure!(!robots, "ambiguous object {name}");
-            let mut exact = (1..=count).filter(|&id| vm.get_object_name(id.into()) == name);
-            let id = exact
-                .next()
-                .with_context(|| format!("ambiguous object {name}"))?;
-            ensure!(exact.next().is_none(), "ambiguous object {name}");
-            Ok(id)
-        };
+        let resolve = |name: &str| resolve(name, story, vm, robots);
         let mut targets = Vec::new();
         let mut links = [0u8; 256];
         let mut attributes = Vec::new();

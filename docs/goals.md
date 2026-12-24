@@ -1,0 +1,67 @@
+# Declare goals and judge commands
+
+A goal file says what counts as success. The checker replays commands from a fresh start and decides. Search reads the same file, and its route passes through the same checker.
+
+```sh
+solver=target/release/invisisolver
+"$solver" target/zork1.z3 --check tests/goals/mailbox.json commands.txt
+"$solver" target/zork1.z3 goals=tests/goals/mailbox.json 4 1 'open mailbox' 'get leaflet' 'close mailbox'
+```
+
+`--check` prints a JSON verdict and fails when a required goal does. It also accepts a single atom in place of the file. `#ID` requires one reach or final goal, the goals it comes after and the required `never` goals.
+
+## File
+
+```json
+{
+  "story_sha256": "optional digest of the story",
+  "seed": 1,
+  "goals": [
+    {"id": "leaflet", "reach": "state=carry(leaflet)", "while": "room=West of House", "by": 5},
+    {"id": "shut", "reach": "state=closed(small mailbox)", "after": ["leaflet"]},
+    {"id": "tidy", "final": {"all": ["state=closed(small mailbox)", "state=carry(leaflet)"]}},
+    {"id": "alive", "never": {"any": ["ended", "text=You have died"]}},
+    {"id": "points", "reach": "score>=350", "required": false}
+  ]
+}
+```
+
+| Kind | Passes when the condition |
+| --- | --- |
+| `reach` | holds after some command, or at the opening prompt |
+| `final` | holds after the last command |
+| `never` | holds at no step |
+
+A `reach` goal can be limited. `after` lists earlier reach goals that must be met first, possibly by the same command. `while` must hold at every step from then until the goal is met. `by` is the last command number that counts. Goals are required unless `required` is false. A file needs a required `reach` or `final` goal.
+
+A condition is an atom or `{"all": [...]}`, `{"any": [...]}` or `{"not": ...}`.
+
+## Atoms
+
+| Atom | Holds when |
+| --- | --- |
+| `in=OBJECT:PARENT` | the object is directly inside the parent |
+| `state=carry(X)`, `at(X)`, `on(X)`, `open(X)`, `closed(X)` | as in [planning](planning.md). Join several with `;` |
+| `set=OBJECT,N`, `clear=OBJECT,N` | attribute N is set or clear |
+| `global:N=V` | a global compares as a signed word. Also `!=`, `<`, `<=`, `>`, `>=` |
+| `score>=V`, `turns<=V` | the status line value compares, in stories that show a score |
+| `room=NAME` | the status room has this exact name |
+| `text=WORDS` | the command's output contains the words, case-sensitive |
+| `pc=HEX` | the command ran the instruction at this address |
+| `ended` | the story has stopped |
+
+`#N` names an object by number. Unknown forms and names are errors.
+
+## Verdict
+
+Each goal reports `passed` and, where they apply, `met_at`, `broken_at`, `waiting_for` and `initially`. Turn 0 is the opening prompt. `nearest` gives the latest step with the fewest unmet atoms for a missed `reach` goal, and the last step for a `final` goal, with the values found there. It is a diagnostic. Fewer unmet atoms need not mean that a solution is closer.
+
+A command after the end of the story is an error.
+
+## Search
+
+Search meets the required goals in file order, each from where the last one stopped, then the final goals together. It abandons states that break `never` or `while`. A first route that makes a later goal impossible is not revisited. The depth covers the whole route after `--from`. Replay uses the dfrotz random stream, so `--frotz` is implied. `--compact` and the guided graph modes accept only `in=` and `state=` conditions without `never` or `while`.
+
+## Limits
+
+The checker decides what the file says. It cannot tell whether an ending is a good one. A death that restarts the player shows only in text, score or state, so name it with `never`. Annotated [solution fixtures](goal-oracles.md) and `--regress` keep their own goal strings. Check their commands with `--check`.

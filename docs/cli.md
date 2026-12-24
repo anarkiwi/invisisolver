@@ -17,6 +17,7 @@ invisisolver STORY --fuzz GOAL COMMAND_FILE [SEED]
 invisisolver STORY --goal-oracles SOLUTION [SEED [COMMANDS_OUT]]
 invisisolver STORY --audit-transition SOLUTION FROM_ID TO_ID GENERATOR SEED STATES
 invisisolver STORY --check-goals FIXTURE_JSON COMMAND_FILE
+invisisolver STORY --check GOALS COMMAND_FILE
 invisisolver STORY --oracle GOAL COMMAND_FILE [SEED]
 invisisolver STORY --refine=PROBE GOAL COMMAND_FILE [SEED]
 invisisolver STORY --victory ENDING [STATE_BUDGET]
@@ -28,6 +29,7 @@ invisisolver STORY GOAL DEPTH [SEED [--world[=FILE]|--world-globals|--iw|--iw1|-
 - [Reconstruct Suspended navigation](navigation.md) with `--navigate` and verify a compressed schedule.
 - [Plan a new action order](ordering.md) with `--order` from measured object transitions.
 - [Discover Suspended actions and fuzz code layouts](discovery.md) with `--discover` and `--relocate`.
+- [Declare goals and judge commands against them](goals.md) with `--check` and `goals=FILE`.
 - [Learn action rules and solve from a fresh game](regression.md) with `--learn-actions` and `--regress`.
 - [Select actions and adapt a plan across seeds](selection.md) with `--select` and `--execute`.
 - [Fuzz a winning schedule](fuzz.md) with `--fuzz` to recover state transitions and test outcome explanations.

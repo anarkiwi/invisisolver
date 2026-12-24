@@ -1,0 +1,9 @@
+{
+  "story_sha256": "e499cef6be2af274937591bf05ba275f4b383fb35ee8f0e1e9f47b940275d655",
+  "seed": 1,
+  "goals": [
+    {"id": "fuse", "reach": "in=FUSE:Iris", "required": false},
+    {"id": "power", "reach": "in=FUSE:machine", "after": ["fuse"], "required": false},
+    {"id": "won", "reach": "text=You successfully completed your task"}
+  ]
+}
