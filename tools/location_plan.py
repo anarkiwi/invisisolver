@@ -1,0 +1,143 @@
+"""Shortest suffixes for guarded room transitions and local operations."""
+
+from collections import defaultdict
+from dataclasses import dataclass
+from heapq import heappop, heappush
+from itertools import count
+
+from tqdm import tqdm
+
+from tools import finite_plan
+
+
+@dataclass
+class Arc:
+    """One simultaneous transition in the room graph."""
+
+    source: int
+    target: int
+    rule: dict
+    commands: tuple = ()
+    cost: int = 1
+
+
+def domains(initial, arcs):
+    """Bound assignment fields by their producers without relaxing arithmetic."""
+    values = defaultdict(set)
+    words = set()
+    for arc in arcs:
+        for key, value in arc.rule.get("effects", {}).items():
+            values[key].add(value)
+        words.update(arc.rule.get("deltas", {}))
+    return {
+        k: (
+            finite_plan.word_domain()
+            if k in words
+            else frozenset({v} | values.get(k, set()))
+        )
+        for k, v in initial.items()
+    }
+
+
+def subset(left, right):
+    """Every entry satisfying left also satisfies right."""
+    constraints = dict(left)
+    return all(
+        k in constraints and v.intersection(constraints[k]) == constraints[k]
+        for k, v in right
+    )
+
+
+class Table:
+    """Each location maps a conjunction of required fields to a cost-to-go."""
+
+    def __init__(self, arcs, initial):
+        self.arcs = arcs
+        self.initial = initial
+        self.domains = domains(initial, arcs)
+        self.rules = [finite_plan.Relation(a.rule) for a in arcs]
+        self.incoming = defaultdict(list)
+        self.writers = defaultdict(list)
+        for i, (arc, rule) in enumerate(zip(arcs, self.rules)):
+            if arc.cost < 0:
+                raise ValueError("nonnegative transition cost required")
+            if not rule.accepts():
+                continue
+            if arc.source != arc.target:
+                self.incoming[arc.target].append(i)
+            else:
+                for key in rule.effects.keys() | rule.deltas.keys():
+                    self.writers[arc.source, key].append(i)
+
+    def predecessors(self, room, needs):
+        """Only revisit local producers that can change a live requirement."""
+        candidates = set(self.incoming[room])
+        for key, _ in needs:
+            candidates.update(self.writers[room, key])
+        for i in sorted(candidates):
+            prior = self.rules[i].preimage(needs, self.domains)
+            if prior is not None:
+                yield i, prior
+
+    def solve(self, start, target, tests, limit):
+        """Regress from a room and arbitrary simultaneous membership tests."""
+        goal = finite_plan.Relation({"guards": tests}).preimage((), self.domains)
+        if goal is None:
+            return {"status": "outside domains", "expanded": 0}
+        return Search(self, target, goal).run(start, limit)
+
+
+class Search:
+    """Settle suffix labels in increasing cost order with dominance pruning."""
+
+    def __init__(self, table, target, goal):
+        self.table = table
+        self.queue = [(0, 0, target, goal)]
+        self.serial = count(1)
+        self.best = {(target, goal): 0}
+        self.successor = {}
+        self.settled = defaultdict(list)
+
+    def relax(self, node, cost):
+        """Replace a backpointer only on strict cost improvement."""
+        for i, prior in self.table.predecessors(*node):
+            arc = self.table.arcs[i]
+            candidate = cost + arc.cost
+            key = (arc.source, prior)
+            if key not in self.best or candidate < self.best[key]:
+                self.best[key] = candidate
+                self.successor[key] = i, node
+                heappush(self.queue, (candidate, next(self.serial), *key))
+
+    def run(self, start, limit):
+        """Find a settled entry satisfied by the complete boot state."""
+        with tqdm(desc="interfaces", unit="state") as progress:
+            while self.queue and progress.n < limit:
+                cost, _, room, needs = heappop(self.queue)
+                node = (room, needs)
+                if cost != self.best[node] or any(
+                    subset(needs, old) for old in self.settled[room]
+                ):
+                    continue
+                self.settled[room].append(needs)
+                progress.update()
+                if room == start and all(
+                    self.table.initial[k] in vs for k, vs in needs
+                ):
+                    path = []
+                    while node in self.successor:
+                        i, node = self.successor[node]
+                        path.append(i)
+                    return {
+                        "status": "witness",
+                        "path": path,
+                        "cost": cost,
+                        "expanded": progress.n,
+                        "rooms": len(self.settled),
+                    }
+                self.relax(node, cost)
+            return {
+                "status": "bounded" if self.queue else "exhausted",
+                "expanded": progress.n,
+                "rooms": len(self.settled),
+            }

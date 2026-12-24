@@ -70,6 +70,11 @@ class _Words:
         return _Words(self.bits & ~_mask(values))
 
 
+def word_domain():
+    """Return all V3 word values in the packed regression representation."""
+    return _Words(flow.ALL)
+
+
 def matches(value, test):
     """Evaluate a finite membership or exclusion predicate."""
     return (value in test[1]) == test[2]

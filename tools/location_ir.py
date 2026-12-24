@@ -1,0 +1,562 @@
+"""Infer room-bound operations and replay shortest symbolic suffixes."""
+
+from collections import defaultdict
+import json
+
+from tools import (
+    dispatch,
+    finite,
+    finite_plan,
+    location_plan,
+    location_load,
+    location_events,
+    model,
+    panel,
+    passes,
+    producers,
+    puzzle_ir,
+    room_closure,
+    room_map,
+    victory_slice,
+    world,
+)
+
+HERE = "global:0"
+
+
+def positive(relation, key):
+    """Return enumerated parser arguments when known."""
+    _, values, include = relation.params.get(key, (key, (), False))
+    return sorted(values) if include else []
+
+
+def room_objects(fields, rows, directions, rooms):
+    """Identify the common room-local object list from door references."""
+    props = defaultdict(dict)
+    for key, field in fields.items():
+        if key.startswith("property:"):
+            _, obj, n = key.split(":")
+            if n not in directions and int(obj) in rooms:
+                props[int(obj)][n] = field["initial"].to_bytes(field["width"], "big")
+    return local_objects(rows, props)
+
+
+def local_objects(rows, props):
+    """Collect shared doors and objects referenced by the inferred property."""
+    local = defaultdict(set)
+    candidates = []
+    for row in rows:
+        if "door" in row:
+            room, door = row["object"], row["door"]
+            local[door].add(room)
+            candidates.append({n for n, items in props[room].items() if door in items})
+    common = set.intersection(*candidates) if candidates else set()
+    if len(common) == 1:
+        prop = common.pop()
+        for room, properties in props.items():
+            for obj in properties.get(prop, ()):
+                local[obj].add(room)
+    return local
+
+
+def comparisons(fn, row):
+    """Recover literal signed branches on unmodified entry globals."""
+    for pc, truth in fn["guards"].get(str(row.get("pc")), ()):
+        if pc not in row.get("gaps", ()):
+            continue
+        atom = fn["tests"][str(pc)]["value"]
+        expr = fn["defs"].get(str(atom.get("ref")), {})
+        if expr.get("op") not in ("signed_gt", "signed_lt"):
+            continue
+        left, right = expr["args"]
+        if "global" in left and "word" in right:
+            slot = left["global"]["slot"]
+            if not any(e["op"] == {"store_global": slot} for e in fn["effects"]):
+                yield (
+                    f"global:{slot}",
+                    {expr["op"]: right["word"], "offset": 0},
+                    truth,
+                )
+
+
+def dispatched(arcs, index):
+    """Prefer a specific object handler over generic writes for the same command."""
+    specific = set()
+    generic = set()
+    for arc in arcs:
+        row = arc.rule
+        actions = positive(finite_plan.Relation(row), "action")
+        if not arc.commands or "exit" in row:
+            continue
+        if any(r.startswith("property:") for r in index.roots.get(row["routine"], ())):
+            specific.update(
+                (arc.source, action, item)
+                for action in actions
+                for item in row["effects"].items()
+            )
+        else:
+            generic.add(row["routine"])
+    for arc in arcs:
+        if arc.rule["routine"] in generic and any(
+            (arc.source, action, item) in specific
+            for action in positive(finite_plan.Relation(arc.rule), "action")
+            for item in arc.rule["effects"].items()
+        ):
+            continue
+        yield arc
+
+
+class Compiler:  # pylint: disable=too-many-instance-attributes
+    """Resolve room anchors through exits, dispatch properties and containment."""
+
+    def __init__(self, ir, index, projection, state):
+        self.lexicon = None
+        self.initial = state
+        self.directions = ir["grammar"]["directions"]
+        self.index = index
+        self.forms = projection["forms"]
+        self.templates = defaultdict(list)
+        for form in self.forms:
+            self.templates[form["action"]].extend(form["templates"])
+        self.rules = projection["rules"]
+        rows = list(model.exits(index.fields, self.directions))
+        self.rooms = room_map.rooms_for(rows, index.fields)
+        self.doors = room_objects(index.fields, rows, self.directions, self.rooms)
+        actors = {
+            k
+            for r in self.rules
+            if "exit" in r
+            for k in r["effects"]
+            if k.startswith("parent:")
+        }
+        (self.actor,) = actors
+        self.player = int(self.actor.split(":")[1])
+        self.unplaced = set()
+        callbacks = puzzle_ir.object_handlers(
+            index.functions, index.roots, self.directions
+        )
+        take = {
+            a
+            for a, rows in self.templates.items()
+            if any(t["template"] == "get <direct>" for t in rows)
+        }
+        direct = next(
+            (int(k.split(":")[1]) for k, v in index.roles.items() if v == "direct"),
+            None,
+        )
+        self.loads = (
+            list(puzzle_ir.loads(index.functions, direct, self.player))
+            if direct is not None
+            else []
+        )
+        self.take = take
+        self.instruments = defaultdict(set)
+        self.transfers = defaultdict(set)
+        for door in self.doors:
+            for lock, key in puzzle_ir.barriers(callbacks, door, index.roles, take):
+                self.instruments[lock].add(key)
+                for tool, _, _ in puzzle_ir.transfers(
+                    callbacks, index.roles, key, self.player
+                ):
+                    self.transfers[key].add(tool)
+        self.mobile = self.placements()
+
+    def homes(self, obj):
+        """Follow initial containment, retaining both sides of a shared door."""
+        seen = set()
+        while obj and obj not in seen and obj != self.player:
+            if obj in self.rooms:
+                return {obj}
+            if obj in self.doors:
+                return self.doors[obj]
+            seen.add(obj)
+            obj = self.initial.get(f"parent:{obj}")
+        return set()
+
+    def local(self, row, rule):
+        """Anchor callbacks before selecting generic object operations."""
+        owners = [
+            int(s.split(":")[1])
+            for s in self.index.roots.get(row["routine"], ())
+            if s.startswith("property:")
+        ]
+        direct = positive(rule, "direct") or owners
+        indirect = positive(rule, "indirect")
+        if len(direct) == 1 and self.instruments.get(direct[0], set()).intersection(
+            indirect
+        ):
+            return sorted(self.homes(direct[0])), direct, indirect
+        for objects in (indirect, owners, direct):
+            places = set().union(*(self.homes(obj) for obj in objects))
+            if places:
+                return sorted(places), direct, indirect
+        return [], direct, indirect
+
+    def placements(self):
+        """Find alternate work sites from two-object operations on portable objects."""
+        sites = defaultdict(set)
+        for row in self.rules:
+            rule = finite_plan.Relation(row)
+            if not rule.accepts() or not positive(rule, "indirect"):
+                continue
+            rooms, direct, _ = self.local(row, rule)
+            if (
+                len(direct) == 1
+                and self.initial.get(f"parent:{direct[0]}") in self.rooms
+            ):
+                sites[direct[0]].update(rooms)
+        return {
+            obj: places
+            for obj, places in sites.items()
+            if places - self.homes(obj)
+            and any(
+                r["effects"].get(f"parent:{obj}") == self.player for r in self.rules
+            )
+        }
+
+    def drops(self):
+        """Specialize a grammar helper moving the direct object to HERE."""
+        for root, fn in self.index.functions.items():
+            for e in fn["effects"]:
+                if e["op"] != "move":
+                    continue
+                obj, dest = e["args"]
+                slot = obj.get("global", {}).get("slot")
+                if (
+                    self.index.roles.get(f"global:{slot}") != "direct"
+                    or dest.get("global", {}).get("slot") != 0
+                ):
+                    continue
+                for form in self.forms:
+                    if any(
+                        t["template"] == "drop <direct>" for t in form["templates"]
+                    ) and any(
+                        call["op"] == "call" and call["args"][0] == {"word": root // 2}
+                        for call in self.index.functions[form["routine"]]["effects"]
+                    ):
+                        yield from self.ground_drop(root, e["pc"], form["action"])
+
+    def ground_drop(self, root, pc, action):
+        """Carry the parent assignment between the two local interfaces."""
+        for obj, rooms in self.mobile.items():
+            key = f"parent:{obj}"
+            for room in sorted(rooms):
+                row = {
+                    "routine": root,
+                    "pc": pc,
+                    "guards": [[key, [self.player], True]],
+                    "effects": {key: room},
+                    "actions": [action],
+                    "gaps": [pc],
+                }
+                commands = self.render(finite_plan.Relation(row), room, [obj], [])
+                yield location_plan.Arc(room, room, row, commands)
+
+    def scoped(self, row, rule):
+        """Constrain mobile-object callbacks to the room or carried inventory."""
+        rooms, direct, indirect = self.local(row, rule)
+        obj = direct[0] if len(direct) == 1 else None
+        guards = []
+        for field, value in row["effects"].items():
+            if not field.startswith("parent:") or value != self.player:
+                continue
+            item = int(field.split(":")[1])
+            if item in self.transfers:
+                if obj not in self.transfers[item]:
+                    return
+                rooms = sorted(self.homes(item))
+                guards.append([f"parent:{obj}", [self.player], True])
+                indirect = [i for i in indirect if i != item] or indirect
+            if self.initial[field] in self.rooms and (
+                obj == item or item in self.transfers
+            ):
+                guards.append([field, [self.initial[field]], True])
+        if len(indirect) == 1 and indirect[0] in self.instruments.get(obj, ()):
+            guards.append([f"parent:{indirect[0]}", [self.player], True])
+        if obj in self.mobile and not indirect:
+            rooms = sorted(set(rooms) | self.mobile[obj])
+        if not rooms:
+            self.unplaced.add(row["routine"])
+        for room in rooms:
+            arc = self.bind(row, room, self.render(rule, room, direct, indirect))
+            if arc:
+                arc.rule["guards"].extend(guards)
+                if obj in self.mobile:
+                    key = f"parent:{obj}"
+                    scope = (
+                        [room]
+                        if row["effects"].get(key) == self.player
+                        else [room, self.player]
+                    )
+                    arc.rule["guards"].append([key, scope, True])
+                yield arc
+
+    def render(self, rule, room, direct, indirect):
+        """Bind a literal noun phrase only for a resolved object argument."""
+        choices = []
+        for action in positive(rule, "action"):
+            for row in self.templates[action]:
+                cmd = row["template"]
+                if not cmd or ("<indirect>" in cmd) != bool(indirect):
+                    continue
+                for slot, objects in (("<direct>", direct), ("<indirect>", indirect)):
+                    if slot in cmd and len(objects) == 1:
+                        noun = producers.object_phrase(
+                            self.lexicon, objects[0], self.player, room
+                        )
+                        if noun:
+                            cmd = cmd.replace(slot, noun)
+                if "<" not in cmd:
+                    choices.append(cmd)
+        return (min(choices, key=lambda c: (len(c), c)),) if choices else ()
+
+    def bind(self, row, source, commands):
+        """Specialize HERE while retaining the actor's physical parent."""
+        target = row["effects"].get(HERE, source)
+        if target not in self.rooms:
+            return None
+        fn = self.index.functions.get(row["routine"])
+        guards = list(comparisons(fn, row)) if fn else []
+        for test in row.get("guards", ()):
+            if test[0] != HERE:
+                guards.append(test)
+            elif not finite_plan.matches(source, finite_plan.normalize([test])[HERE]):
+                return None
+        return location_plan.Arc(source, target, dict(row, guards=guards), commands)
+
+    def leave(self, arcs):
+        """Bind a grammar handler calling the actor-to-HERE helper."""
+        move = [{"word": self.player}]
+        helpers = set()
+        for root, fn in self.index.functions.items():
+            for e in fn["effects"]:
+                if (
+                    e["op"] == "move"
+                    and e["args"][:1] == move
+                    and e["args"][1].get("global", {}).get("slot") == 0
+                    and not fn["guards"].get(str(e["pc"]))
+                ):
+                    helpers.add(root)
+        seats = {
+            (a.source, a.rule["effects"][self.actor])
+            for a in arcs
+            if a.source == a.target and self.actor in a.rule["effects"]
+        }
+        for form in self.forms:
+            fn = self.index.functions.get(form["routine"])
+            if not fn or form["arity"] != 1:
+                continue
+            for e in fn["effects"]:
+                if e["op"] != "call" or 2 * e["args"][0].get("word", 0) not in helpers:
+                    continue
+                for room, obj in sorted(seats):
+                    row = {
+                        "routine": form["routine"],
+                        "pc": e["pc"],
+                        "guards": [[self.actor, [obj], True]],
+                        "effects": {self.actor: room},
+                        "actions": [form["action"]],
+                        "gaps": [e["pc"]],
+                    }
+                    commands = self.render(finite_plan.Relation(row), room, [obj], [])
+                    if commands:
+                        yield location_plan.Arc(room, room, row, commands)
+
+    def arcs(self, lexicon):
+        """Discard unbound handlers rather than making them globally executable."""
+        self.lexicon = lexicon
+        for row in self.rules:
+            rule = finite_plan.Relation(row)
+            if not rule.accepts():
+                continue
+            if "exit" in row:
+                _, src, code = row["exit"].split(":")
+                cmd = min(self.directions[code], key=lambda c: (len(c), c))
+                arc = self.bind(row, int(src), (cmd,))
+                if arc:
+                    yield arc
+                continue
+            if not positive(rule, "action"):
+                continue
+            yield from self.scoped(row, rule)
+        yield from self.drops()
+
+
+def timed(args, index, boot, state):
+    """Materialize verified opening transitions only from the actual boot prompt."""
+    if not args.wait_limit:
+        return
+    _, ir = victory_slice.lift(args, paths=True)
+    compiler = passes.Compiler(index, ir, state)
+    rules, _, _ = compiler.compile(args.output)
+    for plan in passes.probe(args, compiler, ir, rules, boot):
+        if plan["verified"]:
+            commands = plan["commands"][:-1]
+            turns = panel.replay_trace(args.solver, args.story, args.seed, commands)
+            changes = {k: v for t in turns for k, _, v in model.deltas(t)}
+            yield location_plan.Arc(
+                0,
+                state[HERE],
+                {"effects": changes, "event": plan["door"]},
+                tuple(commands),
+                len(commands),
+            )
+
+
+def build(args):
+    """Start from boot and a labelled terminal site without a guide."""
+    data = args.story.read_bytes()
+    fields = world.inventory(data)
+    ir, roots = dispatch.expand(
+        args.solver, args.story, data, fields, ["--handlers"], paired=True
+    )
+    index = victory_slice.Slice(ir, roots, fields)
+    terminal, _ = room_closure.terminal(index, ir, args.output)
+    if not terminal["equivalent"]:
+        raise ValueError("unsupported terminal")
+    (target,) = {
+        int(s.split(":")[1]) for s in terminal["roots"] if s.startswith("property:")
+    }
+    tests = [
+        (g["field"], g.get("in", g.get("not_in")), "in" in g)
+        for g in terminal["guards"]
+        if g["field"] in fields
+    ]
+    (boot,) = panel.trace_report(
+        args.solver, args.story, args.seed, [], ["--prompt-bytes"]
+    )["turns"]
+    state = {k: v["initial"] for k, v in fields.items()}
+    state.update((k, v) for k, _, v in model.deltas(boot))
+    projection = finite.compile_ir(args.story, args.solver, data, fields, ir)
+    compiler = Compiler(ir, index, projection, state)
+    lexicon = producers.object_vocabulary(data, tuple(ir["objects"].items()))
+    arcs = list(dispatched(list(compiler.arcs(lexicon)), index))
+    arcs.extend(list(compiler.leave(arcs)))
+    arcs.append(location_plan.Arc(0, state[HERE], {}, cost=0))
+    arcs.extend(timed(args, index, boot, state))
+    return compiler, arcs, target, tests
+
+
+def frontier(table, compiler):
+    """Identify unsatisfied exit tests and lifted writers missing from routing."""
+    rows = []
+    for arc in table.arcs:
+        guards = arc.rule.get("guards", []) + [("@room", [arc.source], True)]
+        effects = arc.rule.get("effects", {}) | {"@room": arc.target}
+        rows.append(dict(arc.rule, guards=guards, effects=effects))
+    values, _ = finite_plan.closure(table.initial | {"@room": 0}, rows)
+    reached = values["@room"]
+    blocked = []
+    for arc, rule in zip(table.arcs, table.rules):
+        if arc.source not in reached or arc.target in reached:
+            continue
+        missing = {}
+        for key, test in rule.guards.items():
+            if not finite_plan.intersect(values[key], test):
+                missing[key] = sorted(
+                    {
+                        r["routine"]
+                        for r in compiler.rules
+                        if key in r["effects"] or key in r.get("deltas", {})
+                    }
+                )
+        blocked.append({"from": arc.source, "to": arc.target, "missing": missing})
+    return {"reachable": sorted(reached - {0}), "blocked": blocked}
+
+
+def interfaces(table, path, tests):
+    """Retain the preimage on both sides of every chosen operation."""
+    needs = finite_plan.Relation({"guards": tests}).preimage((), table.domains)
+    result = [dict(needs)]
+    for i in reversed(path):
+        needs = table.rules[i].preimage(needs, table.domains)
+        result.append(dict(needs))
+    return result[::-1]
+
+
+def prepare(compiler, arc, state, needs):
+    """Reserve capacity before a generic acquisition."""
+    if not compiler.take.intersection(arc.rule.get("actions", ())):
+        return []
+    for field, value in arc.rule["effects"].items():
+        if field.startswith("parent:") and value == compiler.player:
+            return location_load.unload(
+                compiler, state, int(field.split(":")[1]), arc.source, needs
+            )
+    return []
+
+
+def check(args, steps, compiler, demands):
+    """Validate all suffix requirements against the native prompt history."""
+    state = compiler.initial.copy()
+    commands = []
+    report = {"commands": commands, "unloaded": []}
+    for i, arc in enumerate(steps):
+        if not arc.cost:
+            continue
+        if not arc.commands:
+            return dict(report, status="unbound", step=i)
+        drops = prepare(compiler, arc, state, demands[i])
+        if drops is None:
+            return dict(report, status="capacity", step=i)
+        commands.extend(cmd for _, cmd in drops)
+        report["unloaded"].extend(obj for obj, _ in drops)
+        commands.extend(arc.commands)
+        turns = panel.replay_trace(args.solver, args.story, args.seed, commands)
+        for turn in turns[-(arc.cost + len(drops)) :]:
+            state.update((k, v) for k, _, v in model.deltas(turn))
+        if state[HERE] != arc.target:
+            return dict(report, status="wrong room", actual=state[HERE], step=i)
+        missed = [k for k, vs in demands[i + 1].items() if state[k] not in vs]
+        if missed:
+            return dict(report, status="guard mismatch", fields=missed, step=i)
+    return dict(report, status="predicates reached")
+
+
+def main(argv=None):
+    """Emit a private planning report."""
+    parser = victory_slice.arguments(__doc__)
+    parser.add_argument("--seed", type=int, default=1)
+    parser.add_argument("--wait-limit", type=int, default=16)
+    parser.add_argument("--limit", type=int, default=10000)
+    parser.add_argument("--room", type=int)
+    parser.add_argument("--goal", type=json.loads, default={})
+    args = parser.parse_args(argv)
+    compiler, arcs, target, tests = build(args)
+    if args.room:
+        target = args.room
+        tests = [(k, [v], True) for k, v in args.goal.items()]
+    table = location_plan.Table(arcs, compiler.initial)
+    initial = frontier(table, compiler)
+    if args.wait_limit and target not in initial["reachable"]:
+        arcs = arcs.copy()
+        for room in sorted({b["from"] for b in initial["blocked"]}):
+            arcs.extend(list(location_events.events(args, table, room, compiler.actor)))
+        table = location_plan.Table(arcs, compiler.initial)
+    report = table.solve(0, target, tests, args.limit)
+    report["frontier"] = frontier(table, compiler)
+    if "path" in report:
+        demands = interfaces(table, report["path"], tests)
+        report["carry_before"] = [
+            sorted(
+                int(k.split(":")[1])
+                for k, vs in need.items()
+                if k.startswith("parent:") and vs == {compiler.player}
+            )
+            for need in demands[:-1]
+        ]
+        report["replay"] = check(
+            args, [arcs[i] for i in report["path"]], compiler, demands
+        )
+    report.update(
+        target=target,
+        tests=tests,
+        arcs=len(arcs),
+        unplaced=sorted(compiler.unplaced),
+        steps=[vars(arcs[i]) for i in report.get("path", [])],
+    )
+    print(json.dumps(report))
+
+
+if __name__ == "__main__":
+    main()

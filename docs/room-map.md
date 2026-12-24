@@ -173,3 +173,33 @@ All six repair orders survive projection. The scheduling experiment
 retains communications first and supplies unordered course and defense
 blocks by room. On seed 1 the shorter mapped route puts defense first.
 The 325-command result earned the promotion and 80/80 in dfrotz.
+
+## Room and inventory planning
+
+Run the experimental planner from a boot prompt with a labelled ending
+instruction and a room objective. The room overrides the terminal tests.
+The example requests the far side of the Planetfall rift.
+
+```sh
+python -m tools.location_ir target/planetfall.z3 78302 --room 106 >target/rift.json
+```
+
+Each label pairs a room with simultaneous field requirements for the
+remaining path. Moving backward across a pickup replaces possession with
+the pickup conditions. A recognized instrument transfer can itself
+require another carried object. The planner infers these links from
+object handlers and grammar. It prefers recognized tool transfers over
+generic pickups for the same gate key. This can exclude valid alternatives.
+
+`carry_before` lists required direct possessions by step. `cost` counts
+symbolic commands. During replay the planner can add drops before generic
+pickups using a recognized recursive weight routine. It preserves live
+parent requirements and prefers recently acquired items over starting
+equipment at equal weight. Inspect `replay.commands` for the actual count.
+A failed replay identifies a divergence and does not trigger replanning.
+
+The relaxed frontier ignores correlations. A symbolic witness can omit
+guards or side effects. Shared doors, nested contents, actor scope and
+time-dependent callbacks require VM verification. A successful replay
+checks the requested room and predicates only. This experiment does
+not certify an ending or change the Rust search policy.
