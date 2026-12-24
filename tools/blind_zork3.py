@@ -16,6 +16,7 @@ from tools import (
     story_goal,
     story_inventory,
     story_routes,
+    story_transfer,
     task_plan,
     world,
 )
@@ -193,6 +194,9 @@ class Run:
         self.commands = []
         self.issue()
         (self.gate,) = story_inventory.gates(ir, fields, routes, self.state)
+        (self.gate["transfer"],) = story_transfer.transfers(
+            ir, self.gate["equipment"], room=0
+        )
 
     @property
     def player(self):
@@ -332,19 +336,28 @@ def cliff(run):
 def duel(run):
     """Recover the hood without killing the figure or losing the duel."""
 
+    transfer = run.gate["transfer"]
+    take, *recover = transfer["commands"]
+
     def unmask(game):
         game.travel(123)
-        while game.parent(110) != 123:
+        while game.parent(transfer["carrier"]) != 123:
             game.issue("wait")
-        while game.value(0) == 123 and game.value(16) > 1:
+        while (
+            game.value(0) == 123
+            and game.state[transfer["condition"]] > transfer["value"]
+        ):
             game.issue("kill figure with sword")
-        if game.value(0) != 123:
+        if (
+            game.value(0) != 123
+            or game.state[transfer["condition"]] != transfer["value"]
+        ):
             return False
-        game.issue("remove hood")
-        return game.parent(148) == game.player
+        game.issue(take)
+        return game.parent(transfer["item"]) == game.player
 
     task_plan.retry(run, unmask, lambda game: game.issue("wait"))
-    run.issue("drop sword", "get cloak")
+    run.issue("drop sword", *recover)
     run.travel(6)
     run.issue("drop chest")
 
@@ -413,11 +426,12 @@ def plan(story, solver, seed, report=None):
     run = Run(story, solver, seed)
     if report is not None:
         report.update(goal=run.goal, gate=run.gate)
+    transfer = run.gate["transfer"]
     equipment = set(run.gate["equipment"])
     providers = {
         crossing: (set(), {13, 18, 90}),
         cliff: ({18}, {22, 65, 213}),
-        duel: ({65}, {59, 148}),
+        duel: ({65}, {transfer["item"], *transfer["released"]}),
         museum: (equipment - {77, 111}, {111}),
         puzzle: ({18}, {77}),
     }

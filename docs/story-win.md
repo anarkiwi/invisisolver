@@ -61,7 +61,8 @@ paths in `tools/story_routes.py`. Both Zorks also share inventory planning.
 The holder is the trophy case in Zork I and the player in Zork III. The
 planner skips resources already present at boot, checks custody at each
 declared use and verifies deliveries. Failed encounters restore a checkpoint
-before advancing from a safe prompt.
+before advancing from a safe prompt. Intermediate requirements can name
+a different holder, including a room where a tool must be staged.
 
 ## Recovering victory requirements
 
@@ -83,14 +84,23 @@ alternatives that merge before the output.
   The resulting inventory goal includes 19 intact trophies. The four
   scoring rooms are reported separately. The final walk command must
   imply the output under the recovered event and parser bindings.
+  For the gold, scarab, bauble and diamond, `goal.operations` records
+  the writer, guards and grammar binding. The excavation stops when the
+  hidden bit clears, bounded by the counter equality. The conversion
+  handler identifies the material, machine and tool.
 * **Zork III** identifies a door transfer guarded by a call that checks
   the player's possessions. Z3 checks that the helper returns true exactly
   when all the inferred items are held. The planner obtains the door
   command from the grammar and the last move from the room graph.
+  Equipment moves with identical guards identify the carrier, duel state
+  and items recovered together. See `gate.transfer`.
 * **Suspended** finds a counted table of distinct selectors sharing a
   handler. It traces the terminal call back to the flag writes, tests
   which entry values are necessary and schedules the resulting fuse and
-  cable repairs. The terminal routine is opaque to the symbolic compiler.
+  cable repairs. The power and vision handlers identify chip placements,
+  the required optics, the technician and the tool condition. The planner
+  compares those requirements with installed components to select parts.
+  The terminal routine is opaque to the symbolic compiler.
   The disassembler checks its output text and dfrotz verifies the result.
 
 The release adapters still provide puzzle strategies, many object roles,

@@ -85,3 +85,26 @@ def test_rollback():
         task_plan.retry(run, enter, lambda _: None)
     task_plan.retry(run, enter, lambda _: commands.append("wait"))
     assert commands == ["start", "wait", "enter"]
+
+
+def test_staging():
+    """Recheck the intermediate holder before consuming a staged tool."""
+    contents = {}
+    run = SimpleNamespace(commands=[], parent=contents.get)
+
+    def stage(_):
+        contents[2] = 7
+
+    def disturb(_):
+        contents[2] = 8
+
+    def finish(_):
+        pytest.fail("tool moved")
+
+    with pytest.raises(ValueError, match="missing inventory.*finish"):
+        task_plan.collect(
+            run,
+            {stage: (set(), {(2, 7)}), disturb: ({(2, 7)}, {"ready"})},
+            (finish, {(2, 7), "ready"}),
+            9,
+        )

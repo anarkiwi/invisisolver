@@ -2,13 +2,21 @@
 
 from dataclasses import dataclass
 from functools import partial
-import json
 from pathlib import Path
-import subprocess
 
-from tools import exchange, model, panel, suspended, task_plan, story_goal, plan_study
+from tools import (
+    dispatch,
+    robot_parts,
+    exchange,
+    model,
+    panel,
+    suspended,
+    task_plan,
+    story_goal,
+    plan_study,
+)
 
-WHIZ, POET, AUDA, SENSA, WALDO, IRIS = 144, 146, 149, 152, 155, 158
+WHIZ, POET, AUDA, SENSA, IRIS = 144, 146, 149, 152, 158
 
 
 @dataclass(frozen=True)
@@ -31,68 +39,93 @@ def job(resource, needs, actor, room, command, *effects):
     return resource, Work(actor, room, command, effects), needs, {resource}
 
 
-def hardware(home, device, spares, fuse):
-    """Restore Iris's optics and power the reset machine with working chips."""
-    machine = home(device)
-    store = home(63)
+def optics(state, machine, parts):
+    """Exchange the panel component excluded by the vision check."""
+    panel_id = state[f"child:{IRIS}"]
+    opened, actor, precision, vision, needed = parts.optics(panel_id)
+    installed = {
+        robot_parts.number(k)
+        for k, v in state.items()
+        if k.startswith("parent:") and v == panel_id
+    }
+    (replacement,) = needed - installed
+    (damaged,) = installed - needed
+    tool = robot_parts.number(precision)
+    store = state[f"parent:{tool}"]
     yield job(
         "tools",
         set(),
-        WALDO,
+        actor,
         store,
         "take container and grasper",
-        parent(63, WALDO),
-        parent(76, WALDO),
+        parent(tool, actor),
+        parent(state[f"parent:{replacement}"], actor),
     )
-    yield job(
-        "precision", {"tools"}, WALDO, store, "install grasper", ("attribute:63:15", 1)
-    )
+    yield job("precision", {"tools"}, actor, store, "install grasper", (precision, 1))
     yield job("iris at machine", set(), IRIS, machine, "")
     yield job(
         "panel open",
         {"iris at machine", "precision"},
-        WALDO,
+        actor,
         machine,
         "open panel",
-        ("attribute:80:8", 1),
+        (opened, 1),
     )
     yield job(
         "optics",
         {"panel open"},
-        WALDO,
+        actor,
         machine,
-        "replace rough device with rough object",
-        parent(71, 80),
+        f"replace {parts.code(damaged,'cx')} device with {parts.code(replacement,'rx')} ic",
+        parent(replacement, panel_id),
     )
     yield job(
-        "vision", {"optics"}, WALDO, machine, "close panel", ("attribute:80:8", 0)
+        "vision", {"optics"}, actor, machine, "close panel", (opened, 0), (vision, 1)
     )
-    yield job(
-        "sockets empty",
-        {"precision"},
-        WALDO,
-        machine,
-        "take burned and fried chip",
-        parent(73, WALDO),
-        parent(75, WALDO),
-    )
-    for color, chip, socket in (("yellow", 69, 72), ("red", 70, 74)):
+    return actor
+
+
+def insertions(state, sockets, actor, machine, parts):
+    """Remove occupied chips before using the empty sockets."""
+    old = [
+        state[f"child:{socket}"]
+        for socket in sockets.values()
+        if state[f"child:{socket}"]
+    ]
+    ready = {"precision"}
+    if old:
+        chips = " and ".join(parts.code(obj, "cx") for obj in old)
         yield job(
-            color + " chip",
-            {"sockets empty"},
-            WALDO,
-            home(socket),
-            f"put {color} ic in {color} socket",
+            "sockets empty",
+            ready,
+            actor,
+            machine,
+            f"take {chips} chip",
+            *(parent(obj, actor) for obj in old),
+        )
+        ready = {"sockets empty"}
+    required = {"vision"}
+    for chip, socket in sorted(sockets.items()):
+        resource = f"parent:{chip}={socket}"
+        required.add(resource)
+        yield job(
+            resource,
+            ready,
+            actor,
+            state[f"parent:{socket}"],
+            f"put {parts.code(chip,'rx')} ic in {parts.names[str(socket)].lower()}",
             parent(chip, socket),
         )
-    yield job(
-        "power",
-        {"yellow chip", "red chip", "vision"},
-        IRIS,
-        machine,
-        "push button",
-        ("attribute:13:8", 1),
-    )
+    return required
+
+
+def hardware(state, device, spares, fuse, parts):
+    """Regress chip replacements from the power and vision handlers."""
+    machine = state[f"parent:{device}"]
+    power, push, sockets = parts.power(device, fuse)
+    actor = yield from optics(state, machine, parts)
+    required = yield from insertions(state, sockets, actor, machine, parts)
+    yield job("power", required, IRIS, machine, push, (power, 1))
     yield job("isolated", {"power"}, IRIS, machine, "get fuse", parent(fuse, IRIS))
     yield job(
         "fuse seated",
@@ -183,21 +216,18 @@ def repairs(story, solver, guards, state):
     ((key, machine),) = ((k, v) for k, v in guards.items() if k.startswith("parent:"))
     fuse = int(key.split(":")[1])
     wires = {k: v for k, v in sorted(guards.items()) if k.startswith("global:")}
+    data = story.read_bytes()
+    fields = suspended.inventory(data)
+    ir, roots = dispatch.expand(solver, story, data, fields, ["--handlers"])
     yield from hardware(
-        home,
+        state,
         machine,
         {f"wire:{wire}" for wire in wires.values() if home(wire) == machine},
         fuse,
+        robot_parts.Parts(data, ir, roots, fields),
     )
     yield from instruments(home)
     yield from salvage(home)
-    ir = json.loads(
-        subprocess.check_output(
-            [solver, story, "--ir", "--handlers"], stderr=subprocess.PIPE
-        )
-    )
-    data = story.read_bytes()
-    fields = suspended.inventory(data)
     render = partial(exchange.command, data, fields, ir)
     yield from cables(home, wires, state, render, machine)
 

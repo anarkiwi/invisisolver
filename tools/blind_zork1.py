@@ -11,6 +11,7 @@ from tools import (
     dispatch,
     room_map,
     story_goal,
+    story_ops,
     story_routes,
     story_score,
     task_plan,
@@ -77,6 +78,7 @@ class Game:
 
     def __init__(self, vm, graph, goal):
         self.goal = goal
+        self.ops = goal["operations"]
         self.vm = vm
         self.commands = []
         self.net = routes(graph)
@@ -94,6 +96,16 @@ class Game:
             if not line.startswith(("Input ", "Ready ", ">Input ")):
                 lines.append(line)
         raise RuntimeError(op)
+
+    def reveal(self, item):
+        """Stop on the visibility bit or the counter bound."""
+        op = self.ops[item]
+        for _ in range(op["limit"]):
+            self.issue(op["command"])
+            row = re.search(r"\[([0-9a-f, ]+)\]", self.query(f"object {item}"))[1]
+            if not int(row.split(",")[0], 16) & 1:
+                return
+        raise Blocked(op)
 
     def lit(self):
         """Read the lamp ON attribute before spending another turn on combat."""
@@ -177,6 +189,13 @@ def session(story, solver, seed):
     index = victory_slice.Slice(ir, roots, fields)
     goal = story_goal.discover(story, solver, ir, roots, "zork1")
     goal.update(story_score.budget(index, ir["grammar"], goal["room"]))
+    names = ir["objects"]
+    goal["operations"] = {
+        154: story_ops.producer(index, names, "attribute:154:7", 0),
+        126: story_ops.producer(index, names, "attribute:126:7", 0),
+        133: story_ops.producer(index, names, "parent:133"),
+        192: story_ops.conversion(index, names, 192),
+    }
     goal["command"] = min(
         story_goal.directions(ir, index, goal), key=lambda cmd: (len(cmd), cmd)
     )
@@ -286,28 +305,27 @@ def coffin(g):
     g.issue("pray")
     g.walk(75)
     g.issue("open coffin")
-    g.get(204)
+    g.get(g.ops[154]["direct"])
     g.deposit(179)
 
 
 def rainbow(g):
     """Cross on the sceptre bridge and excavate the scarab."""
     g.issue("turn off lamp")
-    g.walk(125)
-    g.issue("wave sceptre")
+    g.walk(g.parent(154))
+    g.reveal(154)
     g.get(154)
     g.issue("light lamp")
-    g.walk(30)
-    g.get(132)
-    g.walk(155)
-    while "scarab" not in g.issue("dig sand with shovel"):
-        if g.parent(132) != PLAYER:
-            raise Blocked("lost shovel")
-    g.drop(132)
+    tool = g.ops[126]["tool"]
+    g.walk(g.parent(tool))
+    g.get(tool)
+    g.walk(g.parent(g.ops[126]["direct"]))
+    g.reveal(126)
+    g.drop(tool)
     g.get(126)
     g.walk(47)
     g.issue("turn off lamp")
-    g.deposit(154, 204, 126)
+    g.deposit(154, g.ops[154]["direct"], 126)
     g.issue("light lamp")
 
 
@@ -350,7 +368,7 @@ def treasury(g):
     fight(g, 164, 165, "thief")
     g.issue("look")
     g.drop(165)
-    g.get(105, 80, 242)
+    g.get(105, g.ops[133]["direct"], 242)
     g.deposit(105, 242)
 
 
@@ -358,9 +376,9 @@ def bird(g):
     """Use the intact canary in the forest."""
     g.issue("turn off lamp")
     g.walk(238)
-    g.issue("wind canary")
+    g.issue(g.ops[133]["command"])
     g.get(133)
-    g.deposit(80, 133)
+    g.deposit(g.ops[133]["direct"], 133)
     g.get(217)
     g.issue("light lamp")
 
@@ -369,8 +387,9 @@ def dam(g):
     """Drain the reservoir and stage mine tools on the crossing."""
     g.walk(205)
     g.get(201)
-    g.walk(224)
-    g.get(236, 114)
+    tool = g.ops[192]["tool"]
+    g.walk(g.parent(tool))
+    g.get(236, tool)
     g.issue("push yellow button")
     g.walk(178)
     g.issue("turn bolt with wrench")
@@ -379,7 +398,7 @@ def dam(g):
     while "dropping" in g.issue("look"):
         g.issue("wait")
     g.walk(95)
-    g.drop(114, 217)
+    g.drop(tool, 217)
     g.walk(4)
     g.get(23)
     g.walk(95)
@@ -409,33 +428,35 @@ def river(g):
 
 def mine(g):
     """Use the basket to bypass the gas room and narrow passage."""
+    op = g.ops[192]
+    tool, material, name = op["tool"], op["material"], op["name"]
     g.issue("drop buoy")
     g.walk(95)
-    g.get(114, 217)
+    g.get(tool, 217)
     g.walk(245)
     g.issue("light lamp")
     g.put(12, 108, "basket")
-    g.put(114, 108, "basket")
-    g.walk(156)
-    g.get(60)
+    g.put(tool, 108, "basket")
+    g.walk(g.parent(material))
+    g.get(material)
     g.walk(245)
-    g.put(60, 108, "basket")
+    g.put(material, 108, "basket")
     g.issue("lower basket")
     g.walk(8)
     g.issue("drop all")
     g.walk(249)
-    g.get(12, 114, 60)
-    g.walk(89)
-    g.issue("open machine")
-    g.put(60, 207, "machine")
-    g.issue("close machine")
-    g.issue("turn switch with screwdriver")
-    g.issue("open machine")
+    g.get(12, tool, material)
+    g.walk(g.parent(op["direct"]))
+    g.issue("open " + name)
+    g.put(material, op["box"], name)
+    g.issue("close " + name)
+    g.issue(op["command"])
+    g.issue("open " + name)
     g.get(192)
     g.walk(249)
     g.put(192, 108, "basket")
     g.put(12, 108, "basket")
-    g.drop(114)
+    g.drop(tool)
     g.walk(8)
     g.get(146, 217)
     g.walk(46)
@@ -463,21 +484,25 @@ def barrow(g):
     g.issue(g.goal["command"])
 
 
-def expeditions():
+def expeditions(ops):
     """Describe the supply and transport dependencies of trophy expeditions."""
+    bridge_item, bird_item = ops[154]["direct"], ops[133]["direct"]
+    bridge_need = (bridge_item, PLAYER)
+    bird_need = (bird_item, PLAYER)
+    staged = (ops[192]["tool"], 95)
     return {
         house: (set(), {"sword", "tools"}),
         troll: ({"sword"}, {"passage"}),
         maze: ({"passage"}, {97, "shortcut"}),
         hades: ({"tools", "shortcut"}, {140, "torch", "rope tied"}),
-        coffin: ({"rope tied"}, {179, "sceptre"}),
-        rainbow: ({"sceptre"}, {154, 204, 126, "bridge"}),
+        coffin: ({"rope tied"}, {179, bridge_need}),
+        rainbow: ({bridge_need}, {154, bridge_item, 126, "bridge"}),
         gallery: ({"passage"}, {92}),
-        thief: ({97, 140, 179, 154, 92}, {105, 242, "canary"}),
-        bird: ({"canary"}, {80, 133, "garlic"}),
-        dam: ({"garlic"}, {201, 23, "drained"}),
+        thief: ({97, 140, 179, 154, 92}, {105, 242, bird_need}),
+        bird: ({bird_need}, {bird_item, 133, "garlic"}),
+        dam: ({"garlic"}, {201, 23, staged, "drained"}),
         river: ({"drained", "bridge", "torch"}, {119, "portable light"}),
-        mine: ({"portable light", "garlic"}, {192, 214, 10}),
+        mine: ({staged, "portable light", "garlic"}, {192, 214, 10}),
         trunk: ({192, "drained"}, {229, 12}),
     }
 
@@ -489,7 +514,7 @@ def plan(story, solver, seed, report=None):
             report["goal"] = game.goal
         return task_plan.collect(
             game,
-            expeditions(),
+            expeditions(game.ops),
             (barrow, set(game.goal["items"])),
             game.goal["holder"],
             report,

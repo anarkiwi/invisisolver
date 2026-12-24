@@ -210,34 +210,40 @@ def execute(graph, run, step, *, priority=None, report=None):
 def collect(run, providers, goal, holder, report=None):
     """Regress an inventory goal and check custody before and after each operation.
 
-    Integer resources denote direct children of the holder. Other resources
+    Integers denote children of the holder, pairs specify (item, parent). Strings
     denote milestones established by a domain operation.
     """
     finish, items = goal
-    jobs = {**providers, finish: (items, set())}
+
+    def normalize(keys):
+        return {(k, holder) if isinstance(k, int) else k for k in keys}
+
+    jobs = {
+        fn: (normalize(needs), normalize(outputs))
+        for fn, (needs, outputs) in {**providers, finish: (items, set())}.items()
+    }
 
     def fact(key):
-        return f"parent:{key}={holder}" if isinstance(key, int) else key
+        return key if isinstance(key, str) else f"parent:{key[0]}={key[1]}"
 
-    resources = {
-        key for needs, _ in jobs.values() for key in needs if isinstance(key, int)
-    }
-    initial = {fact(key) for key in resources if run.parent(key) == holder}
+    def missing(resources):
+        return {
+            k for k in resources if isinstance(k, tuple) and run.parent(k[0]) != k[1]
+        }
+
+    resources = {k for needs, _ in jobs.values() for k in needs if isinstance(k, tuple)}
     graph = schedule(
         (
             (fn.__name__, fn, set(map(fact, needs)), set(map(fact, outputs)))
             for fn, (needs, outputs) in jobs.items()
         ),
         finish.__name__,
-        initial,
+        {fact(pair) for pair in resources - missing(resources)},
     )
 
     def check(name, resources):
-        missing = {
-            i for i in resources if isinstance(i, int) and run.parent(i) != holder
-        }
-        if missing:
-            raise ValueError(("missing inventory", name, holder, sorted(missing)))
+        if absent := missing(resources):
+            raise ValueError(("missing inventory", name, sorted(absent)))
 
     def step(name, operation):
         needs, outputs = jobs[operation]
