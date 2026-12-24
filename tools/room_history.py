@@ -180,8 +180,14 @@ def lift(args):
 
 def solve(args):
     """Use only the extracted interaction sequence during reconstruction."""
-    fields, ir, graph, goal, target, origin = lift(args)
-    steps = json.loads(args.fixture.read_text(encoding="utf8"))
+    return reconstruct(
+        args, lift(args), json.loads(args.fixture.read_text(encoding="utf8"))
+    )
+
+
+def reconstruct(args, lifted, steps):
+    """Check each interaction location and replay the complete candidate."""
+    fields, ir, graph, goal, target, origin = lifted
     commands, rejected, checkpoints = construct(
         args, graph, steps + [(origin, None, None)]
     )

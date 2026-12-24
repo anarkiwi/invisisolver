@@ -155,3 +155,21 @@ opened the door on turn 297. Selecting the floor on turn 324 closed it
 and the callback reopened it on turn 327. Treating door opening as
 permanent would allow an impossible immediate exit. The interaction
 locations, order and event targets still depend on the winning guide.
+
+## Correlated puzzle states
+
+Run `python -m tools.room_mutex` to enumerate two small projections from
+the story without replay. Adding `--fixture target/interactions.json`
+also schedules the late repairs and verifies a complete assisted history.
+
+The repair projection reaches 180 of 288 combinations and the lift
+projection reaches 16 of 48. Absent pairs and minimal triples are relative
+to the finite compiler. It may omit writes or relax guards. Separately,
+Z3 verifies that the two selector stores exclude immediate passage and
+that the callback restores both entrance conditions. These checks assume
+execution reaches those instructions.
+
+All six repair orders survive projection. The scheduling experiment
+retains communications first and supplies unordered course and defense
+blocks by room. On seed 1 the shorter mapped route puts defense first.
+The 325-command result earned the promotion and 80/80 in dfrotz.
