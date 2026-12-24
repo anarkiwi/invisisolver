@@ -421,3 +421,44 @@ coincide. It inserts the reset and reconstructs the history from boot.
 repair. The method requires a suitable interaction boundary and can miss
 indirect loss paths. It does not establish that the chosen reset timing
 is unique or optimal.
+
+## Learning an order from a winning game
+
+Run the first command with the private Planetfall guide. The second
+loads the saved graph and the story. Keep both outputs private.
+
+```sh
+umask 077
+mkdir -p target/locations
+python -m tools.solution_graph 78302 --seed 1 >target/locations/graph-1.json
+python -m tools.solution_graph 78302 --graph target/locations/graph-1.json --seed 2 >target/locations/graph-win-2.json
+```
+
+A vertex groups a command and its following waits. Its ID is the first
+turn in the demonstration. The VM supplies reads before writes and net
+prompt changes. Object transfers also require the observed previous
+parent. Global changes are tracked when they cross a lifted comparison,
+with exact tracking for location and the coolant cycle. Values recorded
+in `needs` are observations. Different counter values can satisfy the
+same tests.
+
+- `edges` records the latest writer supplying each read (`supports`),
+  reads that precede a competing write (`protects`) and successive
+  writes (`overwrites`). `covers` removes transitive edges for display.
+- `custody` indexes transfers by object parent field. Each entry names
+  the writer, resulting parent and subsequent readers of that version.
+- `reversed` lists the pairs that changed order in a second verified
+  win on the training seed. The scheduler prefers later demonstrated
+  actions among those with no remaining prerequisites.
+- The transfer run reconstructs movement, event delays, meals and
+  selected interactions from the scheduled requests. It observes the
+  new delivery count and repeats the demonstrated round trip before
+  the last joint release of its carried inputs. The prototype requires
+  two observed deliveries and supports equal or larger counts.
+
+These links preserve one observed way of satisfying the game. VM reads
+include incidental inventory scans, and location changes preserve most
+of the route. An edge alone does not establish universal necessity.
+Omitted parser state and indirect effects can also invalidate a proposed
+order. The training order, its alternative and the reconstructed game
+each require joint goal and independent ending checks.
