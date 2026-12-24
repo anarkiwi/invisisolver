@@ -71,10 +71,39 @@ def macro_arc(rank, operator, goal):
     )
 
 
+def mandatory(arcs):
+    """Trace single-producer monotone goals without enumerating independent subsets."""
+    writers = {}
+    for i, arc in enumerate(arcs):
+        for key, value in arc.rule["effects"].items():
+            if not value or key in writers:
+                return None
+            writers[key] = i
+    graph = nx.DiGraph()
+    pending = ["@goal"]
+    while pending:
+        key = pending.pop()
+        if key not in writers:
+            raise ValueError((key, "exhausted"))
+        i = writers[key]
+        if i in graph:
+            continue
+        needs = [g[0] for g in arcs[i].rule["guards"]]
+        graph.add_node(i, needs=needs)
+        pending.extend(needs)
+    for i, needs in graph.nodes(data="needs"):
+        graph.add_edges_from((writers[k], i) for k in needs)
+    if not nx.is_directed_acyclic_graph(graph):
+        raise ValueError(("cycle", "exhausted"))
+    return named_order([arcs[i] for i in nx.topological_sort(graph)])
+
+
 def schedule(operators, goal, initial=(), limit=10000):
     """Select a minimum-length sequence of macros with add/delete effects."""
     arcs = [macro_arc(i, op, goal) for i, op in enumerate(operators)]
     state = {f"fact:{k}": 1 for k in initial}
+    if not state and limit >= len(arcs) and (direct := mandatory(arcs)) is not None:
+        return direct
     for arc in arcs:
         for field in {g[0] for g in arc.rule["guards"]} | arc.rule["effects"].keys():
             state.setdefault(field, 0)

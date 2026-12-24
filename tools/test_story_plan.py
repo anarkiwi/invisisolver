@@ -87,3 +87,14 @@ def test_story(tmp_path, monkeypatch, capsys, case):
     assert result["values"] == goals
     assert result["room"] == result["steps"][-1]["target"]
     assert any(support in d.get("supports", []) for _, _, d in result["dependencies"])
+
+
+def test_unfounded():
+    """A cycle or a missing resource cannot support a monotone goal from boot."""
+    ops = [("win", None, {"a"}, set()), ("make", None, {"b"}, {"a"})]
+    with pytest.raises(ValueError, match="exhausted"):
+        task_plan.schedule(ops, "win")
+    ops.append(("recover", None, {"a"}, {"b"}))
+    with pytest.raises(ValueError, match="cycle"):
+        task_plan.schedule(ops, "win")
+    assert set(task_plan.schedule(ops, "win", {"b"})) == {"make", "win"}
