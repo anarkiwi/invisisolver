@@ -1,0 +1,19 @@
+{
+  "story_sha256": "b637a242865d059890184164ce8dec28554cc80901dcbf26c740b2d1ed0d4eb8",
+  "terminal_pc": 53015,
+  "actors": false,
+  "goals": {
+    "amulet": [{"parent": [90, 35]}],
+    "bread": [{"parent": [99, 35]}],
+    "cloak": [{"parent": [59, 35]}],
+    "equipment": [{"parent": [59, 35]}, {"parent": [148, 35]}, {"parent": [90, 35]}, {"parent": [213, 35]}, {"parent": [111, 35]}, {"parent": [77, 35]}, {"parent": [13, 35]}],
+    "hood": [{"parent": [148, 35]}],
+    "key": [{"parent": [13, 35]}],
+    "lamp": [{"parent": [126, 35]}, {"attribute": [126, 19, true]}],
+    "ring": [{"parent": [111, 35]}],
+    "staff": [{"parent": [213, 35]}],
+    "time": [{"global": [43, 776]}],
+    "torch": [{"parent": [18, 35]}],
+    "vial": [{"parent": [22, 35]}]
+  }
+}

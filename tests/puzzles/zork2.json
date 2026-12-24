@@ -1,0 +1,19 @@
+{
+  "story_sha256": "3ae7d5558943e9721f3e4b273c8a7faec1a03a604e1ae4ee1cde472c21cb24ac",
+  "terminal_pc": 46393,
+  "actors": false,
+  "goals": {
+    "brick": [{"parent": [225, 40]}],
+    "bank": [{"parent": [56, 40]}, {"parent": [179, 40]}],
+    "blue": [{"parent": [33, 40]}],
+    "club": [{"parent": [68, 40]}],
+    "dragon": [{"parent": [192, 0]}],
+    "equipment": [{"parent": [149, 40]}, {"parent": [223, 40]}],
+    "gazebo": [{"parent": [23, 40]}, {"parent": [107, 40]}, {"parent": [181, 40]}],
+    "key": [{"parent": [14, 40]}],
+    "light": [{"attribute": [149, 19, true]}],
+    "gold_key_and_statue": [{"parent": [127, 40]}, {"parent": [3, 40]}],
+    "red": [{"parent": [29, 40]}],
+    "wand": [{"parent": [24, 40]}]
+  }
+}

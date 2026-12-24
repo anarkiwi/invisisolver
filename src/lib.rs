@@ -18,6 +18,7 @@ mod oracle;
 mod policy;
 pub mod probe;
 mod provenance;
+mod puzzles;
 mod quotient;
 mod relations;
 mod score;
@@ -923,6 +924,11 @@ pub fn cli() -> Result<()> {
 }
 
 fn solver_cli(args: &[String]) -> Result<()> {
+    if let [file, flag, rest @ ..] = args
+        && flag == "--puzzles"
+    {
+        return puzzles::run(&fs::read(file)?, rest);
+    }
     if let [file, flag, rest @ ..] = args
         && matches!(
             flag.as_str(),

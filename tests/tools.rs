@@ -868,3 +868,34 @@ fn reordered_excursions() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+#[ignore = "requires fixtures"]
+fn unordered_puzzles() -> Result<()> {
+    let fixture = "tests/puzzles/planetfall.json";
+    let solve = |file: &str| -> Result<Value> {
+        Ok(serde_json::from_str(&cli(
+            "planetfall",
+            &["--puzzles", file, "milestones", "5000", "512", "1"],
+        )?)?)
+    };
+    let row = solve(fixture)?;
+    let goals = row["achieved"].as_array().unwrap();
+    for milestone in ["pod", "webbing", "landed", "supplies", "surface"] {
+        assert!(goals.contains(&json!(milestone)));
+    }
+    assert!(!row["terminal"].as_bool().unwrap());
+    assert!(row["probes"].as_u64().unwrap() <= 5000);
+    let mut task: Value = serde_json::from_str(&fs::read_to_string(fixture)?)?;
+    let file = tempfile::NamedTempFile::new()?;
+    let path = file.path().to_str().unwrap();
+    task["goals"]["wrong"] = json!([{"parent":[0,1]}]);
+    fs::write(path, task.to_string())?;
+    assert!(solve(path).is_err());
+    task["goals"].as_object_mut().unwrap().remove("wrong");
+    task["commands"] = json!(["wait"]);
+    fs::write(path, task.to_string())?;
+    assert!(solve(path).is_err());
+    assert!(solve("tests/puzzles/zork1.json").is_err());
+    Ok(())
+}

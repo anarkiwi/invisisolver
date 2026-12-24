@@ -1,0 +1,73 @@
+# Fresh puzzle search
+
+The [five fixtures](../tests/puzzles) supply unordered state predicates, relevant object IDs, the story digest, an actor-mode switch and a terminal instruction. Each story has twelve milestones selected by hand from early, intermediate and late states along a known win. They are useful signs of progress and may include optional actions. Neither their count nor their difficulty measures the fraction of a game solved.
+
+## Run a search
+
+Build the release solver and install the pinned stories. The [native search](../src/puzzles.rs) starts at the initial prompt. It accepts no prefixes, operation blocks, demonstrated transitions or order edges. It does not open a walkthrough. Keep generated paths and ledgers private.
+
+```sh
+umask 077
+target/release/invisisolver target/planetfall.z3 --puzzles \
+  tests/puzzles/planetfall.json milestones 20000 512 1 >target/puzzle.json
+jq '{achieved,reached,unseen_atoms,terminal,probes,errors,commands}' target/puzzle.json
+```
+
+Each goal is a conjunction of exact `parent [object, destination]`, `attribute [object, bit, boolean]` and `global [slot, value]` tests. A destination of zero means detached. Every atom in a goal must hold at the same input prompt. Once achieved, a milestone stays credited along that path even when the object is later consumed. The task supports up to 64 milestones. A terminal PC hit is provisional until the independent interpreter confirms the ending and score or rank.
+
+Both modes generate commands from live object scope, grammar and direction properties, using the robot generator for Suspended. They also offer waiting and leaving a containing object. A wait chain can continue through prompts without novel object facts. A non-novel wait only expands to another wait. Each VM attempt costs one probe, including failed speculative commands. Set `INVISISOLVER_TRACE=1` for paths, options and VM errors.
+
+* `flat` expands breadth first using a shared width-one novelty table. Goals are scored after each probe.
+* `milestones` prioritizes the number of distinct milestones already reached, then the number of currently matching atoms in unfinished goals, then shorter paths. Novelty is partitioned by the achieved set. Wait transitions get a separate partition per room, so observing an event elsewhere cannot suppress the same event at an exit.
+
+`achieved` belongs to one returned path. `reached` is the union across branches with individual witnesses. `unseen_atoms` lists zero-based positions in each conjunction never observed at successor prompts. An empty list on an unreached goal signals a failure to establish the atoms together. Pruning and a finite budget can miss feasible plans.
+
+## Evaluate
+
+Use the [Stoneburner environment](stoneburner.md). The optional calibration command requires the [guided](guided.md) and [Planetfall](planetfall.md) fixtures. It checks the supplied goals against independent winning replays. It sends no data to the autonomous run. The comparison can run without any walkthrough files.
+
+```sh
+python -m tools.puzzle_study target/reference-check --calibrate >target/calibration.json
+python -m tools.puzzle_study target/puzzle-study >target/puzzle-study.json
+jq '.arms, .milestones["planetfall-1"] | del(.witnesses)' target/puzzle-study.json
+```
+
+The [scorer](../tools/puzzle_study.py) reconstructs fields from a fresh IR replay of every credited witness. It verifies that all members of a conjunction hold together and that every branch in the reported union is accounted for. Only full endings require dfrotz confirmation. The study freezes the binary, interpreter, story bytes, task definitions, scoring code, seeds and search bounds. It protects wins, single-path milestones, union coverage and probes. Winning path lengths are compared only on paired wins.
+
+## Development panel
+
+Each run starts from boot at seeds 1, 2, 3 and 42 with a maximum path length of 512 inputs. The fixed-budget comparison permits 20,000 probes per search. A second comparison gives each milestone run exactly the probe allowance its flat counterpart actually spent. The cap is determined by work alone. No commands or discovered states pass between arms.
+
+```sh
+python -m tools.puzzle_study target/puzzle-matched --match-work >target/puzzle-matched.json
+jq '.milestones["zork2-1"] | {first,missing,unseen_atoms}' target/puzzle-study.json
+```
+
+The guided calibration met all 240 milestone checks. The following examples use the first reference milestone missing from all branches of each seed 1 fixed-budget search. This is an offline comparison. The reference order need not be necessary.
+
+| Story | First missing reference milestone | What to investigate |
+| --- | --- | --- |
+| Planetfall | Ladder held by the player | Navigation, lock state and carrying capacity after reaching the flask |
+| Suspended | Ramp left at Hallway Junction | Placement and coordinated travel after Sensa acquires the tools |
+| Zork I | Troll removed | Weapon access and combat outcomes after opening the trapdoor |
+| Zork II | Gazebo supplies held together | Each requested possession appeared separately. Inspect why the frontier lost their conjunction. |
+| Zork III | Amulet held by the player | Repeated attempts and underwater timing |
+
+A missing predicate establishes a bounded miss. It cannot distinguish an absent command from a pruned predecessor without further intervention.
+
+### Results
+
+The counts below sum milestones on the best single path for each of four seeds. Each story contributes 48 possible checks.
+
+| Game | Flat | Milestones at matched work | Milestones at fixed budget |
+| --- | ---: | ---: | ---: |
+| Planetfall | 0 | 20 | 24 |
+| Suspended | 4 | 8 | 8 |
+| Zork I | 12 | 24 | 24 |
+| Zork II | 8 | 15 | 15 |
+| Zork III | 8 | 13 | 13 |
+| Total | 32 | 80 | 84 |
+
+Neither policy reached a winning ending. The milestone policy improved single-path counts in every case. At 255,966 probes per arm, coverage across branches rose from 49 to 80. Stoneburner blocked the candidate because Zork III seed 1 lost the key on a separate branch. The best single path there gained the torch alongside the lamp and bread. The fixed-budget run spent 400,000 probes and also incurred work losses on 16 cases where flat search exhausted its queue early.
+
+Zork III speculative actions produced VM errors, including attempts to store outside dynamic memory. The flat search counted 339 failed probes, the matched milestone run 716 and the fixed milestone run 731. These probes consumed budget and contributed no successor. No other story reported probe errors. The comparison remains experimental.

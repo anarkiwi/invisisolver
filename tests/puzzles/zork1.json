@@ -1,0 +1,19 @@
+{
+  "story_sha256": "37084966477dff679282de42974b2077156b1bd68fad92a65d4ea94d8eb64d79",
+  "terminal_pc": 43093,
+  "actors": false,
+  "goals": {
+    "trapdoor": [{"attribute": [240, 11, true]}],
+    "coffin": [{"parent": [179, 197]}],
+    "egg": [{"parent": [105, 44]}],
+    "garlic": [{"parent": [217, 44]}],
+    "ghosts": [{"parent": [211, 0]}],
+    "lamp": [{"parent": [146, 44]}, {"attribute": [146, 19, true]}],
+    "rope": [{"parent": [58, 44]}],
+    "skull": [{"parent": [140, 197]}],
+    "thief": [{"parent": [164, 0]}],
+    "treasures": [{"parent": [92, 197]}, {"parent": [105, 197]}, {"parent": [229, 197]}],
+    "troll": [{"parent": [150, 0]}],
+    "window": [{"attribute": [243, 11, true]}]
+  }
+}

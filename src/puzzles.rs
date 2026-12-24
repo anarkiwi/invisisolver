@@ -1,0 +1,348 @@
+//! Fresh-start search over unordered, potentially transient conjunctions.
+use crate::{
+    Generator, Goal, Novelty, Outcome, State, World, advance, entry, frotz, machine, parent, play,
+};
+use anyhow::{Result, bail, ensure};
+use serde::Deserialize;
+use serde_json::json;
+use sha2::{Digest, Sha256};
+use std::{
+    cmp::Reverse,
+    collections::{BTreeMap, BinaryHeap, HashMap, HashSet},
+    fs,
+    time::Instant,
+};
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Fact {
+    Parent(u8, u8),
+    Attribute(u8, u8, bool),
+    Global(u8, u16),
+}
+
+impl Fact {
+    fn valid(&self, count: usize) -> bool {
+        let object = |id: u8| id > 0 && usize::from(id) <= count;
+        match *self {
+            Self::Parent(id, to) => object(id) && (to == 0 || object(to)),
+            Self::Attribute(id, bit, _) => object(id) && bit < 32,
+            Self::Global(slot, _) => slot < 240,
+        }
+    }
+
+    fn holds(&self, m: &[u8]) -> bool {
+        match *self {
+            Self::Parent(id, to) => parent(m, id) == to,
+            Self::Attribute(id, bit, set) => {
+                (m[entry(m, id) + usize::from(bit / 8)] & (128 >> (bit % 8)) != 0) == set
+            }
+            Self::Global(slot, value) => {
+                let at = usize::from(u16::from_be_bytes([m[12], m[13]])) + 2 * usize::from(slot);
+                m[at..at + 2] == value.to_be_bytes()
+            }
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Task {
+    story_sha256: String,
+    actors: bool,
+    terminal_pc: usize,
+    goals: BTreeMap<String, Vec<Fact>>,
+}
+
+impl Task {
+    fn evaluate(&self, mem: &[u8], mut mask: u64) -> (u64, usize) {
+        let mut partial = 0;
+        for (i, group) in self.goals.values().enumerate() {
+            if mask & (1 << i) != 0 {
+                continue;
+            }
+            let count = group.iter().filter(|f| f.holds(mem)).count();
+            if count == group.len() {
+                mask |= 1 << i;
+            } else {
+                partial += count;
+            }
+        }
+        (mask, partial)
+    }
+
+    fn names(&self, mask: u64) -> Vec<&String> {
+        self.goals
+            .keys()
+            .enumerate()
+            .filter_map(|(i, k)| (mask & (1 << i) != 0).then_some(k))
+            .collect()
+    }
+}
+
+struct Step {
+    previous: usize,
+    command: String,
+    mask: u64,
+    depth: usize,
+}
+
+fn path(steps: &[Step], mut i: usize) -> Vec<&str> {
+    let mut commands = Vec::new();
+    while i != 0 {
+        commands.push(steps[i].command.as_str());
+        i = steps[i].previous;
+    }
+    commands.reverse();
+    commands
+}
+
+#[derive(Default)]
+struct Frontier {
+    queue: BinaryHeap<(u32, usize, Reverse<usize>, Reverse<usize>)>,
+    live: HashMap<usize, (State, bool)>,
+    novelty: HashMap<(u64, u16), Novelty>,
+    waits: HashSet<(u64, u16)>,
+}
+
+impl Frontier {
+    fn push(
+        &mut self,
+        i: usize,
+        step: &Step,
+        state: State,
+        wait_only: bool,
+        priority: (u32, usize),
+    ) {
+        self.queue
+            .push((priority.0, priority.1, Reverse(step.depth), Reverse(i)));
+        self.live.insert(i, (state, wait_only));
+    }
+}
+
+fn actions(generator: &Generator, state: &State) -> Vec<String> {
+    let mut commands = generator.commands(state);
+    if let (Some(grammar), Some(actor)) = (&generator.grammar, generator.expedition) {
+        let mem = &state.memory;
+        let container = parent(mem, actor);
+        if container != 0
+            && let Some(noun) = grammar.noun(mem, container)
+        {
+            commands.push(format!("get out of {noun}"));
+        }
+    }
+    commands
+}
+
+pub(crate) fn run(story: &[u8], args: &[String]) -> Result<()> {
+    let [file, mode, limit, depth, seed] = args else {
+        bail!("--puzzles FILE flat|milestones PROBES DEPTH SEED")
+    };
+    let budget = limit.parse::<usize>()?;
+    let depth = depth.parse::<usize>()?;
+    let seed = seed.parse::<u32>()?;
+    let task: Task = serde_json::from_slice(&fs::read(file)?)?;
+    let count = World::read(story)?.objects.len() / 9;
+    ensure!(
+        matches!(mode.as_str(), "flat" | "milestones") && seed > 0 && budget > 0 && depth > 0,
+        "invalid search bounds or policy"
+    );
+    ensure!(
+        task.story_sha256 == format!("{:x}", Sha256::digest(story))
+            && task.terminal_pc < story.len(),
+        "wrong story or terminal"
+    );
+    ensure!(
+        (1..=64).contains(&task.goals.len())
+            && task
+                .goals
+                .values()
+                .all(|g| !g.is_empty() && g.iter().all(|f| f.valid(count))),
+        "invalid goal set"
+    );
+    let guided = mode == "milestones";
+    let mut vm = machine(story, seed);
+    frotz::configure(&mut vm, seed);
+    let generator = Generator::from_story(
+        story,
+        &vm,
+        Some(if task.actors { "--actors" } else { "--explore" }),
+    )?;
+    let goal = Goal::Pc(task.terminal_pc);
+    let Outcome::Next(root) = advance(&mut vm, &goal, false)? else {
+        bail!("missing initial prompt")
+    };
+    let initial = World::read(&root.memory)?;
+    ensure!(
+        task.evaluate(&root.memory, 0).0 == 0,
+        "goal already true at boot"
+    );
+    let mut steps = vec![Step {
+        previous: 0,
+        command: String::new(),
+        mask: 0,
+        depth: 0,
+    }];
+    let mut frontier = Frontier::default();
+
+    frontier
+        .novelty
+        .entry((0, 0))
+        .or_insert_with(|| Novelty::new(false))
+        .admit(&initial, &initial);
+    if guided {
+        frontier
+            .novelty
+            .entry((0, initial.room))
+            .or_insert_with(|| Novelty::new(false))
+            .admit(&initial, &initial);
+    }
+    frontier.push(0, &steps[0], root.clone(), false, (0, 0));
+    let mut best = 0;
+    let mut found = 0;
+    let mut witnesses = Vec::new();
+    let mut probes = 0usize;
+    let mut errors = 0;
+    let mut atoms = task
+        .goals
+        .values()
+        .map(|g| vec![false; g.len()])
+        .collect::<Vec<_>>();
+    let mut won = false;
+    let trace = std::env::var_os("INVISISOLVER_TRACE").is_some();
+    let start = Instant::now();
+    'search: while let Some((_, _, _, Reverse(index))) = frontier.queue.pop() {
+        let (state, waiting) = frontier.live.remove(&index).unwrap();
+        let previous = steps[index].mask;
+        let level = steps[index].depth + 1;
+        let mut options = if waiting {
+            vec![]
+        } else {
+            actions(&generator, &state)
+        };
+        if steps[index].command == "wait"
+            || frontier.waits.insert((
+                if guided { previous } else { 0 },
+                World::read(&state.memory)?.room,
+            ))
+        {
+            options.push("wait".into());
+        }
+        if trace && !waiting {
+            eprintln!(
+                "expand room={} path={:?} options={options:?}",
+                World::read(&state.memory)?.room,
+                path(&steps, index)
+            );
+        }
+        for command in options {
+            if probes == budget {
+                break 'search;
+            }
+            probes += 1;
+            if probes.is_power_of_two() || probes == budget {
+                eprintln!(
+                    "probes={probes}/{budget} achieved={} {:.0} probes/s",
+                    steps[best].mask.count_ones(),
+                    probes as f64 / start.elapsed().as_secs_f64()
+                );
+            }
+            let next = match play(&mut vm, &state, &command, &goal, false) {
+                Ok(Outcome::Next(next)) => next,
+                Ok(Outcome::Hit) => {
+                    best = steps.len();
+                    steps.push(Step {
+                        previous: index,
+                        command,
+                        mask: previous,
+                        depth: level,
+                    });
+                    won = true;
+                    break 'search;
+                }
+                Ok(Outcome::End) => continue,
+                Err(error) => {
+                    if trace {
+                        eprintln!("error {command}: {error}");
+                    }
+                    errors += 1;
+                    continue;
+                }
+            };
+            for (group, observed) in task.goals.values().zip(&mut atoms) {
+                for (fact, hit) in group.iter().zip(observed) {
+                    *hit = *hit || fact.holds(&next.memory);
+                }
+            }
+            let (mask, partial) = task.evaluate(&next.memory, previous);
+            let history = if guided { mask } else { 0 };
+            let world = World::read(&next.memory)?;
+            let novel = frontier
+                .novelty
+                .entry((
+                    history,
+                    if guided && command == "wait" {
+                        world.room
+                    } else {
+                        0
+                    },
+                ))
+                .or_insert_with(|| Novelty::new(false))
+                .admit(&initial, &world);
+            let wait_only = !novel && command == "wait";
+            let keep = (novel || wait_only) && level < depth;
+            let better = mask.count_ones() > steps[best].mask.count_ones()
+                || (mask.count_ones() == steps[best].mask.count_ones()
+                    && level < steps[best].depth);
+            if !keep && !better && mask & !found == 0 {
+                continue;
+            }
+            let id = steps.len();
+            steps.push(Step {
+                previous: index,
+                command,
+                mask,
+                depth: level,
+            });
+            if mask & !found != 0 {
+                witnesses.push(id);
+                found |= mask;
+            }
+            if better {
+                best = id;
+            }
+            if keep {
+                frontier.push(
+                    id,
+                    &steps[id],
+                    next,
+                    wait_only,
+                    (history.count_ones(), if guided { partial } else { 0 }),
+                );
+            }
+        }
+    }
+    let absent = task
+        .goals
+        .keys()
+        .zip(atoms)
+        .map(|(name, seen)| {
+            (
+                name,
+                seen.iter()
+                    .enumerate()
+                    .filter_map(|(i, &hit)| (!hit).then_some(i))
+                    .collect::<Vec<_>>(),
+            )
+        })
+        .collect::<BTreeMap<_, _>>();
+    let witnesses = witnesses
+        .into_iter()
+        .map(|i| json!({"achieved":task.names(steps[i].mask),"commands":path(&steps,i)}))
+        .collect::<Vec<_>>();
+    println!(
+        "{}",
+        json!({"story_sha256":task.story_sha256,"seed":seed,"policy":mode,"terminal":won,"probes":probes,"errors":errors,"retained":steps.len(),"achieved":task.names(steps[best].mask),"commands":path(&steps,best),"reached":task.names(found),"witnesses":witnesses,"unseen_atoms":absent})
+    );
+    Ok(())
+}

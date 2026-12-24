@@ -1,0 +1,19 @@
+{
+  "story_sha256": "e499cef6be2af274937591bf05ba275f4b383fb35ee8f0e1e9f47b940275d655",
+  "terminal_pc": 48140,
+  "actors": true,
+  "goals": {
+    "camera": [{"parent": [52, 146]}],
+    "chips": [{"parent": [69, 155]}, {"parent": [70, 155]}],
+    "fuse": [{"parent": [10, 158]}],
+    "handoff": [{"parent": [63, 155]}, {"parent": [76, 155]}],
+    "junction": [{"parent": [64, 123]}],
+    "machine": [{"parent": [10, 13]}, {"parent": [28, 13]}],
+    "orange": [{"parent": [11, 45]}, {"parent": [42, 144]}],
+    "ramp": [{"parent": [64, 152]}],
+    "red": [{"parent": [59, 50]}, {"parent": [51, 152]}],
+    "sockets": [{"parent": [70, 74]}, {"parent": [69, 72]}],
+    "tools": [{"parent": [63, 152]}, {"parent": [76, 152]}],
+    "wire": [{"parent": [11, 155]}]
+  }
+}

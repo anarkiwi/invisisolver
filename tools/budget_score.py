@@ -225,8 +225,10 @@ def plan_for(args, sources=None, extra=()):
     return plan
 
 
-def score_pair(out, plan, evaluate):
+def score_pair(out, plan, evaluate, *, cases=None, metrics=None):
     """Record paired measurements once and reopen matching completed evidence."""
+    cases = GAMES if cases is None else cases
+    metrics = METRICS if metrics is None else metrics
     out.mkdir(mode=0o700, exist_ok=True)
     path = out / "plan.json"
     if path.exists() and path.read_bytes() != encode(plan):
@@ -239,7 +241,7 @@ def score_pair(out, plan, evaluate):
             before, after = [
                 {
                     game: evaluate(game, policy)
-                    for game in tqdm(GAMES, desc=policy, unit="game")
+                    for game in tqdm(cases, desc=policy, unit="case")
                 }
                 for policy in plan["policies"]
             ]
@@ -249,7 +251,7 @@ def score_pair(out, plan, evaluate):
                 plan,
                 base,
                 arm,
-                pair_rows(before, after, METRICS),
+                pair_rows(before, after, metrics),
                 [
                     {
                         "key": "replay",
@@ -258,7 +260,7 @@ def score_pair(out, plan, evaluate):
                     }
                 ],
                 {"before": before, "after": after},
-                witnesses=native_witnesses(GAMES, METRICS),
+                witnesses=native_witnesses(cases, metrics),
             )
             ledger.ingest(out / arm, token=lease["token"])
         result = ledger.show(study)

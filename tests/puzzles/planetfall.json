@@ -1,0 +1,19 @@
+{
+  "story_sha256": "94add8ed336846aad0130cd3db08a83f6e38f0a2180412b25432b6cfb8ccf80e",
+  "terminal_pc": 78302,
+  "actors": false,
+  "goals": {
+    "board": [{"parent": [46, 52]}],
+    "communications": [{"global": [117, 1]}],
+    "course": [{"global": [55, 1]}],
+    "defense": [{"global": [59, 1]}],
+    "flask": [{"parent": [53, 52]}],
+    "ladder": [{"parent": [104, 52]}],
+    "landed": [{"global": [216, 15]}],
+    "pod": [{"parent": [52, 167]}],
+    "speck": [{"global": [153, 1]}],
+    "supplies": [{"parent": [214, 52]}, {"parent": [150, 52]}],
+    "surface": [{"parent": [52, 21]}],
+    "webbing": [{"parent": [52, 230]}]
+  }
+}
