@@ -12,12 +12,16 @@ COPY vm/ vm/
 COPY Cargo.toml Cargo.lock ./
 RUN mkdir src && touch src/main.rs && cargo fetch --locked
 
-FROM dependencies AS rust-test
+FROM dependencies AS source
 COPY tests/ tests/
 RUN tests/fixtures.sh
 COPY src/ src/
+
+FROM source AS rust-test
 RUN cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings
 RUN cargo llvm-cov --release --locked --ignore-filename-regex '/\.deps/' --fail-under-lines 85.01 -- --include-ignored
+
+FROM source AS binary
 RUN cargo run --release --locked -- target/zork1.z3 "The Troll Room" 11 1 --iw --zil --deps
 
 FROM python:3.15-slim-bookworm AS study-dependencies
@@ -30,8 +34,8 @@ ENV OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2
 COPY pyproject.toml ./
 COPY tools/ tools/
 RUN black --check tools && pylint tools && pysayme check --behaviour
-COPY --from=rust-test /solver/target/release/invisisolver target/release/
-COPY --from=rust-test /solver/target/*.z3 target/
+COPY --from=binary /solver/target/release/invisisolver target/release/
+COPY --from=binary /solver/target/*.z3 target/
 COPY tests/study*.json tests/infocom.* tests/zil.toml tests/
 COPY tests/oracles/ tests/oracles/
 COPY tests/relations/ tests/relations/
