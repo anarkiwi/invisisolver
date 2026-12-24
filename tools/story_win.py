@@ -8,6 +8,7 @@ from pathlib import Path
 import subprocess
 
 import networkx as nx
+from tqdm import tqdm
 
 from tools import (
     finite_plan,
@@ -174,19 +175,112 @@ def requirements(goal):
     yield from goal["guards"]
 
 
-def verify_prefix(args, initial, commands, tests):
-    """Check custody at the last prompt and visits over the entire replay."""
+def observed(args, initial, commands):
+    """Reconstruct prompt fields and persistent visits from boot."""
     try:
         turns = panel.replay_trace(args.solver, args.story, args.seed, commands)
     except (ValueError, subprocess.CalledProcessError):
-        return "invalid prompt history"
+        return None
     state = initial.copy()
     for turn in turns:
         state.update((key, value) for key, _, value in model.deltas(turn))
         state[f"@visited:{state[location_ir.HERE]}"] = 1
+    return state
+
+
+def verify_prefix(args, initial, commands, tests):
+    """Check custody at the last prompt and visits over the entire replay."""
+    state = observed(args, initial, commands)
+    if state is None:
+        return "invalid prompt history"
     if not finite_plan.satisfies(finite_plan.normalize(tests), state):
         return "final guard mismatch"
     return "verified"
+
+
+def milestones(table, goal):
+    """Include guards on the final crossing even when the output has no tests."""
+    tests = list(requirements(goal))
+    for arc in table.arcs:
+        if arc.target == goal["room"] and arc.source != arc.target:
+            for test in arc.rule.get("guards", ()):
+                if test not in tests and not finite_plan.satisfies(
+                    finite_plan.normalize([test]), table.initial
+                ):
+                    tests.append(test)
+    return tests
+
+
+def compose(args, table, goal, tests):
+    """Branch on outstanding predicates and replan from each verified prompt."""
+    predicates = [finite_plan.normalize([test]) for test in tests]
+
+    def held(state):
+        return frozenset(
+            i for i, test in enumerate(predicates) if finite_plan.satisfies(test, state)
+        )
+
+    seen = set()
+
+    def choices(current, room, history):
+        achieved = held(current.initial)
+        for index, test in enumerate(tests):
+            if index in achieved:
+                continue
+            plan = current.solve(room, None, [test], args.limit)
+            commands = (
+                story_effects.execute_plan(args, current, plan, history)
+                if "path" in plan
+                else None
+            )
+            if not commands or tuple(commands) in seen:
+                yield None
+                continue
+            seen.add(tuple(commands))
+            state = observed(args, table.initial, commands)
+            reached = held(state) if state is not None else frozenset()
+            if not achieved < reached:
+                yield None
+                continue
+            yield state, commands, reached
+
+    return explore(args, table, goal, tests, choices)
+
+
+def replan(table, state, room):
+    """Restore pruned producers when a prompt escapes the boot relaxation."""
+    if all(state[key] in domain for key, domain in table.domains.items()):
+        return table.estimate.resume(table, state, room)
+    compiler = table.compiler
+    arcs = [arc for arc in table.arcs if arc.source]
+    resumed = location_plan.Table(arcs, state, compiler.rooms, compiler.boundaries)
+    resumed.compiler = compiler
+    resumed.supplies = table.supplies
+    return resumed
+
+
+def explore(args, table, goal, tests, choices):
+    """Bound the number of subgoal queries across the entire depth-first search."""
+    stack = [choices(table, 0, [])]
+    for _ in tqdm(
+        range(args.limit), desc="puzzle branches", unit="query", disable=None
+    ):
+        while stack and (branch := next(stack[-1], False)) is False:
+            stack.pop()
+        if not stack:
+            break
+        if branch is None:
+            continue
+        state, commands, reached = branch
+        place = state[location_ir.HERE]
+        resumed = replan(table, state, place)
+        result = witness(args, resumed, goal, place, commands)
+        if result.get("solved"):
+            return dict(
+                result, prefix=commands, achieved=[tests[i] for i in sorted(reached)]
+            )
+        stack.append(choices(resumed, place, commands))
+    return {}
 
 
 def checkpoints(args, table, goal, possible):
@@ -318,6 +412,16 @@ def search(args, compiler, arcs, goal):
         else:
             result["unreachable"].append(test)
     result.update(subgoals(args, table, goal, possible))
+    if not result.get("solved"):
+        if solution := compose(args, table, goal, milestones(table, goal)):
+            result.pop("failed", None)
+            result.pop("candidate", None)
+            result["unreachable"] = [
+                test
+                for test in result["unreachable"]
+                if test not in solution["achieved"]
+            ]
+            result.update(solution)
     return result
 
 

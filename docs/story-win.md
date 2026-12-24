@@ -39,6 +39,29 @@ It uses simultaneous action guards and shortest travel through required
 producers to bound the cost of reaching a partial plan. Timed transitions
 are checked against the interpreter at the prompt where they complete.
 
+### Combining puzzle steps
+
+If the joint search and mechanism planners fail, the experimental fallback
+takes its subgoals from the ending requirements and the guards on entrances
+to the destination. This also works for a room description with no explicit
+requirements. It tries one unmet condition at a time and replays each distinct
+command prefix from boot. Each branch must preserve the conditions already
+satisfied and establish at least one more. The planner retries the ending
+after each advance and backtracks to try another order on failure.
+
+A replay can reveal a value missing from the initial reachability analysis.
+In that case the planner rebuilds the suffix search from the observed prompt
+with the compiled transitions, excluding boot. For example, arming a switch
+before releasing a latch can enable a crossing even if the model missed the
+latch update. Only a fresh replay with all requested markers confirms a win.
+
+`--limit` also bounds the total number of subgoal queries in this fallback.
+It tries one plan per condition at each prefix. Puzzles requiring temporary
+loss of a satisfied condition or a different plan for the same condition can
+still fail.
+
+### Repeated deliveries
+
 For a repeated delivery, the planner removes each possible acquisition and
 checks whether the destination remains reachable. This identifies access
 requirements that can be secured before carrying the payload. The planner
