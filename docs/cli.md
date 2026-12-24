@@ -26,7 +26,7 @@ invisisolver STORY --zork1 JERICHO_FILE [SEED] [--plan=FILE] [--show-plan]
 invisisolver STORY --zork2 JERICHO_FILE [SEED] [--plan=FILE] [--show-plan]
 invisisolver STORY --zork3 JERICHO_FILE [SEED] [--plan=FILE] [--show-plan]
 invisisolver STORY --victory ENDING [STATE_BUDGET]
-invisisolver STORY --ir [--handlers] [--routine=HEX ...] [--trace=FILE] [--seed=N] [--trace-only [--forks=FILE] [--prompt-bytes]|--paths|--equations|--stats|--explain=HEX|--dot]
+invisisolver STORY --ir [--handlers] [--routine=HEX ...] [--trace=FILE] [--seed=N] [--trace-only [--accesses] [--forks=FILE] [--prompt-bytes]|--paths|--equations|--stats|--explain=HEX|--dot]
 invisisolver STORY --analyze [--from=FILE] [--seeds=1,2,...] [--frotz] [COMMAND ...]
 invisisolver STORY GOAL DEPTH [SEED [--world[=FILE]|--world-globals|--iw|--iw1|--iw2|--graph|--strong] [--compact|--symbolic|--causal|--subgoals|--semantic|--temporal] [--states=N] [--from=FILE] [--facts=FILE] [--zil|--explore|--actors] [--prompt-words=ENDING] [--deps] [--frotz] [COMMAND ...]]
 ```

@@ -336,6 +336,7 @@ pub fn run(story: &[u8], args: &[String]) -> Result<()> {
     let mut path = None;
     let mut forks = None;
     let mut prompt_bytes = false;
+    let mut accesses = false;
     let mut seed = 1;
     let mut handlers = false;
     let mut view = View::Full;
@@ -363,6 +364,8 @@ pub fn run(story: &[u8], args: &[String]) -> Result<()> {
             roots.insert(usize::from_str_radix(hex.trim_start_matches("0x"), 16)?);
         } else if let Some(p) = arg.strip_prefix("--trace=") {
             ensure!(path.replace(p).is_none(), "one trace file");
+        } else if arg == "--accesses" {
+            accesses = true;
         } else if arg == "--prompt-bytes" {
             prompt_bytes = true;
         } else if let Some(p) = arg.strip_prefix("--forks=") {
@@ -378,6 +381,10 @@ pub fn run(story: &[u8], args: &[String]) -> Result<()> {
     ensure!(
         view != View::Dot || (!roots.is_empty() && !handlers && path.is_none()),
         "DOT requires explicit routines only"
+    );
+    ensure!(
+        !accesses || view == View::Trace,
+        "--accesses requires --trace-only"
     );
     ensure!(
         !prompt_bytes || view == View::Trace,
@@ -424,6 +431,7 @@ pub fn run(story: &[u8], args: &[String]) -> Result<()> {
             &commands,
             alternatives.as_deref(),
             prompt_bytes,
+            accesses,
         )?;
         report["trace"] = trace.report;
         if view == View::Trace {

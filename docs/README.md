@@ -10,6 +10,7 @@ Start with the [build and fixture setup](../README.md#build-and-run). Commands a
 | How do I win Planetfall from the walkthrough? | [Planetfall solver](planetfall.md) | Adaptive execution and independent replay |
 | How do I win Suspended or Zork I–III? | [Guided solvers](guided.md) | Robot scheduling, combat, timed puzzles and independent replay |
 | How much of each winning policy is hand-authored? | [Shared planning IR](plan-ir.md) | Editable plans, retained guide commands and paired verification |
+| Which puzzle orders can the VM disprove? | [Causal scheduling](causal-order.md) | Guard ablation, adjacent swaps and replay work |
 | Can one scheduler execute all three assisted models? | [Full-game IR panel](ir-panel.md) | Independent dfrotz endings, scores and ranks |
 | How much VM work can be reused? | [Regression benchmark](regression.md#vm-reuse-and-search-budgets) | Paired timings, transition counts and cache sizing |
 | Can the solver derive the next timer event? | [Equality saturation](saturation.md) | Word equations, countdown summaries and verified event transitions |

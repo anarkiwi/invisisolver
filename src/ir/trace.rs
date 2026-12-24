@@ -425,12 +425,31 @@ impl Recorder {
     }
 }
 
+fn footprint(dynamic: usize, events: &[(bool, usize, usize)]) -> Value {
+    let mut flags = vec![0u8; dynamic];
+    let mut inputs = Vec::new();
+    let mut writes = Vec::new();
+    for &(write, start, len) in events {
+        for (at, flag) in flags.iter_mut().enumerate().skip(start).take(len) {
+            if write && *flag != 2 {
+                writes.push(at);
+                *flag = 2;
+            } else if !write && *flag == 0 {
+                inputs.push(at);
+                *flag = 1;
+            }
+        }
+    }
+    json!({"inputs":inputs,"writes":writes})
+}
+
 pub(super) fn collect(
     story: &[u8],
     seed: u32,
     commands: &[String],
     forks: Option<&[String]>,
     prompt_bytes: bool,
+    accesses: bool,
 ) -> Result<Trace> {
     ensure!(story.len() >= 64 && story[0] == 3, "expected V3 story");
     let new_vm = || {
@@ -463,7 +482,14 @@ pub(super) fn collect(
             let prompt = recorder.record(fork, turn, Some(&alts[turn - 1]), dynamic)?;
             recorder.turns[turn - 1]["prompt"] = json!(prompt);
         }
+        if accesses {
+            vm.start_trace();
+        }
         let prompt = main.record(&mut vm, turn, command, dynamic)?;
+        if accesses {
+            let (_, events) = vm.finish_trace();
+            main.turns[turn]["accesses"] = footprint(dynamic, &events);
+        }
         ensure!(
             turn == commands.len() || prompt,
             "story ended at turn {turn}"
@@ -537,7 +563,7 @@ mod tests {
         commands.extend(vec!["wait".to_string(); 7]);
         commands.extend(["w".to_string(), "get into webbing".to_string()]);
         commands.extend(vec!["wait".to_string(); 9]);
-        let trace = collect(&story, 1, &commands, None, false)?;
+        let trace = collect(&story, 1, &commands, None, false, false)?;
         let report = &trace.report;
         assert_eq!(report["checks"]["mismatches"], json!([]));
         assert!(report["checks"]["verified"]["insert_obj"].as_u64().unwrap() > 0);
@@ -596,7 +622,7 @@ mod tests {
         story[helper..helper + 16].copy_from_slice(&[
             0, 0x0e, 102, 52, 0x99, 102, 0x0e, 102, 240, 0x0b, 102, 29, 0x0b, 102, 29, 0xb0,
         ]);
-        let trace = collect(&story, 1, &[], None, false)?;
+        let trace = collect(&story, 1, &[], None, false, false)?;
         let turn = &trace.report["turns"][0];
         assert_eq!(trace.report["checks"]["mismatches"], json!([]));
         let writes = turn["writes"].as_array().unwrap();
@@ -649,9 +675,9 @@ mod tests {
         let story = std::fs::read("target/planetfall.z3")?;
         let commands = vec!["wait".to_owned(); 8];
         let probes = vec!["get card".to_owned(); 8];
-        assert!(collect(&story, 1, &commands, Some(&probes[..7]), false).is_err());
-        let baseline = collect(&story, 1, &commands, None, false)?;
-        let mut paired = collect(&story, 1, &commands, Some(&probes), false)?;
+        assert!(collect(&story, 1, &commands, Some(&probes[..7]), false, false).is_err());
+        let baseline = collect(&story, 1, &commands, None, false, false)?;
+        let mut paired = collect(&story, 1, &commands, Some(&probes), false, false)?;
         let fields = paired.report.as_object_mut().unwrap();
         let checks = fields.remove("fork_checks").unwrap();
         assert_eq!(checks["mismatches"], json!([]));
@@ -666,11 +692,11 @@ mod tests {
     fn counter_expiry() -> Result<()> {
         let story = std::fs::read("target/counter.z3")?;
         let commands = vec!["wait".to_owned(); 9];
-        let trace = collect(&story, 1, &commands[..8], None, false)?;
+        let trace = collect(&story, 1, &commands[..8], None, false, false)?;
         let checks = &trace.report["checks"];
         assert_eq!(checks["verified"]["inc_chk"], 8);
         assert_eq!(checks["mismatches"], json!([]));
-        assert!(collect(&story, 1, &commands, None, false).is_err());
+        assert!(collect(&story, 1, &commands, None, false, false).is_err());
         Ok(())
     }
 }

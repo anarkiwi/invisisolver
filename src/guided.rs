@@ -283,8 +283,8 @@ pub fn run(story: &[u8], name: &str, args: &[String]) -> Result<()> {
         );
         extra["colors"] = json!(env.labels.get("COLOR"));
         extra["repairs"] = json!([117, 55, 59].map(|slot| g.global(slot) != 0));
-        extra["milestones"] = json!(env.milestones);
     }
+    extra["milestones"] = json!(env.milestones);
     eprintln!(
         "{name} seed {}, {} commands, {} probes, {:.1}/s",
         seed,

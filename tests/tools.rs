@@ -485,6 +485,20 @@ fn semantic_report() -> Result<()> {
         assert_eq!(compact[field], report[field]);
     }
     assert!(compact.get("functions").is_none());
+    let accessed: Value = serde_json::from_str(&cli(
+        "planetfall",
+        &["--ir", "--trace-only", &trace, "--accesses"],
+    )?)?;
+    let memory = fs::read("target/planetfall.z3")?;
+    let address = usize::from(u16::from_be_bytes([memory[12], memory[13]])) + 2 * 216;
+    for field in ["inputs", "writes"] {
+        assert!(
+            accessed["trace"]["turns"][22]["accesses"][field]
+                .as_array()
+                .unwrap()
+                .contains(&json!(address))
+        );
+    }
     assert!(cli("planetfall", &["--ir", "--trace-only"]).is_err());
     for other in ["--handlers", "--routine=7b24", "--stats"] {
         assert!(cli("planetfall", &["--ir", "--trace-only", &trace, other]).is_err());
@@ -821,6 +835,36 @@ fn editable_plan() -> Result<()> {
             .unwrap_err()
             .to_string()
             .contains("unbound missing")
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires fixtures"]
+fn reordered_excursions() -> Result<()> {
+    let guide = "target/ablation/zork1.jericho";
+    let mut plan: Value = serde_json::from_str(&cli("zork1", &["--zork1", guide, "--show-plan"])?)?;
+    let mut steps = plan["main"]
+        .as_array_mut()
+        .unwrap()
+        .drain(1..)
+        .collect::<Vec<_>>();
+    plan["main"] = json!([{"route":[0,12]},{"route":[21,24]},{"route":[12,21]}]);
+    plan["main"].as_array_mut().unwrap().append(&mut steps);
+    let file = tempfile::NamedTempFile::new()?;
+    fs::write(file.path(), plan.to_string())?;
+    let flag = format!("--plan={}", file.path().display());
+    let result: Value = serde_json::from_str(&cli("zork1", &["--zork1", guide, "51", &flag])?)?;
+    assert_eq!(result["score"], 350);
+    assert!(replay_win("zork1", "51", &result)?.contains("Inside the Barrow"));
+    let base: Value = serde_json::from_str(&cli("zork1", &["--zork1", guide, "51"])?)?;
+    assert_ne!(result["commands"], base["commands"]);
+    assert_eq!(
+        result["commands"].as_array().unwrap().len(),
+        base["commands"].as_array().unwrap().len()
+    );
+    assert!(
+        result["probes"].as_u64().unwrap() > result["commands"].as_array().unwrap().len() as u64
     );
     Ok(())
 }

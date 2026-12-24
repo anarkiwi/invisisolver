@@ -37,6 +37,8 @@ METRICS = {"solved": "max", "length": "min", "probes": "min", "identical": "max"
 
 def metrics(args):
     """Keep lexical identity as a diagnostic for object-equivalent plans."""
+    if getattr(args, "outcomes", False):
+        return {k: v for k, v in METRICS.items() if k != "identical"}
     if args.objects:
         return {
             "solved": "max",
@@ -66,7 +68,11 @@ def freeze(args, cases):
     }
     if args.objects:
         files.add(Path(panel.__file__))
+    arm = "routes"
     if args.plans:
+        audit = json.loads((args.plans / "audit.json").read_bytes())
+        if audit.get("experiment") in ("order", "relaxed"):
+            arm = audit["experiment"]
         files.update(args.plans / f"{game}.json" for game in ENDINGS)
         files.add(args.plans / "audit.json")
     hashes = {str(p): repair_study.digest(p) for p in files}
@@ -79,7 +85,7 @@ def freeze(args, cases):
         project="invisisolver",
         scope="development",
         budget=1,
-        policies=["guided", "routes"] if args.plans else ["rust", "ir"],
+        policies=["guided", arm] if args.plans else ["rust", "ir"],
         units=sorted(set(stories.values())),
         stories=stories,
         gates=["replay"],
@@ -284,7 +290,9 @@ def main(argv=None):
         "--solver", type=Path, default=Path("target/release/invisisolver")
     )
     parser.add_argument("--plans", type=Path)
-    parser.add_argument("--objects", action="store_true")
+    checks = parser.add_mutually_exclusive_group()
+    checks.add_argument("--objects", action="store_true")
+    checks.add_argument("--outcomes", action="store_true")
     parser.add_argument("--target", type=Path, default=Path("target"))
     parser.add_argument("--vm", type=Path, default=Path("/usr/games/dfrotz"))
     parser.add_argument("--seeds", type=int, default=100)
