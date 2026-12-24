@@ -20,6 +20,7 @@ All modes generate commands from live object scope, grammar and direction proper
 * `flat` expands breadth first using a shared width-one novelty table. Goals are scored after each probe.
 * `milestones` prioritizes the number of distinct milestones already reached, then the number of currently matching atoms in unfinished goals, then shorter paths. Novelty is partitioned by the achieved set. Wait transitions get a separate partition per room, so observing an event elsewhere cannot suppress the same event at an exit.
 * `subsets` uses the same ranking as `milestones`. It also admits the first occurrence of each nonempty set of currently true atoms within an unfinished conjunction, per achieved milestone set. It records only observed combinations. It does not combine observations from separate paths. States with the same subset can still differ in location, timing or other prerequisites.
+* `inferred` requires a [compiled task](#infer-acquisition-dependencies). It extends subset search with unscored prerequisites, story-derived grammar bindings and weight estimates.
 
 `achieved` belongs to one returned path. `reached` is the union across branches with individual witnesses. `unseen_atoms` lists zero-based positions in each conjunction never observed at successor prompts. An empty list on an unreached goal signals a failure to establish the atoms together. Pruning and a finite budget can miss feasible plans.
 
@@ -35,6 +36,48 @@ jq '.arms, .milestones["planetfall-1"] | del(.witnesses)' target/puzzle-study.js
 ```
 
 The [scorer](../tools/puzzle_study.py) reconstructs fields from a fresh IR replay of every credited witness. It verifies that all members of a conjunction hold together and that every branch in the reported union is accounted for. Only full endings require dfrotz confirmation. The study freezes the binary, interpreter, story bytes, task definitions, scoring code, seeds and search bounds. It protects wins, single-path milestones, union coverage and probes. Winning path lengths are compared only on paired wins.
+
+## Infer acquisition dependencies
+
+[The compiler](../tools/puzzle_ir.py) takes a V3 story and the existing
+unordered task. It uses the lifted dispatch graph and object callbacks.
+It does not read a solution, ZIL source, trace or recording.
+
+```sh
+umask 077
+mkdir -p target/inferred-tasks
+for story in planetfall suspended zork1 zork2 zork3; do
+    python -m tools.puzzle_ir "target/$story.z3" "tests/puzzles/$story.json" \
+        >"target/inferred-tasks/$story.json" || exit 1
+done
+target/release/invisisolver target/planetfall.z3 --puzzles \
+    target/inferred-tasks/planetfall.json inferred 40000 512 1
+python -m tools.puzzle_study target/inferred-study --tasks target/inferred-tasks \
+    --inferred --match-work --probes 40000 >target/inferred-study.json
+```
+
+For a possession goal, the compiler looks for a door leading to the
+object's starting room. It follows a flag required to open the door to
+an object whose acquisition sets that flag. Positive parser tests on
+that object's attribute writers suggest a key. A callback transferring
+the key to the actor supplies the tool, action numbers and indirect
+objects. At runtime the grammar supplies verbs and prepositions for
+these actions when both objects are in scope. The planner credits
+support possessions in its search history only. Scoring and independent
+replay still use the original goals. The combined history has 64 bits.
+
+The compiler recognizes an acquisition helper comparing a sum of two
+recursive weight calls with a global limit. It extracts the weight property
+and the attribute that excludes children from the sum. When the target
+lies in the current room, the planner retains improvements in excess
+weight and prefers smaller deficits at equal history counts. It chooses
+drops through ordinary action generation. The VM decides whether a
+pickup succeeds.
+
+These patterns produce candidate dependencies. A door can have a bypass,
+a handler can have unrelated branches, and other games can implement
+capacity differently. Unsupported chains leave the policy equivalent
+to `subsets` when no hints are emitted.
 
 ## Development panel
 
@@ -169,3 +212,41 @@ This is a seed-specific assisted witness. The controls establish a missing
 action and concrete pruning decisions. Added goals change both ranking and
 novelty, so these runs cannot establish that every hint is necessary.
 The shipped generator and fixtures are unchanged.
+
+### Story-derived ladder experiment
+
+The experiment tests whether static IR analysis can replace the manually
+supplied magnet, key, padlock, placement and unloading hints above. It
+keeps the original ladder possession goal. The compiler recovered two
+binary action IDs with two possible indirect objects. It also identified
+the recursive weight property, the exclusion attribute for carried items
+and the global limit. No drop list or command sequence enters the task.
+
+In a seed 1 ablation with 40,000 probes and depth 512, the planner reached
+the following points from boot.
+
+| Inference enabled | Observed result |
+| --- | --- |
+| All features | Ladder acquired at probe 23,624 |
+| Without support possessions | No expansion at the crevice carrying the magnet |
+| Without grammar bindings | Reached the crevice with the magnet but missed the key |
+| Without weight inference | Attempted ladder pickup at probe 26,652 without acquiring it |
+
+Independent dfrotz replay confirmed the 61-command acquisition path.
+The solver used a waving action and chose five drops, keeping the key
+and padlock. Removing the ladder goal from the task eliminated the
+inferred dependencies.
+
+At 40,000 probes per case across the five stories and four seeds,
+Stoneburner nominated the experimental policy with no measured losses.
+Both arms spent 800,000 probes. Single-path checks rose from 95 to 97
+and union coverage from 97 to 99. Neither arm won a game. Both recorded
+1,101 failed VM probes. Both protected literal suites retained their
+results against 7b1f3e6. The compiler emitted no hints for the other
+four stories, so this study establishes no transfer to another game.
+
+Planetfall seeds 1 and 3 acquired the ladder. Seeds 2 and 42 admitted
+the door-opening successor but never attempted pickup within the panel
+budget. Separate follow-up runs at 80,000 probes each acquired it on
+both remaining seeds. Fresh dfrotz replays confirmed possession on
+all four routes. The follow-ups are outside the paired comparison.

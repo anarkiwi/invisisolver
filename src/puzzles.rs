@@ -52,6 +52,77 @@ struct Task {
     actors: bool,
     terminal_pc: usize,
     goals: BTreeMap<String, Vec<Fact>>,
+    inference: Option<Inference>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Inference {
+    supports: Vec<Fact>,
+    bindings: crate::victory::Bindings,
+    loads: Vec<Load>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Load {
+    actor: u8,
+    target: u8,
+    property: u8,
+    excluded: u8,
+    limit: u8,
+}
+
+impl Load {
+    fn valid(&self, count: usize) -> bool {
+        Fact::Parent(self.target, self.actor).valid(count)
+            && self.actor != 0
+            && (1..32).contains(&self.property)
+            && self.excluded < 32
+            && self.limit < 240
+    }
+
+    fn deficit(&self, mem: &[u8], world: &World) -> Option<usize> {
+        if u16::from(parent(mem, self.target)) != world.room || world.room == 0 {
+            return None;
+        }
+        let at = usize::from(u16::from_be_bytes([mem[12], mem[13]])) + 2 * usize::from(self.limit);
+        let limit = usize::from(u16::from_be_bytes([mem[at], mem[at + 1]]));
+        let mut total = 0;
+        let mut stack = vec![self.actor, self.target];
+        let mut seen = [false; 256];
+        seen[self.actor as usize] = true;
+        seen[self.target as usize] = true;
+        while let Some(id) = stack.pop() {
+            let data = crate::score::prop(mem, id, self.property).unwrap_or_else(|| {
+                let at = usize::from(u16::from_be_bytes([mem[10], mem[11]]))
+                    + 2 * (self.property as usize - 1);
+                &mem[at..at + 2]
+            });
+            total += match data {
+                [a] => usize::from(*a),
+                [a, b, ..] => usize::from(u16::from_be_bytes([*a, *b])),
+                _ => 0,
+            };
+            let mut child = mem[entry(mem, id) + 6];
+            while child != 0 {
+                let obj = world
+                    .objects
+                    .as_chunks::<9>()
+                    .0
+                    .get(usize::from(child) - 1)?;
+                if seen[child as usize] {
+                    return None;
+                }
+                seen[child as usize] = true;
+                if obj[(self.excluded / 8) as usize] & (128 >> (self.excluded % 8)) == 0 {
+                    stack.push(child);
+                }
+                child = obj[5];
+            }
+        }
+        Some(total.saturating_sub(limit))
+    }
 }
 
 impl Task {
@@ -97,26 +168,21 @@ fn path(steps: &[Step], mut i: usize) -> Vec<&str> {
     commands
 }
 
+type Priority = (u32, Option<Reverse<usize>>, usize);
+
 #[derive(Default)]
 struct Frontier {
-    queue: BinaryHeap<(u32, usize, Reverse<usize>, Reverse<usize>)>,
+    queue: BinaryHeap<(Priority, Reverse<usize>, Reverse<usize>)>,
     live: HashMap<usize, (State, bool)>,
     novelty: HashMap<(u64, u16), Novelty>,
     subsets: HashSet<(u64, usize, Vec<usize>)>,
+    deficits: HashMap<(u64, u8), usize>,
     waits: HashSet<(u64, u16)>,
 }
 
 impl Frontier {
-    fn push(
-        &mut self,
-        i: usize,
-        step: &Step,
-        state: State,
-        wait_only: bool,
-        priority: (u32, usize),
-    ) {
-        self.queue
-            .push((priority.0, priority.1, Reverse(step.depth), Reverse(i)));
+    fn push(&mut self, i: usize, step: &Step, state: State, wait_only: bool, priority: Priority) {
+        self.queue.push((priority, Reverse(step.depth), Reverse(i)));
         self.live.insert(i, (state, wait_only));
     }
 }
@@ -137,7 +203,7 @@ fn actions(generator: &Generator, state: &State) -> Vec<String> {
 
 pub(crate) fn run(story: &[u8], args: &[String]) -> Result<()> {
     let [file, mode, limit, depth, seed] = args else {
-        bail!("--puzzles FILE flat|milestones|subsets PROBES DEPTH SEED")
+        bail!("--puzzles FILE flat|milestones|subsets|inferred PROBES DEPTH SEED")
     };
     let budget = limit.parse::<usize>()?;
     let depth = depth.parse::<usize>()?;
@@ -145,8 +211,10 @@ pub(crate) fn run(story: &[u8], args: &[String]) -> Result<()> {
     let task: Task = serde_json::from_slice(&fs::read(file)?)?;
     let count = World::read(story)?.objects.len() / 9;
     ensure!(
-        matches!(mode.as_str(), "flat" | "milestones" | "subsets")
-            && seed > 0
+        matches!(
+            mode.as_str(),
+            "flat" | "milestones" | "subsets" | "inferred"
+        ) && seed > 0
             && budget > 0
             && depth > 0,
         "invalid search bounds or policy"
@@ -165,6 +233,24 @@ pub(crate) fn run(story: &[u8], args: &[String]) -> Result<()> {
         "invalid goal set"
     );
     let guided = mode != "flat";
+    let inference = if mode == "inferred" {
+        Some(
+            task.inference
+                .as_ref()
+                .ok_or_else(|| anyhow::anyhow!("compile the task with tools.puzzle_ir"))?,
+        )
+    } else {
+        None
+    };
+    let scored = u64::MAX >> (64 - task.goals.len());
+    if let Some(rules) = inference {
+        ensure!(
+            rules.supports.len() + task.goals.len() <= 64
+                && rules.supports.iter().all(|f| f.valid(count))
+                && rules.loads.iter().all(|l| l.valid(count)),
+            "invalid inference"
+        );
+    }
     let mut vm = machine(story, seed);
     frotz::configure(&mut vm, seed);
     let generator = Generator::from_story(
@@ -201,7 +287,7 @@ pub(crate) fn run(story: &[u8], args: &[String]) -> Result<()> {
             .or_insert_with(|| Novelty::new(false))
             .admit(&initial, &initial);
     }
-    frontier.push(0, &steps[0], root.clone(), false, (0, 0));
+    frontier.push(0, &steps[0], root.clone(), false, (0, None, 0));
     let mut best = 0;
     let mut found = 0;
     let mut witnesses = Vec::new();
@@ -215,7 +301,7 @@ pub(crate) fn run(story: &[u8], args: &[String]) -> Result<()> {
     let mut won = false;
     let trace = std::env::var_os("INVISISOLVER_TRACE").is_some();
     let start = Instant::now();
-    'search: while let Some((_, _, _, Reverse(index))) = frontier.queue.pop() {
+    'search: while let Some((_, _, Reverse(index))) = frontier.queue.pop() {
         let (state, waiting) = frontier.live.remove(&index).unwrap();
         let previous = steps[index].mask;
         let level = steps[index].depth + 1;
@@ -224,6 +310,18 @@ pub(crate) fn run(story: &[u8], args: &[String]) -> Result<()> {
         } else {
             actions(&generator, &state)
         };
+        if !waiting
+            && let (Some(rules), Some(grammar)) = (inference, &generator.grammar)
+            && !rules.bindings.is_empty()
+        {
+            let mut extra = Vec::new();
+            grammar.guarded(&state.memory, &rules.bindings, &mut extra);
+            for cmd in extra {
+                if !options.contains(&cmd) {
+                    options.push(cmd);
+                }
+            }
+        }
         if steps[index].command == "wait"
             || frontier.waits.insert((
                 if guided { previous } else { 0 },
@@ -247,7 +345,7 @@ pub(crate) fn run(story: &[u8], args: &[String]) -> Result<()> {
             if probes.is_power_of_two() || probes == budget {
                 eprintln!(
                     "probes={probes}/{budget} achieved={} {:.0} probes/s",
-                    steps[best].mask.count_ones(),
+                    (steps[best].mask & scored).count_ones(),
                     probes as f64 / start.elapsed().as_secs_f64()
                 );
             }
@@ -278,7 +376,14 @@ pub(crate) fn run(story: &[u8], args: &[String]) -> Result<()> {
                     *hit = *hit || fact.holds(&next.memory);
                 }
             }
-            let (mask, partial) = task.evaluate(&next.memory, previous);
+            let (mut mask, partial) = task.evaluate(&next.memory, previous);
+            if let Some(rules) = inference {
+                for (i, fact) in rules.supports.iter().enumerate() {
+                    if fact.holds(&next.memory) {
+                        mask |= 1 << (task.goals.len() + i);
+                    }
+                }
+            }
             let history = if guided { mask } else { 0 };
             let world = World::read(&next.memory)?;
             let mut novel = frontier
@@ -293,7 +398,7 @@ pub(crate) fn run(story: &[u8], args: &[String]) -> Result<()> {
                 ))
                 .or_insert_with(|| Novelty::new(false))
                 .admit(&initial, &world);
-            if mode == "subsets" && partial > 0 {
+            if matches!(mode.as_str(), "subsets" | "inferred") && partial > 0 {
                 for (i, group) in task.goals.values().enumerate() {
                     if group.len() < 2 || mask & (1 << i) != 0 {
                         continue;
@@ -305,6 +410,22 @@ pub(crate) fn run(story: &[u8], args: &[String]) -> Result<()> {
                         .collect();
                     if !held.is_empty() {
                         novel |= frontier.subsets.insert((mask, i, held));
+                    }
+                }
+            }
+            let mut capacity = None;
+            if let Some(rules) = inference {
+                for load in &rules.loads {
+                    if let Some(deficit) = load.deficit(&next.memory, &world) {
+                        let best = frontier
+                            .deficits
+                            .entry((history, load.target))
+                            .or_insert(usize::MAX);
+                        if deficit < *best {
+                            *best = deficit;
+                            novel = true;
+                        }
+                        capacity = capacity.max(Some(Reverse(deficit)));
                     }
                 }
             }
@@ -323,10 +444,10 @@ pub(crate) fn run(story: &[u8], args: &[String]) -> Result<()> {
                     "probe={probes} command={command:?} novel={novel} keep={keep} partial={partial} facts={facts:?}"
                 );
             }
-            let better = mask.count_ones() > steps[best].mask.count_ones()
-                || (mask.count_ones() == steps[best].mask.count_ones()
+            let better = (mask & scored).count_ones() > (steps[best].mask & scored).count_ones()
+                || ((mask & scored).count_ones() == (steps[best].mask & scored).count_ones()
                     && level < steps[best].depth);
-            if !keep && !better && mask & !found == 0 {
+            if !keep && !better && mask & scored & !found == 0 {
                 continue;
             }
             let id = steps.len();
@@ -336,9 +457,9 @@ pub(crate) fn run(story: &[u8], args: &[String]) -> Result<()> {
                 mask,
                 depth: level,
             });
-            if mask & !found != 0 {
+            if mask & scored & !found != 0 {
                 witnesses.push(id);
-                found |= mask;
+                found |= mask & scored;
             }
             if better {
                 best = id;
@@ -349,7 +470,11 @@ pub(crate) fn run(story: &[u8], args: &[String]) -> Result<()> {
                     &steps[id],
                     next,
                     wait_only,
-                    (history.count_ones(), if guided { partial } else { 0 }),
+                    (
+                        history.count_ones(),
+                        capacity,
+                        if guided { partial } else { 0 },
+                    ),
                 );
             }
         }

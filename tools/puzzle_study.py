@@ -145,7 +145,11 @@ def freeze(args, cases):
         budget=1,
         units=sorted(set(stories.values())),
         stories=stories,
-        policies=["milestones", "subsets"] if args.subsets else ["flat", "milestones"],
+        policies=(
+            ["subsets", "inferred"]
+            if args.inferred
+            else (["milestones", "subsets"] if args.subsets else ["flat", "milestones"])
+        ),
         gates=["replay"],
     )
     plan["protocol"].update(
@@ -162,7 +166,11 @@ def freeze(args, cases):
 def main(argv=None):
     """Freeze a deterministic panel or check the independent reference."""
     parser = budget_score.parser_for(__doc__)
-    parser.add_argument(
+    policies = parser.add_mutually_exclusive_group()
+    policies.add_argument(
+        "--inferred", action="store_true", help="compare subsets with compiled IR tasks"
+    )
+    policies.add_argument(
         "--subsets",
         action="store_true",
         help="compare milestones against goal subset novelty",
