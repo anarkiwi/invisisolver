@@ -7,11 +7,12 @@ Rust solver and analysis tools for trusted V3 Z-machine stories. The solver fork
 | [Static room maps](docs/room-map.md) | Five V3 stories | 492 of 533 distinct directed pairs on seed 1 winning replays |
 | [Discovery](docs/discovery.md) | Suspended story and containment goals | Joint movement in 2 inputs, joint inventory in 6, camera retrieval in 21 |
 | [Ending search](docs/victory.md) | Zork I story and victory text | Partial route with six treasures deposited |
+| [Story-only Planetfall experiment](docs/planetfall.md#story-only-experiment) | Release 37 and victory output PC | 80/80 and promotion in dfrotz |
 | [Planetfall solver](docs/planetfall.md) | Release 37, walkthrough and seed | 80/80 and promotion in dfrotz |
 | [Suspended and Zork solvers](docs/guided.md) | Pinned releases, walkthroughs and seed | Rank 1, 350/350, 400/400 and 7/7 in dfrotz |
 | [Assisted planning](docs/ir-panel.md) | Stories, demonstration-derived operators and hand-selected IR | Zork I 350/350, Planetfall 80/80, Suspended rank 1 on four seeds |
 
-Autonomous full-game victory remains open. The assisted models retain puzzle actions, timing and ordering information.
+The story-only experiment uses Planetfall-specific planning rules. The assisted models retain puzzle actions, timing and ordering information.
 
 ## Build and run
 

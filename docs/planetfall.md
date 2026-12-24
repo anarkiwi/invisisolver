@@ -36,3 +36,44 @@ The story and guide digests are pinned. A failed checkpoint returns an error. Ev
 ## Development verification
 
 Running `tests/planetfall-solve.sh {1..100}` under Bash verified promotion and 80/80 on all 100 seeds. The plans used 332–379 commands. Fifty-one runs made two coolant deliveries and 49 made three. Seed 1 reproduced the 334-command reference exactly. Seeds 41, 69 and 77 exposed the need to check Floyd’s location again between orders. This is a development set, including the cases used to correct the solver.
+
+## Story-only experiment
+
+Build the release interpreter, install the Python dependencies and dfrotz,
+and put a private copy of release 37 in a directory as `planetfall.z3`.
+The positional argument is the instruction address of the victory output
+in this release. The working directory for the example is the project
+root. Keep the JSON evidence private.
+
+```sh
+umask 077
+mkdir -p target/story-only
+cp target/planetfall.z3 target/story-only/
+python -m tools.blind_game 78302 --target target/story-only --seed 1 >target/result.json
+```
+
+The planner starts at boot. Its only game inputs are the story and the
+output address. It reads no external route, command history, trained
+graph or walkthrough. It reconstructs the ending guards, movement and
+inventory rules, callback registrations, carrying limits and control
+operands. `dependencies` records producer edges with their required
+fields. `objectives` records the command count after each operation.
+`rejected` records failed movement proposals. The VM checks the terminal
+room and repair flags. A separate dfrotz replay checks the score and
+promotion.
+
+The code contains hand-written Planetfall planning rules informed by
+earlier guided experiments. They specify which kinds of operations to
+look for, how to group them, and when to stage equipment, rest and use
+consumables. For example, the solver traces an authorization requirement
+through doors and tool transfers. It caches supplies on a shared return
+path if the carrying limit prevents a necessary pickup. It protects an
+actor's earlier work when another operation removes that actor. The
+planner derives object identities, control values, room paths, callback
+phases and the delivery count at runtime.
+
+This experiment targets one release. It assumes unique bindings for
+several puzzle roles, uses a single topological schedule and can stop at
+an unmet precondition. It does not establish general story discovery or
+performance across arbitrary seeds. The tests run in an isolated directory
+with the story alone. The incumbent Rust search policy is unchanged.
