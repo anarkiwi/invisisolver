@@ -7,7 +7,16 @@ from contextlib import contextmanager
 
 import networkx as nx
 
-from tools import room_map, story_routes, task_plan, world
+from tools import (
+    dispatch,
+    room_map,
+    story_goal,
+    story_routes,
+    story_score,
+    task_plan,
+    victory_slice,
+    world,
+)
 
 NOUNS = {
     10: "jade",
@@ -44,7 +53,6 @@ NOUNS = {
     236: "wrench",
     242: "chalice",
 }
-CASE = 197
 PLAYER = 44
 
 
@@ -67,7 +75,8 @@ def routes(graph):
 class Game:
     """Read prompts, fork checkpoints and retain only successful player inputs."""
 
-    def __init__(self, vm, graph):
+    def __init__(self, vm, graph, goal):
+        self.goal = goal
         self.vm = vm
         self.commands = []
         self.net = routes(graph)
@@ -145,7 +154,7 @@ class Game:
         """Return trophies to the case for deposit credit."""
         self.walk(75)
         for item in items:
-            self.put(item, CASE, "case")
+            self.put(item, self.goal["holder"], "case")
 
     def save(self, name):
         """Pair an interpreter checkpoint with its command prefix."""
@@ -161,7 +170,16 @@ class Game:
 @contextmanager
 def session(story, solver, seed):
     """Start the native debugger with dfrotz-compatible random numbers."""
-    graph = room_map.extract(story, solver)
+    data = story.read_bytes()
+    fields = world.inventory(data)
+    ir, roots = dispatch.expand(solver, story, data, fields, ["--handlers"])
+    graph = room_map.compile_graph(ir, roots, fields)
+    index = victory_slice.Slice(ir, roots, fields)
+    goal = story_goal.discover(story, solver, ir, roots, "zork1")
+    goal.update(story_score.budget(index, ir["grammar"], goal["room"]))
+    goal["command"] = min(
+        story_goal.directions(ir, index, goal), key=lambda cmd: (len(cmd), cmd)
+    )
     with subprocess.Popen(
         [solver, story, "--debug", "--frotz", f"--seed={seed}"],
         stdin=subprocess.PIPE,
@@ -169,7 +187,7 @@ def session(story, solver, seed):
         text=True,
     ) as vm:
         try:
-            yield Game(vm, graph)
+            yield Game(vm, graph, goal)
         finally:
             vm.stdin.close()
 
@@ -441,19 +459,13 @@ def trunk(g):
 
 def barrow(g):
     """Enter the unlocked ending room."""
-    g.walk(244)
-    g.issue("enter barrow")
+    g.walk(g.goal["room"])
+    g.issue(g.goal["command"])
 
 
-def expeditions(story):
-    """Regress the intact trophy set through expedition prerequisites."""
-    fields = world.inventory(story.read_bytes())
-    trophies = {
-        int(k.split(":")[1])
-        for k, v in fields.items()
-        if k.startswith("property:") and k.endswith(":12") and v["initial"]
-    } - {115, 149}
-    providers = {
+def expeditions():
+    """Describe the supply and transport dependencies of trophy expeditions."""
+    return {
         house: (set(), {"sword", "tools"}),
         troll: ({"sword"}, {"passage"}),
         maze: ({"passage"}, {97, "shortcut"}),
@@ -468,11 +480,17 @@ def expeditions(story):
         mine: ({"portable light", "garlic"}, {192, 214, 10}),
         trunk: ({192, "drained"}, {229, 12}),
     }
-    return providers, trophies
 
 
 def plan(story, solver, seed, report=None):
     """Execute a trophy plan with live containment and encounter checks."""
-    providers, trophies = expeditions(story)
     with session(story, solver, seed) as game:
-        return task_plan.collect(game, providers, (barrow, trophies), CASE, report)
+        if report is not None:
+            report["goal"] = game.goal
+        return task_plan.collect(
+            game,
+            expeditions(),
+            (barrow, set(game.goal["items"])),
+            game.goal["holder"],
+            report,
+        )

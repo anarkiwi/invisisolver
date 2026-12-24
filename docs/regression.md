@@ -103,8 +103,8 @@ python -m tools.suspended target/oracle/physical.json --seed 42 >target/plan.jso
 jq -r '.commands[]' target/plan.json | /usr/games/dfrotz -m -p -s 42 target/suspended.z3
 ```
 
-The hand-selected slice follows the ZIL routine `CIRCLE-FCN` in `objects.zil`.
-The tool lifts the matching Z-code at byte 54412. Z3 searches for a path to
+The tool locates the common handler of the selector table, corresponding
+to `CIRCLE-FCN` at byte 54412 in this release. Z3 searches for a path to
 either code flag write and checks counterexamples to each proposed repair
 guard. The fuse must be in the machine and both wire globals must identify
 the working replacements. The tool translates those globals into parent

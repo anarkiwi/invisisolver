@@ -24,6 +24,12 @@ def test_win(tmp_path, monkeypatch, capsys, game, seed):
     assert result["seed"] == seed
     assert result["commands"]
     assert result["solved"]
+    assert (
+        result["goal"]["pc"]
+        == {"planetfall": 78302, "zork1": 43093, "zork3": 53015, "suspended": 48140}[
+            game
+        ]
+    )
     history = dict(result["objectives"])
     assert list(history.values()) == sorted(history.values())
     assert result["objectives"][-1][1] == len(result["commands"])

@@ -1,14 +1,24 @@
 """Plan Zork III release 25 using the story map, puzzle board and live VM."""
 
 from collections import deque
-from functools import lru_cache
+from functools import lru_cache, partial
 from heapq import heappop, heappush
 from struct import unpack_from
 
 import networkx as nx
 from tqdm import tqdm
 
-from tools import model, panel, room_map, story_routes, task_plan, world
+from tools import (
+    dispatch,
+    model,
+    panel,
+    room_map,
+    story_goal,
+    story_inventory,
+    story_routes,
+    task_plan,
+    world,
+)
 
 DIRECTIONS = {-6: "north", 6: "south", 1: "east", -1: "west"}
 BOOK = 22
@@ -166,21 +176,28 @@ DOORS = {
     222: "door",
     209: "bronze door",
 }
-EQUIPMENT = {59, 148, 90, 213, 111, 77, 13}
 
 
 class Run:
     """Validate decisions at native prompts and retain the successful branch."""
 
     def __init__(self, story, solver, seed):
-        self.story = story
-        self.solver = solver
-        self.seed = seed
+        self.trace = partial(panel.replay_trace, solver, story, seed)
         self.data = story.read_bytes()
-        self.graph = story_routes.network(room_map.extract(story, solver))
-        self.state = {k: v["initial"] for k, v in world.inventory(self.data).items()}
+        fields = world.inventory(self.data)
+        ir, roots = dispatch.expand(solver, story, self.data, fields, ["--handlers"])
+        routes = room_map.compile_graph(ir, roots, fields)
+        self.graph = story_routes.network(routes)
+        self.goal = story_goal.discover(story, solver, ir, roots, "zork3")
+        self.state = {k: v["initial"] for k, v in fields.items()}
         self.commands = []
         self.issue()
+        (self.gate,) = story_inventory.gates(ir, fields, routes, self.state)
+
+    @property
+    def player(self):
+        """The actor slot inferred from the parser at boot."""
+        return self.gate["player"]
 
     def save(self, _name):
         """Snapshot the observed state at an accepted input boundary."""
@@ -202,7 +219,7 @@ class Run:
     def issue(self, *commands):
         """Advance through a block of actions."""
         prefix = self.commands + list(commands)
-        turns = panel.replay_trace(self.solver, self.story, self.seed, prefix)
+        turns = self.trace(prefix)
         for turn in turns[len(self.commands) + bool(self.commands) :]:
             self.state.update((k, v) for k, _, v in model.deltas(turn))
         self.commands[:] = prefix
@@ -236,7 +253,7 @@ class Run:
 
     def require(self, items):
         """Reject incomplete custody before a one-way transition."""
-        missing = {i for i in items if self.parent(i) != 35}
+        missing = {i for i in items if self.parent(i) != self.player}
         if missing:
             raise ValueError(("missing", missing, self.value(0)))
 
@@ -248,7 +265,7 @@ def dive(run, item, noun):
         return False
     while run.value(0) == 12:
         run.issue("get " + noun)
-    return run.value(0) == 184 and run.parent(item) == 35
+    return run.value(0) == 184 and run.parent(item) == run.player
 
 
 def lake(run):
@@ -324,7 +341,7 @@ def duel(run):
         if game.value(0) != 123:
             return False
         game.issue("remove hood")
-        return game.parent(148) == 35
+        return game.parent(148) == game.player
 
     task_plan.retry(run, unmask, lambda game: game.issue("wait"))
     run.issue("drop sword", "get cloak")
@@ -369,16 +386,20 @@ def dungeon(run):
     run.issue("open vial", "drink liquid")
     while run.value(0) != 224 and run.value(20):
         run.issue("n")
-    run.travel(105)
-    run.issue("knock on door")
+    run.travel(run.gate["source"])
+    run.require(run.gate["equipment"])
+    run.issue(run.gate["command"])
+    if run.value(0) != run.gate["target"]:
+        raise ValueError("equipment gate did not open")
     run.travel(36)
     run.issue("read book", "turn dial to 4", "press button", "dungeon master, wait")
     run.travel(45)
     run.issue("dungeon master, turn dial to 8 and press button")
     run.issue("unlock bronze door with key", "open bronze door")
-    if run.value(0) != 204 or run.value(1) != 7:
-        raise ValueError("incomplete quest")
-    run.commands.append(run.graph[204][46]["cmd"])
+    source, target = run.value(0), run.goal["room"]
+    if not run.graph.has_edge(source, target):
+        raise ValueError("unreachable ending")
+    run.commands.append(run.graph[source][target]["cmd"])
 
 
 def puzzle(run):
@@ -390,11 +411,16 @@ def puzzle(run):
 def plan(story, solver, seed, report=None):
     """Regress dungeon equipment through the operations that secure it."""
     run = Run(story, solver, seed)
+    if report is not None:
+        report.update(goal=run.goal, gate=run.gate)
+    equipment = set(run.gate["equipment"])
     providers = {
         crossing: (set(), {13, 18, 90}),
         cliff: ({18}, {22, 65, 213}),
         duel: ({65}, {59, 148}),
-        museum: (EQUIPMENT - {77, 111}, {111}),
+        museum: (equipment - {77, 111}, {111}),
         puzzle: ({18}, {77}),
     }
-    return task_plan.collect(run, providers, (dungeon, EQUIPMENT | {22}), 35, report)
+    return task_plan.collect(
+        run, providers, (dungeon, equipment | {22}), run.player, report
+    )

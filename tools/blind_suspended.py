@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import subprocess
 
-from tools import exchange, model, panel, suspended, task_plan
+from tools import exchange, model, panel, suspended, task_plan, story_goal, plan_study
 
 WHIZ, POET, AUDA, SENSA, WALDO, IRIS = 144, 146, 149, 152, 155, 158
 
@@ -31,7 +31,7 @@ def job(resource, needs, actor, room, command, *effects):
     return resource, Work(actor, room, command, effects), needs, {resource}
 
 
-def hardware(home, device, spares):
+def hardware(home, device, spares, fuse):
     """Restore Iris's optics and power the reset machine with working chips."""
     machine = home(device)
     store = home(63)
@@ -93,14 +93,14 @@ def hardware(home, device, spares):
         "push button",
         ("attribute:13:8", 1),
     )
-    yield job("isolated", {"power"}, IRIS, machine, "get fuse", parent(10, IRIS))
+    yield job("isolated", {"power"}, IRIS, machine, "get fuse", parent(fuse, IRIS))
     yield job(
         "fuse seated",
         {"isolated"} | spares,
         IRIS,
         machine,
         "put fuse in machine",
-        parent(10, device),
+        parent(fuse, device),
     )
 
 
@@ -180,13 +180,15 @@ def repairs(story, solver, guards, state):
     def home(obj):
         return state[f"parent:{obj}"]
 
-    machine = guards["parent:10"]
-    spares = {
-        f"wire:{wire}"
-        for wire in (guards[f"global:{slot}"] for slot in exchange.SLOTS)
-        if home(wire) == machine
-    }
-    yield from hardware(home, machine, spares)
+    ((key, machine),) = ((k, v) for k, v in guards.items() if k.startswith("parent:"))
+    fuse = int(key.split(":")[1])
+    wires = {k: v for k, v in sorted(guards.items()) if k.startswith("global:")}
+    yield from hardware(
+        home,
+        machine,
+        {f"wire:{wire}" for wire in wires.values() if home(wire) == machine},
+        fuse,
+    )
     yield from instruments(home)
     yield from salvage(home)
     ir = json.loads(
@@ -197,18 +199,16 @@ def repairs(story, solver, guards, state):
     data = story.read_bytes()
     fields = suspended.inventory(data)
     render = partial(exchange.command, data, fields, ir)
-    yield from cables(home, guards, state, render, spares)
+    yield from cables(home, wires, state, render, machine)
 
 
-def cables(home, guards, state, render, spares):
+def cables(home, wires, state, render, machine):
     """Bind the spare wire to isolation and the salvaged wire to the cutter."""
-    machine = guards["parent:10"]
     required = {"fuse seated", "transmitter"}
-    for slot in exchange.SLOTS:
-        key = f"global:{slot}"
-        wire, old = guards[key], state[key]
+    for key, wire in wires.items():
+        old = state[key]
         held = f"wire:{wire}"
-        if held in spares:
+        if home(wire) == machine:
             actor, source, pickup = WHIZ, "isolated", home(machine)
         else:
             actor, source, pickup = SENSA, "cut cable", home(wire)
@@ -283,10 +283,24 @@ def plan(story: Path, solver: Path, seed: int, *, report=None) -> list[str]:
     """Solve from the release 8 story and initial VM prompt alone."""
     names, compiler = suspended.lift(solver, story)
     guards = suspended.requirements(compiler)
+    ((owner, pc),) = story_goal.decode(
+        story, solver, [compiler.ending], plan_study.ENDINGS["suspended"][0]
+    )
+    if owner != compiler.ending:
+        raise ValueError("reset target mismatch")
+    if report is not None:
+        report["goal"] = {
+            "routine": owner,
+            "pc": pc,
+            "handler": compiler.controls.root,
+            "guards": guards.copy(),
+            "writes": [w["pc"] for w in compiler.writes],
+            "sites": compiler.sites,
+        }
     trace = partial(panel.replay_trace, solver, story, seed)
     state = {k: v["initial"] for k, v in compiler.memory.fields.items()}
     reset = partial(
-        suspended.reset, compiler, story.read_bytes(), verb=guards["global:129"]
+        suspended.reset, compiler, story.read_bytes(), verb=guards.pop(compiler.action)
     )
     crew = Crew(names, trace, state, reset)
     graph = task_plan.schedule(repairs(story, solver, guards, state), "reset")

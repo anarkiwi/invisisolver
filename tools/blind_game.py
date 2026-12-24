@@ -17,6 +17,7 @@ from tools import (
     puzzle_study,
     recursive_search,
     room_history,
+    story_goal,
     task_plan,
 )
 
@@ -177,24 +178,33 @@ def compile_plan(args):
     """Bind the victory output and ground game actions from the supplied story."""
     args.wait_limit = args.horizon
     compiler, arcs, boot, ir = location_ir.compile_story(args)
+    goal = None
+    if args.output is None:
+        goal = story_goal.discover(
+            args.story, args.solver, ir, compiler.index.roots, "planetfall"
+        )
+        args.output = goal["pc"]
     analysis = joint_slice.derive_from(compiler, arcs, ir, args.output)
     recursive_search.binding(compiler, arcs, ir, analysis[-1])
     arcs.extend(location_ir.timed(args, compiler.index, boot, compiler.initial))
     table = recursive_search.bootstrap(args, compiler, arcs)
-    return solve(args, analysis, arcs, table)
+    result = solve(args, analysis, arcs, table)
+    if goal:
+        result["goal"] = goal
+    return result
 
 
 def plan(story, solver, seed, report=None):
-    """Use the release 37 victory site with the common replay driver."""
+    """Recover the promotion site from the decoded story."""
     args = room_history.parser_for(__doc__).parse_args([])
     args.story, args.solver, args.seed = story, solver, seed
-    args.target, args.output, args.limit = story.parent, 78302, 10000
+    args.target, args.output, args.limit = story.parent, None, 10000
     result = compile_plan(args)
     if report is not None:
         report.update(
             {
                 k: result[k]
-                for k in ("dependencies", "objectives", "changes", "rejected")
+                for k in ("dependencies", "objectives", "changes", "rejected", "goal")
             }
         )
     return result["commands"]

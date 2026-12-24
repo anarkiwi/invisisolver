@@ -23,6 +23,8 @@ object identifiers and command vocabulary informed by earlier guided
 experiments.
 
 The JSON includes the story digest, seed, commands and ending markers.
+Inspect `goal` for the recovered output address, owning routine and
+prerequisites. Zork III also reports the equipment check under `gate`.
 A fresh dfrotz process must reach both the ending and the maximum result
 before the CLI reports success. A failed plan or replay raises an error.
 Keep command histories and diagnostic logs private.
@@ -61,28 +63,41 @@ planner skips resources already present at boot, checks custody at each
 declared use and verifies deliveries. Failed encounters restore a checkpoint
 before advancing from a safe prompt.
 
-## Release-specific knowledge
+## Recovering victory requirements
 
-The adapters supply objectives, action implementations and victory tests.
-They still determine the puzzle boundaries and many prerequisites. Adding
-a new story requires a new adapter.
+Each adapter knows a distinctive fragment of its winning text. The solver
+matches that fragment against strings decoded from the current story.
+For room handlers it intersects the matching instructions with the lifted
+output sites and uses the owning object property to identify the room.
+The local guards in the report are necessary tests. They can omit
+alternatives that merge before the output.
 
-* **Planetfall** uses the release 37 victory output address built into
-  the adapter. The [Planetfall analysis](planetfall.md#story-only-experiment)
-  recovers repair flags, access requirements, transport and survival rules.
+* **Planetfall** uses the recovered promotion address for both the
+  [repair analysis](planetfall.md#story-only-experiment) and the timer
+  analysis. The solver checks the handler condition against the three
+  repair flags and arrival event.
+* **Zork I** follows the conditional exit into the ending room backward
+  to its flag setter and score equality. It identifies the property passed
+  to the score adder, the container whose contents contribute points and
+  the property used to value deposits. The total must match the threshold.
+  The resulting inventory goal includes 19 intact trophies. The four
+  scoring rooms are reported separately. The final walk command must
+  imply the output under the recovered event and parser bindings.
+* **Zork III** identifies a door transfer guarded by a call that checks
+  the player's possessions. Z3 checks that the helper returns true exactly
+  when all the inferred items are held. The planner obtains the door
+  command from the grammar and the last move from the room graph.
+* **Suspended** finds a counted table of distinct selectors sharing a
+  handler. It traces the terminal call back to the flag writes, tests
+  which entry values are necessary and schedules the resulting fuse and
+  cable repairs. The terminal routine is opaque to the symbolic compiler.
+  The disassembler checks its output text and dfrotz verifies the result.
 
-* **Zork I** reads treasure values, excludes damaged variants and works
-  backward from a complete trophy case. Its expeditions handle special
-  movement, combat, excavation, river travel and the mine basket.
-* **Zork III** reads the Royal Puzzle board from memory and searches
-  wall pushes, grouping all reachable walking positions between pushes.
-  Travel and door commands come from the story map. The planner observes
-  the aqueduct, lake, duel and guard state and checks equipment before
-  entering the final dungeon.
-* **Suspended** schedules robot jobs by deadline and remaining dependency
-  length. Other robots can work during travel. The live socket contents
-  and terminal predicates determine the wire exchanges. Symbolic execution
-  of the circle handler selects the reset buttons from the current game.
+The release adapters still provide puzzle strategies, many object roles,
+and knowledge of the relevant code patterns. Examples include the mine
+basket, the Royal Puzzle, the robot repair jobs and the two-press reset.
+The program does not identify a winning narrative in an unfamiliar story
+without a supplied marker or invent new puzzle strategies.
 
 The tests in `tools/test_story_win.py` run with a renamed story in an
 otherwise empty working directory. They cover two seeds per release.

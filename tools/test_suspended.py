@@ -99,3 +99,18 @@ def test_seed_transfer():
     assert schedule["commands"] == ["poet,ne"]
     assert ("parent:146", 151, 137) in set(suspended.deltas(turns[-1]))
     assert model["seed"] == 1
+
+
+def test_selector_table():
+    """A selector table requires distinct objects with a shared action handler."""
+    story = bytes.fromhex("0000 0003 0005 0006 0007")
+    fields = {
+        "global:1": {"initial": 2},
+        **{f"property:{obj}:11": {"initial": 101} for obj in (5, 6, 7)},
+    }
+    assert list(suspended.panels(story, fields)) == [
+        suspended.Selectors("global:1", (5, 6, 7), 202)
+    ]
+    assert not list(suspended.panels(story[:-1] + bytes([6]), fields))
+    fields["property:6:11"]["initial"] = 103
+    assert not list(suspended.panels(story, fields))

@@ -39,6 +39,10 @@ Running `tests/planetfall-solve.sh {1..100}` under Bash verified promotion and 8
 
 ## Story-only experiment
 
+Use `python -m tools.story_win target/planetfall.z3` to recover the
+promotion output address from the story and run the [shared planner](story-win.md).
+The lower-level experiment below accepts an explicit address.
+
 Build the release interpreter, install the Python dependencies and dfrotz,
 and put a private copy of release 37 in a directory as `planetfall.z3`.
 The positional argument is the instruction address of the victory output
