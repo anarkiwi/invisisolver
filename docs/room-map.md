@@ -123,3 +123,35 @@ door (object 119, attribute 11) gate the exit from room 113 to room 190.
   line after extraction. The winning guide visits 65 distinct rooms, all
   included among the 105 relaxed rooms. Coverage alone cannot establish
   that a single playable route satisfies the guards.
+
+## Reconstruct one assisted history
+
+Use the [Planetfall fixture](planetfall.md) and the study environment.
+Extract a private interaction fixture separately from the map search.
+
+```sh
+umask 077
+tests/planetfall-solve.sh 1
+python -m tools.room_history target/interactions.json --extract target/planetfall-solve/seed-1.commands
+python -m tools.room_history target/interactions.json >target/history.json
+jq -r '.commands[]' target/history.json >target/history.commands
+```
+
+Extraction retains ordered interactions, their room IDs and selected field
+changes from waits. The watched fields are hand selected for Planetfall.
+It removes compass commands, intermediate rooms, wait counts and the ending
+from the lift onward. Use the same seed throughout. Reconstruction routes
+to each interaction by shortest path. It checks moves in a fresh replay
+of the entire prefix, excludes failed edges for that leg and tries again.
+It advances to the first matching event within a bounded wait probe.
+A missed event, exhausted route or failed checkpoint ends the experiment.
+The assisted symbolic lift model supplies the final commands. The native
+replay checks room and repair predicates, and dfrotz checks promotion
+and full score.
+
+Seed 1 produced a 328-command win from 116 interactions and 15 event
+targets. The three repairs held together by turn 260. The speck hit
+opened the door on turn 297. Selecting the floor on turn 324 closed it
+and the callback reopened it on turn 327. Treating door opening as
+permanent would allow an impossible immediate exit. The interaction
+locations, order and event targets still depend on the winning guide.
