@@ -795,22 +795,22 @@ mod tests {
             &load("zork1"),
             r##"
             story("37084966477dff679282de42974b2077156b1bd68fad92a65d4ea94d8eb64d79");
-            fn must(what, holds) { if !holds { throw what; } }
+            fn expect(what, holds) { if !holds { throw what; } }
             win("state=on(brass lantern)");
-            must("start", in_room("West of House") && in_room("#" + peek(0)));
-            must("shut", !opened("small mailbox") && within("leaflet", "small mailbox"));
+            expect("start", in_room("West of House") && in_room("#" + peek(0)));
+            expect("shut", !opened("small mailbox") && within("leaflet", "small mailbox"));
             cmds("open mailbox; get leaflet");
-            must("open", opened("small mailbox") && carry("leaflet"));
-            must("holder", holder("sword") == "Living Room" && holder("small mailbox") == room());
+            expect("open", opened("small mailbox") && carry("leaflet"));
+            expect("holder", holder("sword") == "Living Room" && holder("small mailbox") == room());
             walk("Behind House");
             cmd("open window");
             walk("Living Room", ["Attic"]);
-            must("lamp", here("brass lantern") && !lit("brass lantern"));
-            must("size", prop("sword", 15) == 30);
+            expect("lamp", here("brass lantern") && !lit("brass lantern"));
+            expect("size", prop("sword", 15) == 30);
             bring("sword", "sword", "Kitchen");
-            must("brought", within("sword", "Kitchen"));
+            expect("brought", within("sword", "Kitchen"));
             at("Living Room", ["get lamp", || cmd("light lamp")]);
-            must("not ended", !ended() && won());
+            expect("not ended", !ended() && won());
         "##,
         );
         let turns = row["turns"].as_array().unwrap();
@@ -870,6 +870,10 @@ mod tests {
             ("peek(240);", "below 240"),
             (r#"prop("sword", 1);"#, "no numeric property"),
             (r#"walk("Living Room");"#, "no open way"),
+            (
+                r#"must("get leaflet", || carry("leaflet"));"#,
+                "get leaflet did not work",
+            ),
             ("wait_until(|| false);", "gave up"),
             ("loop { predict(|| cmd(\"wait\")); }", "gave up"),
         ] {

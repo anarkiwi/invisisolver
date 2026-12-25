@@ -50,8 +50,9 @@ fight("troll");
 | `fetch(object)`, `fetch(object, word)` | goes to an object and takes it until the player carries it |
 | `bring(object, word, room)` | fetches an object and drops it in a room |
 | `wait_until(condition)` | waits until the condition holds |
+| `must(step, condition)` | takes a step and fails unless the condition then holds, which catches a refused command where it happens |
 
-`cmds`, `act`, `at`, `fetch`, `bring`, `wait_until`, `would` and `choose` are themselves written in Rhai, in [`src/prelude.rhai`](../src/prelude.rhai).
+`cmds`, `act`, `must`, `at`, `fetch`, `bring`, `wait_until`, `would` and `choose` are themselves written in Rhai, in [`src/prelude.rhai`](../src/prelude.rhai).
 
 ## Predictions
 
@@ -81,6 +82,7 @@ visit.call();
 | `lit(object)`, `opened(object)` | whether it is on or open |
 | `within(object, holder)`, `holder(object)` | direct containment |
 | `peek(n)` | global variable `n` |
+| `flag(object, n)` | attribute `n` of an object |
 | `prop(object, n)` | numeric property `n` of an object |
 | `clock()` | minutes since midnight, in games that show the time |
 | `ended()`, `won()` | whether the story has stopped, and whether every goal holds |

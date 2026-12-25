@@ -33,11 +33,11 @@ def play(name, script):
 
 
 def test_every_story_has_a_solution():
-    """Keep one script for each V3 story."""
+    """Keep one script for each story up to V5."""
     stories = {
         name
         for name, entry in Manifest.load("tests/infocom.toml").items()
-        if entry.filename.endswith(".z3")
+        if entry.filename.endswith((".z3", ".z4", ".z5"))
     }
     assert {path.stem for path in SCRIPTS.iterdir()} == stories | {"zork1"}
 

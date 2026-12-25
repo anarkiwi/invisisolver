@@ -15,6 +15,12 @@ fn act(step) {
     if type_of(step) == "Fn" { step.call(); } else { cmds(step); }
 }
 
+/// Take a step after which a condition must hold. A refused command then fails here, not later.
+fn must(step, condition) {
+    act(step);
+    if !condition.call() { throw `${step} did not work`; }
+}
+
 /// Whether a condition would hold after a step, without taking it.
 fn would(step, condition) {
     predict(|| { act(step); condition.call() }) == true
