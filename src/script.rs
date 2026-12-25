@@ -250,6 +250,16 @@ impl Player {
         Ok(goal::global(self.vm.debug_memory(), slot as u8).into())
     }
 
+    /// An unsigned number of one or two bytes. Addresses in globals can be negative words.
+    fn memory(&self, at: INT, size: usize) -> Result<INT> {
+        let at = if at < 0 { at + 0x10000 } else { at };
+        let bytes = usize::try_from(at)
+            .ok()
+            .and_then(|at| self.vm.debug_memory().get(at..at + size))
+            .context("address outside the story")?;
+        Ok(bytes.iter().fold(0, |n, &b| n << 8 | INT::from(b)))
+    }
+
     /// Minutes since midnight.
     fn clock(&self) -> Result<INT> {
         ensure!(goal::timed(&self.game.story), "this story shows no time");
@@ -675,6 +685,8 @@ fn engine(player: &Shared) -> Engine {
         Ok(!p.ended && p.name(p.here()) == room)
     }));
     host!("peek", |p, slot: INT| p.global(slot));
+    host!("word", |p, at: INT| p.memory(at, 2));
+    host!("byte", |p, at: INT| p.memory(at, 1));
     host!("prop", |p, object: &str, number: INT| p
         .id(object)
         .and_then(|id| {
@@ -895,6 +907,7 @@ mod tests {
             walk("Living Room", ["Attic"]);
             expect("lamp", here("brass lantern") && !lit("brass lantern"));
             expect("size", prop("sword", 15) == 30);
+            expect("memory", byte(0) == 3 && word(word(12)) == peek(0) && word(0) == 256 * byte(0) + byte(1));
             bring("sword", "sword", "Kitchen");
             expect("brought", within("sword", "Kitchen"));
             at("Living Room", ["get lamp", || cmd("light lamp")]);
@@ -1018,6 +1031,7 @@ mod tests {
             (r#"holds("pc=1234");"#, "win or watch"),
             ("clock();", "shows no time"),
             ("peek(240);", "below 240"),
+            ("byte(1 << 20);", "outside the story"),
             (r#"prop("sword", 1);"#, "no numeric property"),
             (r#"walk("Living Room");"#, "no open way"),
             (

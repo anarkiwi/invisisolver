@@ -97,6 +97,7 @@ Playback also runs stories of versions 4 and 5, with a few differences:
 | `lit(object)`, `opened(object)` | whether it is on or open |
 | `within(object, holder)`, `holder(object)` | direct containment |
 | `peek(n)` | global variable `n` |
+| `word(address)`, `byte(address)` | unsigned numbers in memory, such as an entry of the table a global points to: `word(peek(82) + 2 * i)` |
 | `flag(object, n)` | attribute `n` of an object |
 | `prop(object, n)` | numeric property `n` of an object |
 | `clock()` | minutes since midnight, in games that show the time |
