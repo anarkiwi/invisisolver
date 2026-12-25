@@ -514,7 +514,8 @@ mod tests {
     }
 
     fn lift(vm: &Vm, story: &[u8], roots: &[usize]) -> Result<Program> {
-        let (functions, opaque) = super::super::program(vm, story, roots, &BTreeMap::new(), false)?;
+        let (functions, opaque) =
+            super::super::program(vm, story, roots, &Default::default(), false)?;
         assert!(opaque.is_empty(), "{opaque:?}");
         Ok(functions)
     }

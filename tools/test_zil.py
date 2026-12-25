@@ -86,7 +86,7 @@ def test_cli(tmp_path, monkeypatch, capsys):
     args = ["planetfall", "--story", str(path), "--strict"]
     assert zil.main(args) == 1
     report = json.loads(capsys.readouterr().out)
-    assert "--routine=280" in calls[0]
+    assert "--dispatch" in calls[0]
     assert {"--routine=294", "--routine=29e"} <= set(calls[1])
     assert [site["target"] for site in report["sites"]] == ["global:0", "parent:1"]
     assert report["sites"][1]["value"] == {"word": 0}

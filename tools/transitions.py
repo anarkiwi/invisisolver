@@ -1,7 +1,6 @@
 """Index persistent V3 reads, state updates and required predicates in lifted SSA."""
 
-from collections import defaultdict
-from tools.dispatch import propagate
+from collections import defaultdict, deque
 
 LINKS = ("parent", "child", "sibling")
 TABLES = {"word_at": 2, "byte_at": 1, "store_byte": 1, "store_word": 2}
@@ -14,6 +13,18 @@ TARGETS = {
     "inside": "parent",
 }
 TESTS = {"zero", "eq_any", "signed_gt", "signed_lt", "inside", "has_bits"}
+
+
+def propagate(seeds, edges):
+    """Least fixed point of copy edges, including recursive forwarding."""
+    values = defaultdict(set)
+    pending = deque(seeds)
+    while pending:
+        node, value = pending.popleft()
+        if value not in values[node]:
+            values[node].add(value)
+            pending.extend((dest, value) for dest in edges.get(node, ()))
+    return values
 
 
 def location(expr):

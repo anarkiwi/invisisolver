@@ -61,6 +61,8 @@ parameters take header defaults. Calls retain their effects.
 
 Inspect `opaque` for failed routines and `unknown` in each summary for incomplete
 effects. Indirect calls remain open even when a replay supplies known targets.
+[`--dispatch`](dependencies.md#call-targets) recovers targets and closes the
+sites whose sources are all known.
 The analysis does not reconstruct arbitrary memory aliases or computed jumps.
 
 ## Complete conditions
@@ -199,4 +201,5 @@ arbitrary timers, multiple coordinated actors or all possible schedules.
 
 See [ZIL source audits](zil.md) for fixture-based checks of state changes and guards.
 
-See the [object and transition inventory](model.md) for field domains, guarded writes and dispatch recovery.
+See the [object and transition inventory](model.md) for field domains and guarded writes,
+and [dependencies](dependencies.md) for call targets, timers, the map and goal queries.

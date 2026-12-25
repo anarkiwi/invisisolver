@@ -236,15 +236,18 @@ impl Timers {
     }
 
     fn collect(&mut self, functions: &Program, r: &Resolver, clock: usize, table: Atom) {
-        let mut found = Vec::new();
+        let mut found = BTreeMap::new();
         let mut pending = Vec::new();
         for (&base, f) in functions.iter().filter(|(b, _)| **b != clock) {
             for e in f.effects.iter().filter(|e| e.op == Op::StoreWord) {
                 if let Word(column) = e.args[1]
                     && r.overlap((clock, table), (base, e.args[0]))
                 {
+                    let joins = |v: &Atom| matches!(v, Ref(id) if matches!(f.defs[id].op, Op::Phi(_) | Op::Choose));
                     for key in self.keys(functions, base, e.args[0], &mut BTreeSet::new()) {
-                        pending.push((base, e.pc, key, column, (base, e.args[2]), e.pc));
+                        for v in joined(f, e.args[2]).into_iter().filter(|v| !joins(v)) {
+                            pending.push((base, e.pc, key, column, (base, v), e.pc));
+                        }
                     }
                 }
             }
@@ -260,15 +263,14 @@ impl Timers {
             {
                 for &packed in r.values(base, name).words.keys() {
                     if let Some(target) = r.layout.routine(packed) {
-                        let value = Values::clone(&r.values(value.0, value.1));
-                        let row = Operation {
-                            routine: base,
-                            pc,
-                            store,
-                            column,
-                            value,
-                        };
-                        found.push((target, row));
+                        let value = r.values(value.0, value.1);
+                        let merged = found
+                            .entry((target, pc, store, column, base))
+                            .or_insert_with(Values::default);
+                        merged.open |= value.open;
+                        for (&word, via) in &value.words {
+                            merged.words.entry(word).or_default().extend(via);
+                        }
                     }
                 }
                 continue;
@@ -292,11 +294,15 @@ impl Timers {
                 );
             }
         }
-        for (target, row) in found {
+        for ((target, pc, store, column, routine), value) in found {
+            let row = Operation {
+                routine,
+                pc,
+                store,
+                column,
+                value,
+            };
             self.operations.entry(target).or_default().push(row);
-        }
-        for rows in self.operations.values_mut() {
-            rows.sort_by_key(|o| (o.pc, o.store, o.column));
         }
     }
 }

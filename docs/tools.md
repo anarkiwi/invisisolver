@@ -68,7 +68,7 @@ Each file supplies an independent prefix of one game command per line. The defau
 
 ## Inspect code and persist observations
 
-`--disasm [--pc=HEX ...] [--routine=HEX ...] [--handlers] [--labels=FILE] [--coverage=FILE] [--html | --json | --dot]`
+`--disasm [--pc=HEX ...] [--routine=HEX ...] [--handlers] [--dispatch] [--labels=FILE] [--coverage=FILE] [--html | --json | --dot]`
 
 The default root is the story entry PC. Use explicit PCs, V3 routine headers or ZIL actions and preactions as roots. Combining handler and coverage options adds the story entry. Direct calls and static control flow are followed recursively. Runtime calls in a probe report add observed destinations. Unobserved indirect transfers, computed jumps, dynamically generated code and unreachable data can leave gaps. Static analysis assumes stable instruction bytes.
 

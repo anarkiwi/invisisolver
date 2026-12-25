@@ -120,6 +120,7 @@ pub fn report(story: &[u8], args: &[String]) -> Result<(String, Value)> {
     let mut covered = BTreeSet::<usize>::new();
     let mut labels = BTreeMap::new();
     let mut mode = String::new();
+    let mut dispatch = false;
     for arg in args {
         if let Some(pc) = arg.strip_prefix("--pc=") {
             roots.push((hex(pc)?, None));
@@ -130,6 +131,8 @@ pub fn report(story: &[u8], args: &[String]) -> Result<(String, Value)> {
                 "invalid routine header"
             );
             roots.push((entry_pc(story, base), Some(base)));
+        } else if arg == "--dispatch" {
+            dispatch = true;
         } else if arg == "--handlers" {
             let t = syntax::parse(story, vm.entries())?;
             roots.extend(
@@ -176,6 +179,13 @@ pub fn report(story: &[u8], args: &[String]) -> Result<(String, Value)> {
     }
     if roots.is_empty() || (!covered.is_empty() && args.iter().any(|a| a == "--handlers")) {
         roots.push((usize::from(u16::from_be_bytes([story[6], story[7]])), None));
+    }
+    let mut targets = BTreeMap::new();
+    if dispatch {
+        let bases = roots.iter().filter_map(|&(_, base)| base).collect();
+        targets = crate::ir::call_targets(&vm, story, bases)?;
+        let found = targets.values().flatten().filter(|&&base| base != 0);
+        roots.extend(found.map(|&base| (entry_pc(story, base), Some(base))));
     }
     for calls in observed.values() {
         roots.extend(calls.iter().map(|(&base, &start)| (start, Some(base))));
@@ -260,6 +270,14 @@ pub fn report(story: &[u8], args: &[String]) -> Result<(String, Value)> {
                 {
                     record(format!("property:{id}"));
                 }
+                if matches!(i.opcode, OP2_10 | OP2_11 | OP2_12)
+                    && let Some(bit) = literal(&i.operands[1])
+                {
+                    record(format!("attribute:{bit}"));
+                    if let Some(id) = literal(&i.operands[0]) {
+                        record(format!("attribute:{id}:{bit}"));
+                    }
+                }
             }
             let successors = edges(i).collect::<Vec<_>>();
             for dest in &successors {
@@ -271,6 +289,10 @@ pub fn report(story: &[u8], args: &[String]) -> Result<(String, Value)> {
             }
             let calls = observed.get(&pc).cloned().unwrap_or_default();
             for addr in calls.keys() {
+                record(format!("routine:{addr:x}"));
+            }
+            let predicted = targets.get(&pc).filter(|_| call.is_none());
+            for addr in predicted.into_iter().flatten() {
                 record(format!("routine:{addr:x}"));
             }
             let indirect =
@@ -285,7 +307,7 @@ pub fn report(story: &[u8], args: &[String]) -> Result<(String, Value)> {
             };
             rows.push(json!({"pc":pc,"block":block,"postdom":joins[&pc],"string":string,"routine":base,"entry":start,"instruction":listing(i),
                 "successors":successors,"call":call,"call_entry":call.map(|a|entry_pc(story,a)),
-                "indirect":indirect,"observed_calls":calls,"idom":idoms.get(&pc).map(|x|x.0),"required":idoms.get(&pc).and_then(|x|x.1),"covered":covered.contains(&pc),"label":labels.get(&pc)}));
+                "indirect":indirect,"targets":predicted,"observed_calls":calls,"idom":idoms.get(&pc).map(|x|x.0),"required":idoms.get(&pc).and_then(|x|x.1),"covered":covered.contains(&pc),"label":labels.get(&pc)}));
         }
     }
     eprintln!(
@@ -580,6 +602,15 @@ mod tests {
                 .keys()
                 .any(|k| k.starts_with("object:"))
         );
+        let (_, closed) = report(&s, &["--handlers".into(), "--dispatch".into()])?;
+        let rows = |v: &Value| v["instructions"].as_array().unwrap().len();
+        assert!(rows(&closed) > rows(&handlers));
+        let calls = closed["xrefs"][format!("routine:{:x}", 44546)].as_array();
+        let site = &calls.unwrap()[0];
+        let row = closed["instructions"].as_array().unwrap().iter();
+        let row = row.clone().find(|i| i["pc"] == *site).unwrap();
+        assert!(row["targets"].as_array().unwrap().contains(&json!(44546)));
+        assert!(closed["xrefs"]["attribute:240:11"].is_array());
         Ok(())
     }
 }

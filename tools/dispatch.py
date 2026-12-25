@@ -1,143 +1,43 @@
-"""Expand V3 IR roots using object dispatch and callback registration sites."""
+"""Lift V3 stories with every routine reached through recovered call targets."""
 
-from collections import defaultdict, deque
+from collections import defaultdict
 import hashlib
 import json
 import subprocess
 
 
-def propagate(seeds, edges):
-    """Least fixed point of copy edges, including recursive forwarding."""
-    values = defaultdict(set)
-    pending = deque(seeds)
-    while pending:
-        node, value = pending.popleft()
-        if value not in values[node]:
-            values[node].add(value)
-            pending.extend((dest, value) for dest in edges.get(node, ()))
-    return values
+def labels(calls):
+    """Name the story data or registration site binding each routine."""
+    bindings = defaultdict(set)
+    for site in calls:
+        for routine, sources in site["targets"].items():
+            for source in sources:
+                if source == "literal":
+                    continue
+                ((kind, where),) = source.items()
+                match kind:
+                    case "property" | "exit":
+                        name = f"property:{where['object']}:{where['number']}"
+                    case "queued":
+                        name = f"callback:{where['pc']}"
+                    case "passed":
+                        name = f"passed:{where['pc']}"
+                    case _:
+                        name = f"{kind}:{where}"
+                bindings[int(routine)].add(name)
+    return bindings
 
 
-def arguments(functions):
-    """Collect literal actual parameters forwarded through direct calls."""
-    seeds = []
-    edges = defaultdict(set)
-    for root, fn in functions.items():
-        for effect in fn["effects"]:
-            args = effect["args"]
-            if effect["op"] != "call" or "word" not in args[0]:
-                continue
-            for i, arg in enumerate(args[1:]):
-                dest = (str(2 * args[0]["word"]), i)
-                if "word" in arg:
-                    seeds.append((dest, arg["word"]))
-                if "input" in arg:
-                    edges[root, arg["input"]].add(dest)
-    return propagate(seeds, edges)
-
-
-def bases(fn, atom):
-    """Track table bases through pointer increments and loop joins."""
-    todo = [atom]
-    seen = set()
-    while todo:
-        value = todo.pop()
-        if "global" in value:
-            yield value["global"]["slot"]
-        elif "ref" in value and value["ref"] not in seen:
-            seen.add(value["ref"])
-            expr = fn["defs"][str(value["ref"])]
-            if expr["op"] in ("add", "sub"):
-                todo.append(expr["args"][0])
-            elif "phi" in expr["op"]:
-                todo.extend(expr["args"])
-
-
-def table_keys(fn, args):
-    """Pair the buffer pointer's global with its constant word offset."""
-    if "word" in args[1]:
-        for slot in bases(fn, args[0]):
-            yield slot, args[1]["word"]
-
-
-def registrations(functions):
-    """Index callback candidates by the table column receiving them."""
-    inputs = arguments(functions)
-    registered = defaultdict(set)
-    for root, fn in functions.items():
-        for effect in fn["effects"]:
-            if effect["op"] == "store_word":
-                args = effect["args"]
-                value = args[2]
-                for key in table_keys(fn, args):
-                    if "word" in value:
-                        registered[key].add(value["word"])
-                    if "input" in value:
-                        registered[key].update(inputs[root, value["input"]])
-    return registered
-
-
-def candidates(ir, fields):
-    """Find packed addresses consumed by indirect call operands."""
-    properties = defaultdict(list)
-    for key, field in fields.items():
-        if key.startswith("property:") and field["width"] == 2:
-            properties[int(key.split(":")[2])].append((key, field["initial"]))
-        if (
-            key.startswith("property:")
-            and field["width"] == 3
-            and field["initial"] & 255 == 0
-            and key.split(":")[2] in ir["grammar"]["directions"]
-        ):
-            yield key, field["initial"] >> 8
-    tables = registrations(ir["functions"])
-    for fn in ir["functions"].values():
-        for effect in fn["effects"]:
-            if effect["op"] != "call" or "ref" not in effect["args"][0]:
-                continue
-            expr = fn["defs"][str(effect["args"][0]["ref"])]
-            args = expr["args"]
-            if expr["op"] == "property":
-                yield from properties[args[1].get("word")]
-            if expr["op"] == "word_at":
-                for slot, index in table_keys(fn, args):
-                    for packed in tables[slot, index]:
-                        yield f"callback:{slot}:{index}", packed
-
-
-def expand(solver, path, story, fields, options):
-    """Relift the closure of discovered roots, retaining binding evidence."""
-    roots = defaultdict(set)
+def expand(solver, path, story, options):
+    """Return the closed IR and the bindings of dispatched routines."""
+    ir = json.loads(
+        subprocess.check_output([solver, path, "--ir", "--dispatch", *options])
+    )
+    if ir["story_sha256"] != hashlib.sha256(story).hexdigest():
+        raise ValueError("IR story mismatch")
+    ir.setdefault("grammar", {"directions": {}, "forms": []})
+    roots = labels(ir.get("calls", []))
     entry = int.from_bytes(story[6:8], "big") - 1
-    if entry >= 64 and story[entry] == 0:
+    if str(entry) in ir["functions"]:
         roots[entry].add("entry")
-    digest = hashlib.sha256(story).hexdigest()
-    while True:
-        args = [
-            solver,
-            path,
-            "--ir",
-            *options,
-            *(f"--routine={pc:x}" for pc in sorted(roots)),
-        ]
-        ir = json.loads(subprocess.check_output(args))
-        if ir["story_sha256"] != digest:
-            raise ValueError("IR story mismatch")
-        ir.setdefault("grammar", {"directions": {}, "forms": []})
-        found = set()
-        for label, packed in candidates(ir, fields):
-            pc = packed * 2
-            if (
-                64 <= pc < len(story)
-                and story[pc] <= 15
-                and pc + 1 + 2 * story[pc] < len(story)
-            ):
-                if (
-                    pc not in roots
-                    and str(pc) not in ir["functions"]
-                    and str(pc) not in ir["opaque"]
-                ):
-                    found.add(pc)
-                roots[pc].add(label)
-        if not found:
-            return ir, {pc: sorted(labels) for pc, labels in roots.items()}
+    return ir, {pc: sorted(names) for pc, names in roots.items()}

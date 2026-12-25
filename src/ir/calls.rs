@@ -86,12 +86,40 @@ impl Calls {
         checks["calls"] = json!(count);
     }
 
+    fn literal(values: &Values) -> bool {
+        values.words.len() == 1
+            && values
+                .words
+                .values()
+                .all(|via| via.iter().eq([&Via::Literal]))
+    }
+
+    /// Routines reached through a computed address.
+    pub fn indirect(&self) -> impl Iterator<Item = usize> + '_ {
+        let sites = self.sites.values().filter(|v| !Self::literal(v));
+        sites.flat_map(|v| v.words.keys().map(|&w| 2 * usize::from(w)))
+    }
+
+    /// Add predicted targets and the sites that have no others.
+    pub fn extend(&self, targets: &mut super::Targets) {
+        let mut open = BTreeSet::new();
+        for (&(_, pc), v) in &self.sites {
+            let known = targets.known.entry(pc).or_default();
+            known.extend(v.words.keys().map(|&w| 2 * usize::from(w)));
+            targets.closed.insert(pc);
+            if v.open {
+                open.insert(pc);
+            }
+        }
+        targets.closed.retain(|pc| !open.contains(pc));
+    }
+
     /// Indirect sites with the bindings of each target.
     pub fn report(&self) -> Value {
-        let literal = |v: &Values| {
-            v.words.len() == 1 && v.words.values().all(|via| via.iter().eq([&Via::Literal]))
-        };
-        let rows = self.sites.iter().filter(|(_, v)| v.open || !literal(v));
+        let rows = self
+            .sites
+            .iter()
+            .filter(|(_, v)| v.open || !Self::literal(v));
         rows.map(|(&(routine, pc), v)| {
             let targets = v
                 .words
@@ -694,8 +722,9 @@ impl<'a> Resolver<'a> {
         }
     }
 
-    /// Record observed writes at unknown sites or outside a closed value set.
-    pub fn check(&self, writes: &BTreeMap<usize, BTreeSet<u16>>) -> (usize, Vec<Value>) {
+    /// Count observed writes inside closed and open value sets, and record those
+    /// at unknown sites or outside a closed set.
+    pub fn check(&self, writes: &BTreeMap<usize, BTreeSet<u16>>) -> ([usize; 2], Vec<Value>) {
         let mut sites = BTreeMap::<usize, Vec<(usize, Option<Atom>)>>::new();
         for (&base, f) in self.functions {
             for e in &f.effects {
@@ -708,7 +737,7 @@ impl<'a> Resolver<'a> {
                 sites.entry(e.pc).or_default().push((base, value));
             }
         }
-        let mut count = 0;
+        let mut counts = [0; 2];
         let mut failures = Vec::new();
         for (pc, seen) in writes {
             let Some(rows) = sites.get(pc) else {
@@ -716,20 +745,22 @@ impl<'a> Resolver<'a> {
                 continue;
             };
             for &after in seen {
+                let mut open = false;
                 let known = rows.iter().any(|&(base, value)| {
                     value.is_none_or(|v| {
                         let values = self.values(base, v);
-                        values.open || values.words.contains_key(&after)
+                        open |= values.open;
+                        values.words.contains_key(&after)
                     })
                 });
-                if known {
-                    count += 1;
+                if known || open {
+                    counts[usize::from(open)] += 1;
                 } else {
                     failures.push(json!({"pc":pc,"unpredicted_value":after}));
                 }
             }
         }
-        (count, failures)
+        (counts, failures)
     }
 
     fn resolve(&mut self) -> Calls {
@@ -779,7 +810,8 @@ pub(super) fn close(
     let mut calls = Calls::default();
     loop {
         let list = roots.iter().copied().collect::<Vec<_>>();
-        let (functions, opaque) = super::program(vm, story, &list, &BTreeMap::new(), false)?;
+        let (functions, opaque) =
+            super::program(vm, story, &list, &super::Targets::default(), false)?;
         let next = Resolver::new(&functions, layout, &calls).resolve();
         let size = |c: &Calls| c.sites.values().map(|v| v.words.len()).sum::<usize>();
         let before = (roots.len(), size(&calls));

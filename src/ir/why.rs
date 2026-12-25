@@ -4,7 +4,7 @@ use super::{
     condition::{Conditions, Node},
     control,
     ssa::{Edge, Op, Value as Atom, Value::Global, Value::Input, Value::Ref, Value::Word},
-    world::Passage,
+    world::{Passage, Roles},
 };
 use crate::{Vm, syntax::Tables};
 use anyhow::{Context, Result, bail, ensure};
@@ -228,8 +228,14 @@ impl<'a> Graph<'a> {
                 match value {
                     Word(n) if !goal.want.accepts(n) => continue,
                     Word(_) => {}
-                    // Saving and restoring the field cannot introduce a value.
-                    Global { slot, .. } if goal.field == Field::Global(slot) => continue,
+                    // A saved copy returns a value the field already had.
+                    Global { slot, .. } if goal.field == Field::Global(slot) => {
+                        let condition = self.conditions.local(base, e.pc);
+                        let mut way = self.step((base, e.pc), condition, vec![]);
+                        way["restores"] = json!(true);
+                        ways.push(way);
+                        continue;
+                    }
                     _ => {
                         let values = self.r.values(base, value);
                         if !values.open && !values.words.keys().any(|&w| goal.want.accepts(w)) {
@@ -256,6 +262,8 @@ impl<'a> Graph<'a> {
             ways.push(json!({"start":true}));
         }
         let packed = (base / 2) as u16;
+        // Bindings shared by several call sites form one alternative.
+        let mut sites = BTreeMap::new();
         for &(caller, pc) in self.r.callers.get(&base).into_iter().flatten() {
             let bindings: BTreeSet<_> = self
                 .r
@@ -289,15 +297,21 @@ impl<'a> Graph<'a> {
                         continue;
                     }
                 };
-                let mut row = row;
-                row["call"] = json!(pc);
-                ways.push(row);
+                sites
+                    .entry(row.to_string())
+                    .or_insert((row, vec![]))
+                    .1
+                    .push(pc);
             }
             if direct {
                 let condition = self.conditions.local(caller, pc);
                 ways.push(self.step((caller, pc), condition, vec![]));
             }
         }
+        ways.extend(sites.into_values().map(|(mut row, calls)| {
+            row["calls"] = json!(calls);
+            row
+        }));
         json!({"any":ways})
     }
 
@@ -399,11 +413,11 @@ impl<'a> Graph<'a> {
                             }
                         }
                     }
-                    (Op::ByteAt | Op::WordAt, &[table, _]) => {
-                        ways = self.passages(base, def.pc, table, want);
-                        if ways.is_empty() {
-                            return json!({"unknown":def.pc});
-                        }
+                    (Op::ByteAt, &[table, Word(0)]) => {
+                        return match self.passages(base, def.pc, table, want) {
+                            Some(ways) => json!({"any":ways}),
+                            None => json!({"unknown":def.pc}),
+                        };
                     }
                     (Op::Property, &[Word(object), Word(number)]) => {
                         if let (Ok(o), Ok(n)) = (object.try_into(), number.try_into()) {
@@ -442,12 +456,10 @@ impl<'a> Graph<'a> {
     }
 
     /// Exits whose first byte supplies the wanted room.
-    fn passages(&mut self, base: usize, pc: usize, table: Atom, want: &Want) -> Vec<Value> {
+    fn passages(&mut self, base: usize, pc: usize, table: Atom, want: &Want) -> Option<Vec<Value>> {
         let f = &self.r.functions[&base];
         let is_exit = matches!(table, Ref(id) if f.defs[&id].op == Op::PropertyAddress);
-        let (true, Some(t)) = (is_exit, self.tables) else {
-            return Vec::new();
-        };
+        let t = self.tables.filter(|_| is_exit)?;
         let length = self.r.length(base, pc, table);
         // The flag tested on the door byte of the same record.
         let open = f.defs.values().find_map(|d| match (&d.op, &d.args[..]) {
@@ -487,7 +499,7 @@ impl<'a> Graph<'a> {
             }
             ways.push(row);
         }
-        ways
+        Some(ways)
     }
 
     /// Goals named by the tests of a formula.
@@ -601,7 +613,13 @@ impl<'a> Graph<'a> {
             .map(|(&id, goals)| (id, goals.iter().map(Goal::key).collect()))
             .collect();
         let formulas = self.tested.keys().copied().collect();
-        json!({"goal":goal.key(),"graph":graph,"unexpanded":open,"tests":tests,
+        let actions = self.tables.map_or(0, |t| t.actions.len());
+        let commands: BTreeMap<_, _> = (0..actions as u8)
+            .map(|n| (n, self.command(n)))
+            .filter(|(_, forms)| !forms.is_empty())
+            .collect();
+        let roles = Roles::new(self.r.functions, self.r);
+        json!({"goal":goal.key(),"roles":roles,"commands":commands,"graph":graph,"unexpanded":open,"tests":tests,
             "nodes":self.conditions.export(formulas)})
     }
 }
