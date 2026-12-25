@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from tools import domains, model
+from tools import domains, model, transitions
 
 
 def test_modular_closure():
@@ -124,3 +124,20 @@ def test_property_change():
         ],
     }
     assert list(model.deltas(turn)) == [("property:4:2", 256, 5)]
+
+
+def test_influences():
+    """Alternatives count as influences without becoming requirements."""
+    test = {"nonzero": True, "taken": {"pc": 12}}
+    slots = {pc: {"global": {"slot": pc, "at": pc}} for pc in (10, 11)}
+    fn = {
+        "defs": {},
+        "guards": {},
+        "blocks": {"10": [10], "11": [11], "12": [12]},
+        "tests": {str(pc): {**test, "value": slots[pc]} for pc in slots},
+        "control": {"11": [[10, False]], "12": [[10, True], [11, True]]},
+    }
+    effect = {"pc": 12, "op": "store_byte", "args": [{"word": n} for n in (1, 2, 3)]}
+    row = transitions.transition(fn, effect)
+    assert row["requires"] == []
+    assert row["influences"] == ["global:10", "global:11"]

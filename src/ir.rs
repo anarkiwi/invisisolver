@@ -1,4 +1,6 @@
 //! V3 handler semantics. All routine and instruction addresses are byte offsets.
+mod condition;
+mod control;
 mod events;
 pub(crate) use events::{Event, Tracker};
 mod memory;
