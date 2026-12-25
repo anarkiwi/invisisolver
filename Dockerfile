@@ -39,16 +39,7 @@ COPY pyproject.toml ./
 COPY tools/__init__.py tools/stories.py tools/frotz.py tools/test_frotz.py tools/test_scripts.py tools/
 COPY tests/replays/ tests/replays/
 COPY tests/scripts/ tests/scripts/
-ENV RAYON_NUM_THREADS=1 PYTEST_ADDOPTS="-n auto --dist=worksteal --durations=5 -rs"
-
-FROM playback AS playback-declared
-RUN pytest tools/test_scripts.py tools/test_frotz.py -k "not any_allowed_order and not constraints_matter"
-
-FROM playback AS playback-shuffled
-RUN pytest tools/test_scripts.py -k any_allowed_order
-
-FROM playback AS playback-reversed
-RUN pytest tools/test_scripts.py -k constraints_matter
+RUN RAYON_NUM_THREADS=1 pytest -n auto --dist=worksteal --durations=5 -rs tools/test_scripts.py tools/test_frotz.py
 
 FROM study-dependencies AS test
 ENV OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2

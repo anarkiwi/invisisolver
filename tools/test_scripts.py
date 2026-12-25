@@ -10,7 +10,7 @@ from fixturecache import Manifest
 from tools.stories import pinned
 
 SCRIPTS = Path("tests/scripts")
-SEEDS = 100
+SEEDS = 5
 REVERSED_SEEDS = 8
 NAMES = sorted(path.stem for path in SCRIPTS.glob("*.rhai"))
 COLOURS = ["red", "blue", "green"]

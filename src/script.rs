@@ -904,13 +904,16 @@ fn explain(game: &Arc<Game>, source: &str, seeds: RangeInclusive<u32>) -> Result
     let rows: Vec<_> = trials
         .into_par_iter()
         .map(|(mut row, order, seeds)| {
-            let runs = seeds.into_par_iter();
-            let runs: Vec<_> = runs
-                .map(|(seed, limit)| attempt(game, source, seed, false, &order, limit))
-                .collect();
-            let won = runs.iter().filter(|run| run.passed).count();
-            let failed = runs.iter().find(|run| !run.passed).map(|run| &run.row);
-            let error = failed.map(|row| row["error"].as_str().unwrap_or("the goal is not met"));
+            // One loss proves the constraint, so later seeds are not played.
+            let mut won = 0;
+            let failed = seeds.iter().find_map(|&(seed, limit)| {
+                let run = attempt(game, source, seed, false, &order, limit);
+                won += usize::from(run.passed);
+                (!run.passed).then_some(run.row)
+            });
+            let error = failed
+                .as_ref()
+                .map(|row| row["error"].as_str().unwrap_or("the goal is not met"));
             let verdict = match error {
                 None => "unneeded",
                 Some(error) if error.contains(plan::CYCLE) => "implied",
@@ -919,8 +922,8 @@ fn explain(game: &Arc<Game>, source: &str, seeds: RangeInclusive<u32>) -> Result
             };
             row["verdict"] = json!(verdict);
             row["won"] = json!(won);
-            row["played"] = json!(runs.len());
-            row["in"] = json!(failed.map(|row| &row["task"]));
+            row["played"] = json!(won + usize::from(failed.is_some()));
+            row["in"] = json!(failed.as_ref().map(|row| &row["task"]));
             row["error"] = json!(error);
             row
         })
