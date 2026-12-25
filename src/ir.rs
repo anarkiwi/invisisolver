@@ -1,4 +1,5 @@
 //! V3 handler semantics. All routine and instruction addresses are byte offsets.
+mod calls;
 mod condition;
 mod control;
 mod events;
@@ -326,6 +327,7 @@ pub fn run(story: &[u8], args: &[String]) -> Result<()> {
     let mut path = None;
     let mut seed = 1;
     let mut handlers = false;
+    let mut dispatch = false;
     let mut view = View::Full;
     for arg in args {
         if arg == "--stats" || arg == "--dot" || arg.starts_with("--explain=") {
@@ -346,6 +348,8 @@ pub fn run(story: &[u8], args: &[String]) -> Result<()> {
             ensure!(path.replace(p).is_none(), "one trace file");
         } else if let Some(value) = arg.strip_prefix("--seed=") {
             seed = value.parse()?;
+        } else if arg == "--dispatch" {
+            dispatch = true;
         } else if arg == "--handlers" {
             handlers = true;
         } else {
@@ -371,6 +375,14 @@ pub fn run(story: &[u8], args: &[String]) -> Result<()> {
             report["grammar"] = syntax::report(&t, vm.entries().len());
         }
     }
+    let mut graph = None;
+    if dispatch {
+        let tables = syntax::parse(story, vm.entries()).ok();
+        let layout = calls::Layout::new(&vm, story, tables.as_ref());
+        let (functions, opaque, calls) = calls::close(&vm, story, &layout, roots.clone())?;
+        roots.extend(functions.keys().chain(opaque.keys()));
+        graph = Some(calls);
+    }
     let mut observed = BTreeMap::new();
     if let Some(path) = path {
         let commands = fs::read_to_string(path)?
@@ -383,6 +395,9 @@ pub fn run(story: &[u8], args: &[String]) -> Result<()> {
         observed = trace.calls;
         roots.extend(observed.values().flatten().copied());
         report["trace"] = trace.report;
+        if let Some(graph) = &graph {
+            graph.check(&observed, &mut report["trace"]["checks"]);
+        }
     }
 
     let mut ir = analyze(
@@ -396,6 +411,9 @@ pub fn run(story: &[u8], args: &[String]) -> Result<()> {
     if let Value::String(dot) = ir {
         print!("{dot}");
         return Ok(());
+    }
+    if let Some(graph) = &graph {
+        report["calls"] = graph.report();
     }
     if view != View::Full {
         report.as_object_mut().unwrap().remove("trace");
