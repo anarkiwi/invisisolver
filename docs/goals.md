@@ -45,6 +45,7 @@ A condition is an atom or `{"all": [...]}`, `{"any": [...]}` or `{"not": ...}`.
 | `state=here(X)` | the object is directly in the current room |
 | `set=OBJECT,N`, `clear=OBJECT,N` | attribute N is set or clear |
 | `global:N=V` | a global compares as a signed word. Also `!=`, `<`, `<=`, `>`, `>=` |
+| `property:OBJECT:N=V` | a one- or two-byte property compares as a signed word, with the same operators |
 | `score>=V`, `turns<=V` | the status line value compares, in stories that show a score |
 | `time>=H:MM` | the status line clock compares, in stories that show the time |
 | `room=NAME` | the status room has this exact name |

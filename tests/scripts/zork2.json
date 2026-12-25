@@ -1,0 +1,1050 @@
+{
+ "story_sha256": "39e3a8bda879e9296ac05c8bdcdae12a1a6fb447a1ef531838e82cfa2db210ac",
+ "goal": "pc=acfb",
+ "never": "global:85>0",
+ "steps": [
+  "get lamp and sword",
+  "light lamp",
+  {
+   "on": "spell",
+   "when": "global:14>0",
+   "do": [
+    {
+     "until": "global:14=0",
+     "max": 40,
+     "do": [
+      "wait"
+     ]
+    }
+   ]
+  },
+  {
+   "on": "lamp",
+   "when": {
+    "any": [
+     {
+      "all": [
+       "state=here(lamp)",
+       {
+        "not": "state=carry(lamp)"
+       }
+      ]
+     },
+     {
+      "all": [
+       "state=carry(lamp)",
+       "state=off(lamp)"
+      ]
+     }
+    ]
+   },
+   "do": [
+    {
+     "if": {
+      "not": "state=carry(lamp)"
+     },
+     "then": [
+      "get lamp"
+     ],
+     "else": []
+    },
+    {
+     "if": "state=off(lamp)",
+     "then": [
+      "turn on lamp"
+     ],
+     "else": []
+    }
+   ]
+  },
+  {
+   "until": "in=huge dead dragon:Deep Ford",
+   "max": 60,
+   "do": [
+    {
+     "until": "state=carry(sword)",
+     "max": 8,
+     "do": [
+      {
+       "goto": "sword"
+      },
+      "get sword"
+     ]
+    },
+    {
+     "if": "state=here(huge red dragon)",
+     "then": [
+      "hit dragon with sword",
+      {
+       "if": "room=Cool Room",
+       "then": [
+        "w"
+       ],
+       "else": [
+        "s"
+       ]
+      }
+     ],
+     "else": [
+      {
+       "goto": "huge red dragon"
+      }
+     ]
+    }
+   ]
+  },
+  "drop sword",
+  {
+   "goto": "Gazebo"
+  },
+  "get teapot, mat, letter opener, matchbook and paper",
+  {
+   "until": "state=carry(place mat)",
+   "max": 8,
+   "do": [
+    {
+     "goto": "place mat"
+    },
+    "get mat"
+   ]
+  },
+  {
+   "until": "state=carry(letter opener)",
+   "max": 8,
+   "do": [
+    {
+     "goto": "letter opener"
+    },
+    "get opener"
+   ]
+  },
+  {
+   "until": "state=carry(matchbook)",
+   "max": 8,
+   "do": [
+    {
+     "goto": "matchbook"
+    },
+    "get matchbook"
+   ]
+  },
+  {
+   "until": "state=carry(newspaper)",
+   "max": 8,
+   "do": [
+    {
+     "goto": "newspaper"
+    },
+    "get newspaper"
+   ]
+  },
+  {
+   "until": "state=carry(china teapot)",
+   "max": 8,
+   "do": [
+    {
+     "goto": "china teapot"
+    },
+    "get teapot"
+   ]
+  },
+  {
+   "at": "Deep Ford",
+   "do": [
+    "fill pot with water"
+   ]
+  },
+  {
+   "at": "Tiny Room",
+   "do": [
+    "open lid",
+    "put mat under door",
+    "put opener in keyhole",
+    "remove opener",
+    "drop opener",
+    "pull mat",
+    {
+     "until": "state=carry(rusty iron key)",
+     "max": 8,
+     "do": [
+      {
+       "goto": "rusty iron key"
+      },
+      "get rusty key"
+     ]
+    },
+    "unlock door with rusty key",
+    "open door",
+    "drop rusty key"
+   ]
+  },
+  {
+   "until": "state=carry(blue crystal sphere)",
+   "max": 8,
+   "do": [
+    {
+     "goto": "blue crystal sphere"
+    },
+    "get blue sphere"
+   ]
+  },
+  {
+   "at": "Dragon's Lair",
+   "do": [
+    {
+     "until": "in=golden dragon statuette:cretin",
+     "max": 60,
+     "do": [
+      "open chest",
+      "get dragon"
+     ]
+    }
+   ]
+  },
+  {
+   "goto": "Marble Hall",
+   "avoid": [
+    "Carousel Room"
+   ]
+  },
+  {
+   "until": {
+    "any": [
+     "in=#204:Path Near Stream",
+     "in=#204:Formal Garden",
+     "in=#204:North End of Garden",
+     "in=#204:Gazebo"
+    ]
+   },
+   "max": 20,
+   "do": [
+    "wait"
+   ]
+  },
+  {
+   "until": "room=Path Near Stream",
+   "max": 4,
+   "do": [
+    "e"
+   ]
+  },
+  {
+   "goto": "Gazebo",
+   "avoid": [
+    "Carousel Room"
+   ]
+  },
+  {
+   "until": {
+    "any": [
+     "state=carry(delicate gold key)",
+     "in=delicate gold key:Gazebo"
+    ]
+   },
+   "max": 30,
+   "do": [
+    "wait"
+   ]
+  },
+  {
+   "until": "state=carry(delicate gold key)",
+   "max": 8,
+   "do": [
+    {
+     "goto": "delicate gold key"
+    },
+    "get gold key"
+   ]
+  },
+  {
+   "goto": "Riddle Room"
+  },
+  "answer \"a well\"",
+  {
+   "goto": "Circular Room"
+  },
+  "drop dragon and paper",
+  {
+   "until": "room=Top of Well",
+   "max": 8,
+   "do": [
+    {
+     "if": "in=cretin:wooden bucket",
+     "then": [
+      "drop water"
+     ],
+     "else": [
+      "get in bucket"
+     ]
+    }
+   ]
+  },
+  "get out of bucket",
+  {
+   "at": "Tea Room",
+   "do": [
+    "drop teapot",
+    "get red, blue and green cake",
+    "eat green"
+   ]
+  },
+  {
+   "at": "Pool Room",
+   "do": [
+    "put red cake in pool",
+    {
+     "until": "state=carry(package of candy)",
+     "max": 8,
+     "do": [
+      "get candy"
+     ]
+    }
+   ]
+  },
+  {
+   "at": "Posts Room",
+   "do": [
+    "eat blue cake"
+   ]
+  },
+  {
+   "at": "Low Room",
+   "do": [
+    "robot, east and south"
+   ]
+  },
+  {
+   "goto": "Dingy Closet"
+  },
+  {
+   "until": "room=Cage",
+   "max": 5,
+   "do": [
+    "get red sphere"
+   ]
+  },
+  "robot, lift cage",
+  {
+   "until": "state=carry(red crystal sphere)",
+   "max": 8,
+   "do": [
+    {
+     "goto": "red crystal sphere"
+    },
+    "get red sphere"
+   ]
+  },
+  "robot, north and press triangular button",
+  {
+   "until": "state=carry(china teapot)",
+   "max": 8,
+   "do": [
+    {
+     "goto": "china teapot"
+    },
+    "get teapot"
+   ]
+  },
+  {
+   "goto": "Top of Well"
+  },
+  {
+   "until": "room=Circular Room",
+   "max": 8,
+   "do": [
+    {
+     "if": "in=cretin:wooden bucket",
+     "then": [
+      "fill teapot"
+     ],
+     "else": [
+      "get in bucket"
+     ]
+    }
+   ]
+  },
+  "get out of bucket",
+  {
+   "goto": "Carousel Room"
+  },
+  "drop teapot, rose, candy and gold key",
+  {
+   "until": "state=carry(golden dragon statuette)",
+   "max": 8,
+   "do": [
+    {
+     "goto": "golden dragon statuette"
+    },
+    "get dragon"
+   ]
+  },
+  {
+   "until": "state=carry(newspaper)",
+   "max": 8,
+   "do": [
+    {
+     "goto": "newspaper"
+    },
+    "get newspaper"
+   ]
+  },
+  {
+   "until": "state=carry(pearl necklace)",
+   "max": 8,
+   "do": [
+    {
+     "goto": "pearl necklace"
+    },
+    "get necklace"
+   ]
+  },
+  {
+   "goto": "Carousel Room"
+  },
+  "open box",
+  "drop necklace and dragon",
+  {
+   "until": "state=carry(brick)",
+   "max": 8,
+   "do": [
+    {
+     "goto": "brick"
+    },
+    "get brick"
+   ]
+  },
+  {
+   "until": "state=carry(black string)",
+   "max": 8,
+   "do": [
+    {
+     "goto": "black string"
+    },
+    "get string"
+   ]
+  },
+  {
+   "until": "state=carry(ruby)",
+   "max": 8,
+   "do": [
+    {
+     "goto": "ruby"
+    },
+    "get ruby"
+   ]
+  },
+  {
+   "until": "state=carry(newspaper)",
+   "max": 8,
+   "do": [
+    {
+     "goto": "newspaper"
+    },
+    "get newspaper"
+   ]
+  },
+  {
+   "until": "state=carry(matchbook)",
+   "max": 8,
+   "do": [
+    {
+     "goto": "matchbook"
+    },
+    "get matchbook"
+   ]
+  },
+  {
+   "goto": "Volcano Bottom"
+  },
+  {
+   "off": "spell"
+  },
+  {
+   "off": "lamp"
+  },
+  "open receptacle",
+  "put paper in receptacle",
+  "get in basket",
+  {
+   "until": {
+    "not": "room=Volcano Bottom"
+   },
+   "max": 6,
+   "do": [
+    {
+     "if": "in=newspaper:receptacle",
+     "then": [
+      "strike match",
+      "burn paper"
+     ],
+     "else": []
+    },
+    "wait"
+   ]
+  },
+  {
+   "until": "room=Narrow Ledge",
+   "max": 60,
+   "do": [
+    {
+     "if": "room=Volcano Near Small Ledge",
+     "then": [
+      "w"
+     ],
+     "else": [
+      "wait"
+     ]
+    }
+   ]
+  },
+  "tie wire to hook",
+  {
+   "on": "spell",
+   "when": "global:14>0",
+   "do": [
+    {
+     "until": "global:14=0",
+     "max": 40,
+     "do": [
+      "wait"
+     ]
+    }
+   ]
+  },
+  {
+   "on": "lamp",
+   "when": {
+    "any": [
+     {
+      "all": [
+       "state=here(lamp)",
+       {
+        "not": "state=carry(lamp)"
+       }
+      ]
+     },
+     {
+      "all": [
+       "state=carry(lamp)",
+       "state=off(lamp)"
+      ]
+     }
+    ]
+   },
+   "do": [
+    {
+     "if": {
+      "not": "state=carry(lamp)"
+     },
+     "then": [
+      "get lamp"
+     ],
+     "else": []
+    },
+    {
+     "if": "state=off(lamp)",
+     "then": [
+      "turn on lamp"
+     ],
+     "else": []
+    }
+   ]
+  },
+  "get out of basket",
+  {
+   "at": "Library",
+   "do": [
+    "open purple book"
+   ]
+  },
+  {
+   "until": "state=carry(Flathead stamp)",
+   "max": 8,
+   "do": [
+    {
+     "goto": "Flathead stamp"
+    },
+    "get stamp"
+   ]
+  },
+  {
+   "until": "state=carry(priceless zorkmid)",
+   "max": 8,
+   "do": [
+    {
+     "goto": "priceless zorkmid"
+    },
+    "get zorkmid"
+   ]
+  },
+  {
+   "until": "state=carry(brick)",
+   "max": 8,
+   "do": [
+    {
+     "goto": "brick"
+    },
+    "get brick"
+   ]
+  },
+  {
+   "until": "state=carry(black string)",
+   "max": 8,
+   "do": [
+    {
+     "goto": "black string"
+    },
+    "get string"
+   ]
+  },
+  {
+   "goto": "Narrow Ledge"
+  },
+  "put string in brick",
+  "get in basket",
+  {
+   "off": "spell"
+  },
+  {
+   "off": "lamp"
+  },
+  "untie wire",
+  {
+   "until": "room=Volcano Near Wide Ledge",
+   "max": 60,
+   "do": [
+    "wait"
+   ]
+  },
+  "drop all",
+  {
+   "until": "room=Wide Ledge",
+   "max": 60,
+   "do": [
+    {
+     "if": "room=Volcano Near Wide Ledge",
+     "then": [
+      "w"
+     ],
+     "else": [
+      "wait"
+     ]
+    }
+   ]
+  },
+  "tie wire to hook",
+  {
+   "on": "spell",
+   "when": "global:14>0",
+   "do": [
+    {
+     "until": "global:14=0",
+     "max": 40,
+     "do": [
+      "wait"
+     ]
+    }
+   ]
+  },
+  "wait",
+  "wait",
+  "wait",
+  "wait",
+  "take all",
+  {
+   "on": "lamp",
+   "when": {
+    "any": [
+     {
+      "all": [
+       "state=here(lamp)",
+       {
+        "not": "state=carry(lamp)"
+       }
+      ]
+     },
+     {
+      "all": [
+       "state=carry(lamp)",
+       "state=off(lamp)"
+      ]
+     }
+    ]
+   },
+   "do": [
+    {
+     "if": {
+      "not": "state=carry(lamp)"
+     },
+     "then": [
+      "get lamp"
+     ],
+     "else": []
+    },
+    {
+     "if": "state=off(lamp)",
+     "then": [
+      "turn on lamp"
+     ],
+     "else": []
+    }
+   ]
+  },
+  "get out of basket",
+  {
+   "until": "state=carry(brick)",
+   "max": 8,
+   "do": [
+    {
+     "goto": "brick"
+    },
+    "get brick"
+   ]
+  },
+  {
+   "until": "state=carry(matchbook)",
+   "max": 8,
+   "do": [
+    {
+     "goto": "matchbook"
+    },
+    "get matchbook"
+   ]
+  },
+  {
+   "at": "Dusty Room",
+   "do": [
+    "put brick in hole"
+   ]
+  },
+  "light match",
+  "burn string",
+  "n",
+  "wait",
+  {
+   "at": "Dusty Room",
+   "do": [
+    {
+     "until": "state=carry(gaudy crown)",
+     "max": 5,
+     "do": [
+      "get crown"
+     ]
+    }
+   ]
+  },
+  {
+   "goto": "Wide Ledge"
+  },
+  "get in basket",
+  "close receptacle",
+  {
+   "off": "spell"
+  },
+  {
+   "off": "lamp"
+  },
+  "untie wire",
+  {
+   "until": "room=Volcano Bottom",
+   "max": 60,
+   "do": [
+    "wait"
+   ]
+  },
+  "get out of basket",
+  {
+   "on": "spell",
+   "when": "global:14>0",
+   "do": [
+    {
+     "until": "global:14=0",
+     "max": 40,
+     "do": [
+      "wait"
+     ]
+    }
+   ]
+  },
+  {
+   "on": "lamp",
+   "when": {
+    "any": [
+     {
+      "all": [
+       "state=here(lamp)",
+       {
+        "not": "state=carry(lamp)"
+       }
+      ]
+     },
+     {
+      "all": [
+       "state=carry(lamp)",
+       "state=off(lamp)"
+      ]
+     }
+    ]
+   },
+   "do": [
+    {
+     "if": {
+      "not": "state=carry(lamp)"
+     },
+     "then": [
+      "get lamp"
+     ],
+     "else": []
+    },
+    {
+     "if": "state=off(lamp)",
+     "then": [
+      "turn on lamp"
+     ],
+     "else": []
+    }
+   ]
+  },
+  {
+   "until": "in=gaudy crown:Carousel Room",
+   "max": 8,
+   "do": [
+    {
+     "until": "state=carry(gaudy crown)",
+     "max": 8,
+     "do": [
+      {
+       "goto": "gaudy crown"
+      },
+      "get crown"
+     ]
+    },
+    {
+     "goto": "Carousel Room"
+    },
+    "drop crown"
+   ]
+  },
+  {
+   "until": "in=Flathead stamp:Carousel Room",
+   "max": 8,
+   "do": [
+    {
+     "until": "state=carry(Flathead stamp)",
+     "max": 8,
+     "do": [
+      {
+       "goto": "Flathead stamp"
+      },
+      "get stamp"
+     ]
+    },
+    {
+     "goto": "Carousel Room"
+    },
+    "drop stamp"
+   ]
+  },
+  {
+   "until": "in=priceless zorkmid:Carousel Room",
+   "max": 8,
+   "do": [
+    {
+     "until": "state=carry(priceless zorkmid)",
+     "max": 8,
+     "do": [
+      {
+       "goto": "priceless zorkmid"
+      },
+      "get zorkmid"
+     ]
+    },
+    {
+     "goto": "Carousel Room"
+    },
+    "drop zorkmid"
+   ]
+  },
+  {
+   "until": "in=ruby:Carousel Room",
+   "max": 8,
+   "do": [
+    {
+     "until": "state=carry(ruby)",
+     "max": 8,
+     "do": [
+      {
+       "goto": "ruby"
+      },
+      "get ruby"
+     ]
+    },
+    {
+     "goto": "Carousel Room"
+    },
+    "drop ruby"
+   ]
+  },
+  {
+   "until": "state=carry(portrait of J. Pierpont Flathead)",
+   "max": 8,
+   "do": [
+    {
+     "goto": "portrait of J. Pierpont Flathead"
+    },
+    "get portrait"
+   ]
+  },
+  {
+   "goto": "Safety Depository"
+  },
+  "go through curtain",
+  "go through south wall",
+  "go through curtain",
+  {
+   "until": "state=carry(stack of zorkmid bills)",
+   "max": 5,
+   "do": [
+    "get bills"
+   ]
+  },
+  "go through north wall",
+  {
+   "until": {
+    "all": [
+     {
+      "not": "state=carry(portrait of J. Pierpont Flathead)"
+     },
+     {
+      "not": "state=carry(stack of zorkmid bills)"
+     }
+    ]
+   },
+   "max": 5,
+   "do": [
+    "drop portrait and bills"
+   ]
+  },
+  {
+   "goto": "West Teller's Room"
+  },
+  {
+   "goto": "Safety Depository"
+  },
+  "get portrait and bills",
+  "go through curtain",
+  {
+   "goto": "Stairway"
+  },
+  "d",
+  "sw",
+  "get club",
+  "se",
+  "ne",
+  "nw",
+  "sw",
+  "s",
+  "u",
+  {
+   "goto": "Carousel Room"
+  },
+  {
+   "until": "in=matchbook:Carousel Room",
+   "max": 8,
+   "do": [
+    {
+     "until": "state=carry(matchbook)",
+     "max": 8,
+     "do": [
+      {
+       "goto": "matchbook"
+      },
+      "get matchbook"
+     ]
+    },
+    {
+     "goto": "Carousel Room"
+    },
+    "drop matchbook"
+   ]
+  },
+  {
+   "until": "state=carry(package of candy)",
+   "max": 8,
+   "do": [
+    {
+     "goto": "package of candy"
+    },
+    "get candy"
+   ]
+  },
+  {
+   "until": "state=carry(delicate gold key)",
+   "max": 8,
+   "do": [
+    {
+     "goto": "delicate gold key"
+    },
+    "get gold key"
+   ]
+  },
+  {
+   "at": "Guarded Room",
+   "do": [
+    "give candy to lizard",
+    "unlock door with gold key",
+    "open door"
+   ]
+  },
+  "s",
+  "w",
+  "put blue sphere in sapphire stand",
+  "put red sphere in ruby stand",
+  "w",
+  "turn off lamp",
+  "throw club at aquarium",
+  "get clear sphere",
+  "e",
+  "put clear sphere in diamond stand",
+  "get sphere",
+  "s",
+  "put sphere on pentagram",
+  "give gold key, portrait and bills to demon",
+  "n",
+  "e",
+  "turn on lamp",
+  "n",
+  "n",
+  "ne",
+  "get violin, necklace, ruby, zorkmid, stamp, crown and dragon",
+  "sw",
+  "sw",
+  "s",
+  "w",
+  "s",
+  "give violin, necklace, ruby, stamp, zorkmid, crown and dragon to demon",
+  "demon, give me wand",
+  "get wand",
+  "n",
+  "e",
+  "n",
+  "n",
+  "ne",
+  "s",
+  "point wand at menhir",
+  "say \"float\"",
+  "sw",
+  "get collar",
+  "ne",
+  "s",
+  "d",
+  "d",
+  "put collar on dog",
+  "e",
+  "open door",
+  "s",
+  "turn off lamp",
+  "open secret door",
+  "s"
+ ]
+}

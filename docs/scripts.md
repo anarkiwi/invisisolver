@@ -8,7 +8,7 @@ solver=target/release/invisisolver
 "$solver" target/zork1.z3 --play tests/scripts/zork1.json --seeds=7 --trace
 ```
 
-Each seed prints one JSON row with `passed`, `commands` and `error`. A failed row has the `last` turn, and `--trace` lists every turn. A turn gives the command, room, output, waiting input instruction (`prompt`), the objects that `moved` with their old and new parents, and whether the game drew a `random` number. The process fails unless every seed passes. Seeds follow dfrotz.
+Each seed prints one JSON row with `passed`, `commands` and `error`. A failed row has the `last` turn, and `--trace` lists every turn. A turn gives the command, room, output, waiting input instruction (`prompt`), the objects that `moved` with their old and new parents, the changed `flags` as object, attribute and new value, the changed `globals` with their old and new values, and whether the game drew a `random` number. The process fails unless every seed passes. Seeds follow dfrotz.
 
 ## File
 
@@ -38,7 +38,8 @@ Conditions use the [goal atoms](goals.md#atoms) with `all`, `any` and `not`. `@N
 | `{"expect": C}` | fails unless C holds |
 | `{"on": ID, "when": C, "do": [...]}` | from now on, runs the steps after any command that leaves C true. Handlers do not interrupt each other |
 | `{"off": ID}` | removes a handler |
-| `{"goto": ROOM, "avoid": [...]}` | walks the shortest way over the exits in the [map](dependencies.md#world) that doors and flags allow now. It replans if something moves the player and skips an exit that did not lead anywhere |
+| `{"goto": ROOM, "avoid": [...]}` | walks the shortest way over the exits in the [map](dependencies.md#world) that doors and flags allow now. It replans if something moves the player and skips an exit that did not lead anywhere. An object stands for the room that holds it now |
+| `{"at": ROOM, "do": [...]}` | runs the steps in ROOM, walking back before each one if something moved the player |
 | `{"let": NAME, "global": N, "map": {...}}` | reads a global, optionally through a table |
 
 Name objects and rooms by their text. Numbers change between releases. Use `#ID` only where several objects share a name, as in a maze.

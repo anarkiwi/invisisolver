@@ -1,0 +1,31 @@
+{
+  "story_sha256": "f9114633540afa98c3bb97d1b07ffafd0c0aa20ce179d48aa7e5f46953e0904d",
+  "names": {"asked": "prompt=f012", "monica": "in=#68:#207"},
+  "goal": "pc=16dfc",
+  "steps": [
+    {"on": "answer", "when": "@asked", "do": [{"until": {"not": "@asked"}, "do": ["yes"]}]},
+    "n", "n", "ring bell", "e",
+    {"until": "room=office", "max": 60, "do": ["wait"]},
+    "sit on wooden chair", "read note",
+    {"until": "in=muddy handgun:office path", "max": 60, "do": ["wait"]},
+    "stand up", "push button", "examine clock", "get keys", "examine keyhole", "unlock back door", "open back door",
+    "e", "s", "get muddy handgun", "n", "w", "analyze powder", "examine window", "get green wire", "w", "n", "n",
+    "open butler's door", "w", "open mystery book", "get receipt", "read receipt", "e", "s", "s", "unlock garage door",
+    "open garage door", "s", "unlock workshop door", "open workshop door", "e", "wait for duffy",
+    "analyze muddy handgun", "wait for duffy", "analyze green wire", "wait for duffy",
+    {"off": "answer"},
+    {"until": "in=#68:#197", "max": 90, "do": [{"if": "@asked", "then": ["yes"], "else": ["wait"]}]},
+    {"if": "@asked", "then": ["no"]},
+    {"goto": "#197"},
+    {"until": "in=#68:#197", "max": 20, "do": [{"if": "@asked", "then": ["yes"], "else": ["wait"]}]},
+    {"if": "@asked", "then": ["no"]},
+    "ask monica about mr. linder",
+    {"until": "@monica", "max": 60, "do": [{"if": "@asked", "then": ["yes"], "else": ["wait"]}]},
+    {"if": "@asked", "then": ["no"]},
+    {"goto": "#207"},
+    "handcuff monica", "search monica", "unlock clock", "open clock", "search monica",
+    {"until": "global:13=0", "do": [{"if": "@asked", "then": ["yes"], "else": ["wait"]}]},
+    {"if": "@asked", "then": ["no"]},
+    "arrest monica", "yes"
+  ]
+}

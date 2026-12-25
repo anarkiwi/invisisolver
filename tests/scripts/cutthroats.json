@@ -1,0 +1,115 @@
+{
+  "story_sha256": "7b163a675a494a6373fc98742d02c11dc11d6e4178c3caeaadf6f250c90c5e1a",
+  "names": {"asked": "prompt=96c6", "coin": "global:184=1"},
+  "goal": "pc=110c6",
+  "never": {"all": ["prompt=9638", {"not": "pc=110c6"}]},
+  "steps": [
+    {"on": "shark", "when": "state=here(shark)", "do": ["open shark repellent"]},
+    "wind watch", "get out of bed", "open dresser", "get passbook and room key", "open door", "n", "close door",
+    "lock door",
+    {"goto": "The Shanty"},
+    "sit", "order food", "order drink", "eat food", "drink drink",
+    {"until": "global:17>=4", "max": 40, "do": ["wait"]},
+    "yes", "get out of chair",
+    {"goto": "#154"},
+    {"until": "global:75!=0", "do": ["wait"]},
+    "n", "withdraw $603",
+    {"goto": "#153"},
+    "drop passbook",
+    {"goto": "#169"},
+    {"until": "global:15>=4", "max": 40, "do": ["wait"]},
+    {"goto": "Point Lookout"},
+    {"until": "global:14>=1", "max": 40, "do": ["wait"]},
+    "yes", "show $500",
+    {"if": "@coin", "then": ["yes"], "else": ["no"]},
+    {"goto": "Outfitters Int'l"},
+    {"until": "global:12>0", "max": 40, "do": ["wait"]},
+    {"let": "chip", "global": 12},
+    "give ${chip}", "buy flashlight and repellent",
+    {"if": {"not": "@coin"}, "then": ["buy c battery and putty", "buy electromagnet", "rent compressor"]},
+    {"goto": "The Shanty"},
+    "sit", "order food", "order drink", "eat food", "drink drink", "get out of chair",
+    {"goto": "Ferry Landing"},
+    {"until": "in=Merchant Seaman's card:McGinty", "max": 90, "do": ["wait"]},
+    {"goto": "#152"},
+    {
+      "until": {"all": ["in=Merchant Seaman's card:envelope", {"not": "in=McGinty:McGinty Salvage"}, {"not": "in=McGinty:#162"}]},
+      "max": 90,
+      "do": ["wait"]
+    },
+    "open window", "enter window", "get envelope", "n",
+    {
+      "if": {"not": "@coin"},
+      "then": [
+        {"goto": "Upstairs Hallway"},
+        "unlock door", "open door", "s", "get all from closet", "n", "close door", "lock door",
+        {"goto": "#97"},
+        {"goto": "#61"},
+        "hide envelope under bunk",
+        {"goto": "#58"}
+      ],
+      "else": [{"goto": "#97"}, {"goto": "#80"}, "hide envelope under bunk", {"goto": "#73"}]
+    },
+    {
+      "until": {"all": ["global:103!=0", "global:102!=0"]},
+      "max": 60,
+      "do": [
+        {
+          "if": "state=here(Johnny Red)",
+          "then": [
+            {
+              "if": "@coin",
+              "then": ["latitude is 40", "longitude is 45"],
+              "else": ["latitude is 25", "longitude is 25"]
+            }
+          ],
+          "else": ["wait"]
+        }
+      ]
+    },
+    {"if": "@coin", "then": [{"goto": "#80"}], "else": [{"goto": "#61"}]},
+    {"until": "in=cretin:bunk", "max": 40, "do": ["wait"]},
+    "get out of bunk", "get envelope",
+    {
+      "if": "@coin",
+      "then": [
+        {"goto": "#86"},
+        "get flashlight and repellent and suit",
+        {"goto": "#77"},
+        "eat stew", "drink water",
+        {"goto": "#73"},
+        "show envelope to johnny", "wear suit",
+        {"goto": "#91"},
+        {"until": "state=here(Johnny Red)", "do": ["wait"]},
+        "attach airhose to suit", "turn on compressor", "dive in ocean", "turn on flashlight",
+        {"until": "room=Top Deck", "max": 20, "do": ["d"]},
+        "d", "s", "get iron bar", "s", "s", "move bunks with bar", "wedge bar under bunks", "s", "d", "n", "n", "n",
+        "get sword", "n", "push maple chest south", "push maple chest south", "push oak chest west",
+        {"until": "state=here(#28)", "do": ["wait"]},
+        "get orange line", "tie orange line to oak chest", "pull orange line", "e", "push maple chest south",
+        "push maple chest south", "stand on maple chest", "u", "n", "n", "push cask north", "push cask north",
+        "stand on cask", "cut rope with sword", "drop sword", "u",
+        {"until": "pc=110c6", "max": 14, "do": ["u"]}
+      ],
+      "else": [
+        "get wet suit", "wear wet suit", "get flippers", "wear flippers", "get mask", "get air tank",
+        {"goto": "#65"},
+        "get drill", "open panel", "get c battery", "put c battery in drill", "close panel", "fill tank with air",
+        "get flashlight", "get canister", "get tube", "get electromagnet",
+        {"goto": "#60"},
+        "eat stew", "drink water", "wear mask",
+        {"goto": "#58"},
+        "show envelope to johnny",
+        {"goto": "#67"},
+        "wear air tank",
+        {"until": "state=here(Johnny Red)", "do": ["wait"]},
+        "dive in ocean", "turn on flashlight",
+        {"until": "room=Top Deck", "do": ["d"]},
+        "d", "d", "s", "open door", "s", "put magnet on mine", "turn on magnet", "drop magnet", "u", "remove tank", "s",
+        "s", "turn drill on", "drill safe with drill", "turn drill off", "get glass case", "n", "n", "wear air tank",
+        "d", "n", "u", "turn drill on", "drill case with drill", "open tube", "put glob on case", "d", "n",
+        {"until": "pc=110c6", "max": 9, "do": ["u"]}
+      ]
+    }
+  ]
+}

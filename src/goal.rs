@@ -108,6 +108,7 @@ pub(crate) enum Leaf {
     Parent(u8, u8),
     Flag(Attribute),
     Global(u8, Compare, i16),
+    Property(u8, u8, Compare, i16),
     /// An object directly inside whatever a global holds.
     Within(u8, u8),
     /// The acting object directly inside another.
@@ -140,6 +141,17 @@ pub(crate) struct View<'a> {
 pub(crate) fn global(mem: &[u8], slot: u8) -> i16 {
     let at = usize::from(u16::from_be_bytes([mem[12], mem[13]])) + 2 * usize::from(slot);
     i16::from_be_bytes([mem[at], mem[at + 1]])
+}
+
+/// A property of an object now, as a signed word.
+fn property(mem: &[u8], id: u8, number: u8) -> Option<i16> {
+    crate::grammar::properties(mem, crate::entry(mem, id))
+        .find(|&(n, _)| n == number)
+        .and_then(|(_, data)| match *data {
+            [byte] => Some(byte.into()),
+            [high, low] => Some(i16::from_be_bytes([high, low])),
+            _ => None,
+        })
 }
 
 /// Minutes since midnight in stories whose status line shows the time.
@@ -186,6 +198,9 @@ impl Leaf {
             Self::Parent(child, dest) => crate::parent(mem, *child) == *dest,
             Self::Flag(attribute) => attribute.holds(mem),
             Self::Global(slot, op, n) => op.holds(global(mem, *slot), *n),
+            Self::Property(id, number, op, n) => {
+                property(mem, *id, *number).is_some_and(|value| op.holds(value, *n))
+            }
             Self::Within(child, slot) => {
                 let holder = global(mem, *slot);
                 holder != 0 && i16::from(crate::parent(mem, *child)) == holder
@@ -213,6 +228,7 @@ impl Leaf {
                     p => view.vm.get_object_name(p.into()),
                 })
             }
+            Self::Property(id, number, ..) => property(mem, *id, *number).map(|v| v.to_string()),
             Self::Clock(..) => Some(format!("{}:{:02}", clock(mem) / 60, clock(mem) % 60)),
             Self::Prompt(_) => Some(format!("{:x}", view.vm.debug_pc())),
             Self::Global(slot, ..) => Some(global(mem, *slot).to_string()),
@@ -231,7 +247,9 @@ impl Test {
         }
         if let Some(at) = spec.find(['=', '!', '<', '>'])
             && let name = spec[..at].trim()
-            && (matches!(name, "score" | "turns" | "time") || name.starts_with("global:"))
+            && (matches!(name, "score" | "turns" | "time")
+                || name.starts_with("global:")
+                || name.starts_with("property:"))
         {
             let rest = &spec[at..];
             let (op, value) = [
@@ -245,6 +263,18 @@ impl Test {
             .into_iter()
             .find_map(|(text, op)| Some((op, rest.strip_prefix(text)?)))
             .with_context(|| format!("expected a comparison in {spec:?}"))?;
+            if let Some(field) = name.strip_prefix("property:") {
+                let (object, number) = field
+                    .rsplit_once(':')
+                    .context("expected property:OBJECT:NUMBER")?;
+                let id = crate::relations::resolve(object, story, vm, false)?;
+                let number = number.parse()?;
+                ensure!(
+                    property(vm.debug_memory(), id, number).is_some(),
+                    "{object} has no numeric property {number}"
+                );
+                return leaf(Leaf::Property(id, number, op, value.trim().parse()?));
+            }
             if name == "time" {
                 ensure!(story[1] & 2 != 0, "this story shows score, not time");
                 let (hour, minute) = value.split_once(':').context("expected HOUR:MINUTE")?;

@@ -1,0 +1,24 @@
+{
+  "story_sha256": "3ca0810d1132de6fcd41ecb2c616f5f60c029ee1264e8757fcc274972af069b2",
+  "goal": "pc=1cc3e",
+  "never": {"all": ["prompt=78e9", {"not": "pc=1cc3e"}]},
+  "steps": [
+    "z", "stand up", "z", "z", "get coffer", "z", "hit crulley with coffer", "z", "z", "read missive", "yes", "z", "z",
+    "stand up", "z", "z", "z", "n", "open cupboard", "in", "get clothes", "remove frock", "tear it", "wear breeches",
+    "wear shirt", "out", "z", "d", "n", "n", "get bottle", "s", "s", "open coffer", "get invitation", "u", "s",
+    "smash window with coffer", "s", "climb rope", "u", "u", "u", "u", "n", "n", "examine barrels", "dip rag in water",
+    "open hatch", "d", "throw rag at fire", "u", "n", "examine winch", "raise lever", "in", "get dagger", "out", "s",
+    "s", "sit in cask", "cut line with dagger", "cut line with dagger", "get pork", "z", "z", "get out of cask", "w",
+    "n", "w", "n", "e", "z", "get garter", "w", "s", "ne", "u", "remove clothes", "get gown", "wear it", "n", "e", "d",
+    "show invitation to butler", "s", "z", "z", "z", "z", "e", "n", "n", "examine bookcase", "get treatise", "get hat",
+    "press island", "n", "d", "e", "e", "get key", "get horn", "w", "w", "s", "examine bottle", "read label",
+    "put laudanum on pork", "give pork to crocodile", "z", "z", "s", "w", "unlock door with key", "open it", "n",
+    "give garter to papa", "s", "e", "n", "n", "u", "s", "s", "w", "s", "z", "z", "z", "n", "z", "z", "z", "n", "u",
+    "e", "open door", "n", "drink wine", "pour wine in green goblet", "pour wine in blue goblet",
+    "put laudanum in blue goblet", "get spices", "blow spices at lafond", "get tray", "wave it in moonlight", "s",
+    "give blue goblet to butler", "z", "z", "z", "z", "s", "w", "d", "e", "n", "open portrait", "n", "d", "s", "s",
+    "get rapier", "attack crulley", "again", "wake falcon with salts", "unlock chain with brooch", "n", "n", "u", "s",
+    "s", "w", "u", "e", "s", "untie rope", "climb down rope", "get all", "s", "s", "s", "z", "z", "yes", "get pistol",
+    "load it", "shoot crulley"
+  ]
+}

@@ -56,6 +56,11 @@ enum Step {
         #[serde(default)]
         avoid: Vec<String>,
     },
+    At {
+        at: String,
+        #[serde(rename = "do")]
+        body: Vec<Step>,
+    },
     Let {
         #[serde(rename = "let")]
         name: String,
@@ -86,6 +91,7 @@ enum Op {
     On(String, Test, Vec<Op>),
     Off(String),
     Goto(u8, BTreeSet<u8>),
+    At(u8, Vec<Op>),
     Let(String, u8, BTreeMap<String, String>),
 }
 
@@ -113,6 +119,7 @@ fn compile(
             Step::Goto { goto, avoid } => {
                 Op::Goto(room(goto)?, avoid.iter().map(room).collect::<Result<_>>()?)
             }
+            Step::At { at, body } => Op::At(room(at)?, block(body)?),
             Step::Let { name, global, map } => {
                 ensure!(*global < 240, "expected a global below 240");
                 Op::Let(name.clone(), *global, map.clone())
@@ -125,6 +132,7 @@ fn compile(
 impl Op {
     fn addresses(&self, watch: &mut BTreeSet<usize>) {
         let (test, bodies): (_, [&[Self]; 2]) = match self {
+            Self::At(_, body) => return body.iter().for_each(|op| op.addresses(watch)),
             Self::Until(test, _, body) | Self::On(_, test, body) => (test, [body, &[]]),
             Self::If(test, then, other) => (test, [then, other]),
             Self::Expect(test) => (test, [&[], &[]]),
@@ -143,6 +151,7 @@ struct Player<'a> {
     never: Option<&'a Test>,
     vm: Vm,
     objects: u8,
+    rooms: &'a BTreeSet<u8>,
     watch: BTreeSet<usize>,
     handlers: Vec<(&'a str, &'a Test, &'a [Op])>,
     handling: bool,
@@ -174,12 +183,8 @@ impl<'a> Player<'a> {
 
     /// Run to the next prompt and record what the turn changed.
     fn advance(&mut self, command: Option<String>) -> Result<()> {
-        let parents = |vm: &Vm| -> Vec<u8> {
-            (1..=self.objects)
-                .map(|id| parent(vm.debug_memory(), id))
-                .collect()
-        };
-        let (before, rng) = (parents(&self.vm), self.vm.options.rand_seed);
+        let before = self.vm.debug_memory().to_vec();
+        let rng = self.vm.options.rand_seed;
         if let Some(text) = &command {
             ensure!(!self.ended, "story ended before {text:?}");
             let state = self.vm.prompt();
@@ -191,16 +196,37 @@ impl<'a> Player<'a> {
             0 => String::new(),
             _ => self.vm.get_object_name(id.into()),
         };
-        let after = parents(&self.vm);
-        let moved: Vec<_> = (1..=self.objects)
-            .zip(before.iter().zip(&after))
-            .filter(|(_, (a, b))| a != b)
-            .map(|(id, (&a, &b))| json!([name(id), name(a), name(b)]))
+        let after = self.vm.debug_memory();
+        let (mut moved, mut flags) = (Vec::new(), Vec::new());
+        for id in 1..=self.objects {
+            let (old, new) = (parent(&before, id), parent(after, id));
+            if old != new {
+                moved.push(json!([name(id), name(old), name(new)]));
+            }
+            let at = crate::entry(after, id);
+            let bits = |mem: &[u8]| u32::from_be_bytes(mem[at..at + 4].try_into().unwrap());
+            let (old, new) = (bits(&before), bits(after));
+            flags.extend(
+                (0..32)
+                    .filter(|bit| (old ^ new) << bit >> 31 != 0)
+                    .map(|bit| json!([name(id), bit, new << bit >> 31])),
+            );
+        }
+        let globals: BTreeMap<_, _> = (0..240u8)
+            .map(|slot| {
+                (
+                    slot,
+                    (goal::global(&before, slot), goal::global(after, slot)),
+                )
+            })
+            .filter(|(_, (old, new))| old != new)
             .collect();
         self.turns.push(json!({
             "command": command,
             "room": (!self.ended).then(|| self.vm.get_current_room().1),
             "moved": moved,
+            "flags": flags,
+            "globals": globals,
             "random": rng != self.vm.options.rand_seed,
             "prompt": format!("{:x}", self.vm.debug_pc()),
             "ended": self.ended,
@@ -273,10 +299,19 @@ impl<'a> Player<'a> {
         })
     }
 
-    fn travel(&mut self, to: u8, avoid: &BTreeSet<u8>) -> Result<()> {
+    /// The room that holds an object now, or the room itself.
+    fn place(&self, id: u8) -> Result<u8> {
+        let mem = self.vm.debug_memory();
+        std::iter::successors(Some(id), |&id| Some(parent(mem, id)).filter(|&p| p != 0))
+            .take(self.objects.into())
+            .find(|id| self.rooms.contains(id))
+            .with_context(|| format!("{} is nowhere", self.vm.get_object_name(id.into())))
+    }
+
+    fn travel(&mut self, target: u8, avoid: &BTreeSet<u8>) -> Result<()> {
         let mut blocked = BTreeSet::new();
         for _ in 0..TRAVEL {
-            let room = self.here();
+            let (room, to) = (self.here(), self.place(target)?);
             if room == to {
                 return Ok(());
             }
@@ -288,7 +323,11 @@ impl<'a> Player<'a> {
             if self.here() == room {
                 blocked.insert((room, word));
             }
+            let turns = self.turns.len();
             self.react()?;
+            if self.turns.len() > turns {
+                blocked.clear();
+            }
         }
         bail!("still travelling after {TRAVEL} moves")
     }
@@ -323,6 +362,12 @@ impl<'a> Player<'a> {
                 self.handlers.push((name, test, body));
             }
             Op::Goto(to, avoid) => self.travel(*to, avoid)?,
+            Op::At(room, body) => {
+                for op in body {
+                    self.travel(*room, &BTreeSet::new())?;
+                    self.apply(op)?;
+                }
+            }
             Op::Off(name) => self.handlers.retain(|h| h.0 != name),
             Op::Let(name, slot, map) => {
                 let value = goal::global(self.vm.debug_memory(), *slot).to_string();
@@ -367,6 +412,11 @@ pub(crate) fn run(story: &[u8], args: &[String]) -> Result<()> {
     let never = script.never.as_ref().map(test).transpose()?;
     let model = Model::of(&vm, story)?;
     let objects = (crate::World::read(story)?.objects.len() / 9) as u8;
+    let rooms = model
+        .exits
+        .iter()
+        .flat_map(|e| e.to.iter().copied().chain([e.room]))
+        .collect();
     let mut watch = BTreeSet::new();
     for test in never.iter().chain([&won]) {
         test.addresses(&mut watch);
@@ -380,6 +430,7 @@ pub(crate) fn run(story: &[u8], args: &[String]) -> Result<()> {
                 never: never.as_ref(),
                 vm: goal::boot(story, seed),
                 objects,
+                rooms: &rooms,
                 watch: watch.clone(),
                 handlers: vec![],
                 handling: false,
