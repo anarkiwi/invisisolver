@@ -19,6 +19,8 @@ use std::{
 };
 
 pub(super) struct Trace {
+    /// Write sites with the values they stored.
+    pub writes: BTreeMap<usize, BTreeSet<u16>>,
     pub calls: BTreeMap<usize, BTreeSet<usize>>,
     pub report: Value,
 }
@@ -65,6 +67,52 @@ struct Prediction {
     at: usize,
     width: usize,
     expected: u16,
+    field: String,
+    /// Field contents before and after, as a bit for attributes.
+    change: [u16; 2],
+}
+
+/// Address and length of a property's data.
+fn property(mem: &[u8], object: u8, number: u16) -> Option<(usize, usize)> {
+    let table = usize::from(word(mem, entry(mem, object) + 7));
+    let mut at = table + 1 + 2 * usize::from(mem[table]);
+    crate::grammar::properties(mem, entry(mem, object))
+        .map(|(id, data)| {
+            let start = at + 1;
+            at = start + data.len();
+            (id, start, data.len())
+        })
+        .find(|&(id, ..)| u16::from(id) == number)
+        .map(|(_, start, len)| (start, len))
+}
+
+/// One step of a turn in execution order.
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Event {
+    Write {
+        pc: usize,
+        field: String,
+        before: u16,
+        after: u16,
+    },
+    Call {
+        pc: usize,
+        routine: usize,
+        table_word: Option<usize>,
+    },
+    /// An action handler, with the action number and objects it was given.
+    Action {
+        pc: usize,
+        routine: usize,
+        action: u16,
+        objects: [u16; 2],
+    },
+    Random {
+        pc: usize,
+        range: u16,
+        value: u16,
+    },
 }
 
 fn predict(vm: &Vm, i: &mut Instruction, ir: &mut ssa::Function) -> Option<Prediction> {
@@ -87,10 +135,12 @@ fn predict(vm: &Vm, i: &mut Instruction, ir: &mut ssa::Function) -> Option<Predi
         return None;
     };
     let mem = vm.debug_memory();
+    let mut bit = None;
     let (at, width, expected) = match (&effect.op, effect.args.as_slice()) {
         (Op::SetAttribute | Op::ClearAttribute, &[Word(obj @ 1..=255), Word(attr @ 0..=31)]) => {
             let at = entry(mem, obj as u8) + usize::from(attr / 8);
             let mask = 128u8 >> (attr % 8);
+            bit = Some((obj, attr, mask));
             let value = if effect.op == Op::SetAttribute {
                 mem[at] | mask
             } else {
@@ -100,6 +150,11 @@ fn predict(vm: &Vm, i: &mut Instruction, ir: &mut ssa::Function) -> Option<Predi
         }
         (Op::Move, &[Word(obj @ 1..=255), Word(parent)]) => (entry(mem, obj as u8) + 4, 1, parent),
         (Op::Remove, &[Word(obj @ 1..=255)]) => (entry(mem, obj as u8) + 4, 1, 0),
+        (Op::StoreProperty, &[Word(obj @ 1..=255), Word(number), Word(value)]) => {
+            let (at, width) = property(mem, obj as u8, number)?;
+            let value = if width == 1 { value & 255 } else { value };
+            (at, width.min(2), value)
+        }
         (Op::StoreWord | Op::StoreByte, &[Word(base), Word(index), Word(value)]) => {
             let width = if effect.op == Op::StoreWord { 2 } else { 1 };
             let addr = base.wrapping_add(index.wrapping_mul(width));
@@ -125,7 +180,28 @@ fn predict(vm: &Vm, i: &mut Instruction, ir: &mut ssa::Function) -> Option<Predi
         }
         _ => return None,
     };
+    let read = |at: usize| match width {
+        1 => mem[at].into(),
+        _ => word(mem, at),
+    };
+    let slot = at.wrapping_sub(vm.globals_base());
+    let (field, change) = match (&effect.op, bit, effect.args.as_slice()) {
+        (_, Some((obj, attr, mask)), _) => (
+            format!("attribute:{obj}:{attr}"),
+            [read(at), expected].map(|n| u16::from(n & u16::from(mask) != 0)),
+        ),
+        (Op::Move | Op::Remove, _, [Word(obj), ..]) => {
+            (format!("parent:{obj}"), [read(at), expected])
+        }
+        (Op::StoreProperty, _, [Word(obj), Word(number), _]) => {
+            (format!("property:{obj}:{number}"), [read(at), expected])
+        }
+        (Op::StoreGlobal(_), ..) => (format!("global:{}", slot / 2), [read(at), expected]),
+        _ => (format!("memory:{at}:{width}"), [read(at), expected]),
+    };
     Some(Prediction {
+        field,
+        change,
         pc: i.addr,
         op: Instruction::name(i.opcode, 3),
         at,
@@ -196,6 +272,7 @@ impl Path {
 
 #[derive(Default)]
 struct Frame {
+    args: Vec<u16>,
     path: Option<Path>,
     callback: Option<Dispatch>,
     updates: BTreeMap<u8, usize>,
@@ -206,15 +283,25 @@ struct Turn {
     ir: ssa::Function,
     tested: Vec<usize>,
     pending: Option<Prediction>,
+    /// A random call and the number of draws before it.
+    drawn: Option<(usize, usize)>,
     load: Option<(u8, usize)>,
     frames: Vec<Frame>,
     counters: Vec<Counter>,
+    events: Vec<Event>,
+    /// Handler routines by action number.
+    actions: Vec<usize>,
     lifted: BTreeMap<usize, Option<Rc<ssa::Function>>>,
 }
 
 impl Turn {
     fn observe(&mut self, vm: &Vm, mut i: Instruction, checks: &mut Checks) {
         let mem = vm.debug_memory();
+        if let Some((pc, count)) = self.drawn.take()
+            && let Some(&(_, range, value)) = vm.choices.as_ref().and_then(|c| c.draws.get(count))
+        {
+            self.events.push(Event::Random { pc, range, value });
+        }
         for id in self.tested.drain(..) {
             let test = self.counters[id].tests.last_mut().unwrap();
             test["next_pc"] = json!(i.addr);
@@ -265,7 +352,32 @@ impl Turn {
                 } else {
                     None
                 };
+                if let Some(site) = callback {
+                    let given = self.frames.iter().rev().find_map(|f| {
+                        let &[action, ref objects @ ..] = f.args.as_slice() else {
+                            return None;
+                        };
+                        let known = self.actions.get(usize::from(action)) == Some(&base);
+                        let object = |i| objects.get(i).copied().unwrap_or(0);
+                        known.then(|| (action, [object(0), object(1)]))
+                    });
+                    self.events.push(match given {
+                        Some((action, objects)) => Event::Action {
+                            pc,
+                            routine: base,
+                            action,
+                            objects,
+                        },
+                        None => Event::Call {
+                            pc,
+                            routine: base,
+                            table_word: site.table_word,
+                        },
+                    });
+                }
+                let values = operands(vm, &i);
                 self.frames.push(Frame {
+                    args: values[1..i.operands.len()].to_vec(),
                     path,
                     callback,
                     ..Frame::default()
@@ -307,6 +419,7 @@ impl Turn {
                 | OP1_134
                 | VAR_225
                 | VAR_226
+                | VAR_227
         ) || matches!(i.store, Some(16..))
             && matches!(
                 i.opcode,
@@ -314,6 +427,9 @@ impl Turn {
             )
         {
             self.pending = predict(vm, &mut i, &mut self.ir);
+        }
+        if i.opcode == VAR_231 {
+            self.drawn = Some((pc, vm.choices.as_ref().map_or(0, |c| c.draws.len())));
         }
         let Some(effect) = &self.pending else {
             *checks.unsupported.entry(op).or_default() += 1;
@@ -353,12 +469,15 @@ pub(super) fn collect(story: &[u8], seed: u32, commands: &[String]) -> Result<Tr
     frotz::configure(&mut vm, seed);
     let mut calls = BTreeMap::<usize, BTreeSet<usize>>::new();
     let mut timers = BTreeMap::<(usize, usize, u8), BTreeSet<usize>>::new();
+    let mut writes = BTreeMap::<usize, BTreeSet<u16>>::new();
     let mut turns = Vec::new();
     let mut checks = Checks::default();
     let mut instructions = 0usize;
     let mut lifted = BTreeMap::new();
     let start = Instant::now();
     let dynamic = usize::from(word(story, 14));
+    let actions =
+        crate::syntax::parse(story, vm.entries()).map_or_else(|_| Vec::new(), |t| t.actions);
     for (turn, command) in std::iter::once(None)
         .chain(commands.iter().map(Some))
         .enumerate()
@@ -373,6 +492,7 @@ pub(super) fn collect(story: &[u8], seed: u32, commands: &[String]) -> Result<Tr
         }
         let mut events = Turn {
             lifted: std::mem::take(&mut lifted),
+            actions: actions.clone(),
             ..Turn::default()
         };
         let mut count = 0;
@@ -380,10 +500,17 @@ pub(super) fn collect(story: &[u8], seed: u32, commands: &[String]) -> Result<Tr
             |cpu| {
                 if let Some(effect) = events.pending.take()
                     && effect.verify(cpu.debug_memory(), &mut checks, turn)
-                    && let Some(frame) = events.frames.last()
-                    && frame.callback.is_some()
                 {
-                    for &id in frame.updates.values() {
+                    let [before, after] = effect.change;
+                    writes.entry(effect.pc).or_default().insert(after);
+                    events.events.push(Event::Write {
+                        pc: effect.pc,
+                        field: effect.field,
+                        before,
+                        after,
+                    });
+                    let frame = events.frames.last().filter(|f| f.callback.is_some());
+                    for &id in frame.iter().flat_map(|f| f.updates.values()) {
                         let counter = &mut events.counters[id];
                         if !counter.tests.is_empty() && counter.pc != effect.pc {
                             counter.subsequent_writes.push(effect.pc);
@@ -428,7 +555,7 @@ pub(super) fn collect(story: &[u8], seed: u32, commands: &[String]) -> Result<Tr
             .collect::<Vec<_>>();
         turns.push(
             json!({"turn":turn,"command":command,"objects":delta::changes(&before,after)?,
-            "globals":globals,"counters":events.counters,"instructions":count}),
+            "globals":globals,"counters":events.counters,"events":events.events,"instructions":count}),
         );
         vm.ui.0.clear();
         instructions += count;
@@ -456,7 +583,11 @@ pub(super) fn collect(story: &[u8], seed: u32, commands: &[String]) -> Result<Tr
         })
         .collect();
     let report = json!({"scope":"observed_transitions","seed":seed,"turns":turns,"timer_candidates":timers,"checks":checks,"indirect_calls":indirect});
-    Ok(Trace { calls, report })
+    Ok(Trace {
+        writes,
+        calls,
+        report,
+    })
 }
 
 #[cfg(test)]

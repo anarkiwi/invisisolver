@@ -16,6 +16,8 @@ pub(crate) struct Tables<'a> {
     pub(crate) rows: Vec<(u8, [u8; 8])>,
     pub(crate) actions: Vec<usize>,
     pub(crate) before: Vec<usize>,
+    /// Address of ACTIONS, followed directly by PREACTIONS.
+    pub(crate) at: usize,
 }
 
 // Compact ZIL packs the arity and first preposition into the leading byte.
@@ -182,6 +184,7 @@ pub(crate) fn parse<'a>(s: &[u8], entries: &'a HashMap<String, usize>) -> Result
         rows,
         actions: routines(actions)?,
         before: routines(pre)?,
+        at: actions,
     })
 }
 

@@ -284,7 +284,7 @@ def main(argv=None):
     options = [f"--trace={args.trace}", f"--seed={args.seed}"] if args.trace else []
     if not args.entry_only:
         options.append("--handlers")
-    ir, bindings = expand(args.solver, args.story, story, fields, options)
+    ir, bindings = expand(args.solver, args.story, story, options)
     model = build(story, fields, ir)
     model["dispatch"] = bindings
     if args.field:

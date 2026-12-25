@@ -18,8 +18,8 @@ pub(crate) struct Analysis {
 
 impl Analysis {
     pub fn new(vm: &Vm, story: &[u8], handlers: &[usize]) -> Result<Self> {
-        let (functions, opaque) = program(vm, story, handlers, &Calls::new(), false)?;
-        let summaries = summarize(&functions, &opaque, &Calls::new());
+        let (functions, opaque) = program(vm, story, handlers, &Targets::default(), false)?;
+        let summaries = summarize(&functions, &opaque, &Targets::default());
         let inserts = functions
             .values()
             .flat_map(|f| &f.effects)
@@ -112,7 +112,7 @@ pub(crate) fn destinations(
     if base < usize::from(u16::from_be_bytes([story[4], story[5]])) {
         return Vec::new();
     }
-    let Ok((functions, _)) = program(vm, story, &[base], &Calls::new(), false) else {
+    let Ok((functions, _)) = program(vm, story, &[base], &Targets::default(), false) else {
         return Vec::new();
     };
     let Some(f) = functions.get(&base) else {

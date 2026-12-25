@@ -383,17 +383,17 @@ def grammar_bindings(units, ir):
     )
 
 
-def handlers(solver, path, story, fields, zap):
+def handlers(solver, path, story, zap):
     """Expand dispatch targets and any additional verified compiler roots."""
     options = ["--handlers"]
-    ir, roots = expand(solver, path, story, fields, options)
+    ir, roots = expand(solver, path, story, options)
     compiler = {}
     if zap and "entry" in roots.get(word(story, 6) - 1, ()):
         compiler = addresses(zap, story, ir)
         extra = set(compiler.values()) - set(map(int, ir["functions"]))
         if extra:
             options.extend(f"--routine={pc:x}" for pc in sorted(extra))
-            ir, _ = expand(solver, path, story, fields, options)
+            ir, _ = expand(solver, path, story, options)
     return ir, compiler
 
 
@@ -402,7 +402,7 @@ def audit(solver, path, units, zap, only):
     story = path.read_bytes()
     fields = inventory(story)
     slots, constants, issue = symbols(zap, fields)
-    ir, compiler = handlers(solver, path, story, fields, "" if issue else zap)
+    ir, compiler = handlers(solver, path, story, "" if issue else zap)
     bound = grammar_bindings(units, ir) | compiler
     report = compare(units, ir, bound, (slots, constants), only)
     report.update(

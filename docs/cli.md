@@ -21,7 +21,7 @@ invisisolver STORY --check GOALS COMMAND_FILE
 invisisolver STORY --oracle GOAL COMMAND_FILE [SEED]
 invisisolver STORY --refine=PROBE GOAL COMMAND_FILE [SEED]
 invisisolver STORY --victory ENDING [STATE_BUDGET]
-invisisolver STORY --ir [--handlers] [--routine=HEX ...] [--trace=FILE] [--seed=N] [--stats|--explain=HEX|--dot]
+invisisolver STORY --ir [--handlers] [--dispatch] [--routine=HEX ...] [--trace=FILE] [--seed=N] [--stats|--explain=HEX|--dot|--world|--why=GOAL [--deep]]
 invisisolver STORY --analyze [--from=FILE] [--seeds=1,2,...] [--frotz] [COMMAND ...]
 invisisolver STORY GOAL DEPTH [SEED [--world[=FILE]|--world-globals|--iw|--iw1|--iw2|--graph|--strong] [--compact|--symbolic|--causal|--subgoals|--semantic|--temporal] [--states=N] [--from=FILE] [--facts=FILE] [--zil|--explore|--actors] [--prompt-words=ENDING] [--deps] [--frotz] [COMMAND ...]]
 ```
@@ -49,6 +49,7 @@ invisisolver STORY GOAL DEPTH [SEED [--world[=FILE]|--world-globals|--iw|--iw1|-
 - Use `--world-globals` to retain VM execution state and globals alongside the object table. See [search limitations](search.md).
 - Use `--iw` for two passes of novelty search or `--world` to merge states by room and object table. Both can miss solutions.
 - Use `--analyze` for a JSON grammar and dispatch report. Add `--compact` to graph searches to merge states and commands by their effects. See [state machine extraction](extraction.md).
+- Ask [what a field change or room requires](dependencies.md) with `--ir --why`, and list the map, timers, actors and vocabulary with `--ir --world`.
 - See [lifting V3 routines](ir.md) for `--ir` and the experimental `--semantic` and [`--temporal`](ir.md#temporal-search) planners.
 - Use experimental `--subgoals` with `--graph` or `--strong` for [interdependent goals](causal.md#interdependent-goals). Use `--zil` when a solution needs a verb such as `close` outside `--explore`.
 - Use `--causal` with `--graph` or `--strong` to [plan backward from room, containment and deposit goals](causal.md). It includes `--symbolic`.

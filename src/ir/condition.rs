@@ -407,6 +407,16 @@ impl<'a> Conditions<'a> {
         self.test(equal, member)
     }
 
+    /// Conditions for one edge between blocks, leaving the inputs free.
+    pub fn edge(&mut self, base: usize, block: usize, condition: Option<bool>) -> Id {
+        let scope = self.scope(Scope { base, inputs: None });
+        self.outcome(scope, block, condition)
+    }
+
+    pub fn get(&self, id: Id) -> &Node {
+        &self.nodes[id]
+    }
+
     /// Conditions within the routine, leaving its inputs free.
     pub fn local(&mut self, base: usize, pc: usize) -> Id {
         let scope = self.scope(Scope { base, inputs: None });
@@ -504,7 +514,8 @@ mod tests {
     }
 
     fn lift(vm: &Vm, story: &[u8], roots: &[usize]) -> Result<Program> {
-        let (functions, opaque) = super::super::program(vm, story, roots, &BTreeMap::new(), false)?;
+        let (functions, opaque) =
+            super::super::program(vm, story, roots, &Default::default(), false)?;
         assert!(opaque.is_empty(), "{opaque:?}");
         Ok(functions)
     }

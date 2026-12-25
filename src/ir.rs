@@ -1,4 +1,5 @@
 //! V3 handler semantics. All routine and instruction addresses are byte offsets.
+mod calls;
 mod condition;
 mod control;
 mod events;
@@ -7,8 +8,12 @@ mod memory;
 mod query;
 mod report;
 pub(crate) use query::{Analysis, Destination, destinations};
+#[cfg(test)]
+mod dependencies;
 mod ssa;
 mod trace;
+mod why;
+mod world;
 
 use crate::{Vm, machine, novelty::World, syntax};
 use anyhow::{Result, ensure};
@@ -33,7 +38,7 @@ struct Summary {
     returns: BTreeSet<Atom>,
 }
 
-fn summary(f: &Function, observed: &BTreeMap<usize, BTreeSet<usize>>) -> Summary {
+fn summary(f: &Function, targets: &Targets) -> Summary {
     let mut result = Summary::default();
     for expr in &f.effects {
         match expr.op {
@@ -44,9 +49,11 @@ fn summary(f: &Function, observed: &BTreeMap<usize, BTreeSet<usize>>) -> Summary
                         .into_iter()
                         .collect()
                 } else {
-                    result.unknown.insert(expr.pc);
+                    if !targets.closed.contains(&expr.pc) {
+                        result.unknown.insert(expr.pc);
+                    }
                     result.indirect.insert(expr.pc);
-                    observed.get(&expr.pc).cloned().unwrap_or_default()
+                    targets.known.get(&expr.pc).cloned().unwrap_or_default()
                 };
                 result.calls.insert(expr.pc, targets);
             }
@@ -80,7 +87,14 @@ fn summary(f: &Function, observed: &BTreeMap<usize, BTreeSet<usize>>) -> Summary
 }
 
 type Program = BTreeMap<usize, Function>;
-type Calls = BTreeMap<usize, BTreeSet<usize>>;
+pub(crate) type Calls = BTreeMap<usize, BTreeSet<usize>>;
+
+/// Targets of indirect call sites. Closed sites have no others.
+#[derive(Default)]
+struct Targets {
+    known: Calls,
+    closed: BTreeSet<usize>,
+}
 
 fn bind(v: Atom, args: &[Atom], defaults: &[u16]) -> Atom {
     if let Atom::Input(i) = v {
@@ -154,7 +168,7 @@ fn program(
     vm: &Vm,
     story: &[u8],
     roots: &[usize],
-    observed: &Calls,
+    targets: &Targets,
     verbose: bool,
 ) -> Result<(Program, BTreeMap<usize, String>)> {
     let mut functions = BTreeMap::new();
@@ -176,7 +190,7 @@ fn program(
             );
             match Function::lift(vm, story, base) {
                 Ok(function) => {
-                    let s = summary(&function, observed);
+                    let s = summary(&function, targets);
                     pending.extend(s.calls.values().flatten().copied().filter(|&pc| pc != 0));
 
                     functions.insert(base, function);
@@ -217,11 +231,11 @@ fn program(
 fn summarize(
     functions: &Program,
     opaque: &BTreeMap<usize, String>,
-    observed: &Calls,
+    targets: &Targets,
 ) -> BTreeMap<usize, Summary> {
     let mut summaries: BTreeMap<_, _> = functions
         .iter()
-        .map(|(&base, f)| (base, summary(f, observed)))
+        .map(|(&base, f)| (base, summary(f, targets)))
         .collect();
     let mut callers = BTreeMap::<usize, BTreeSet<usize>>::new();
     for (&base, s) in &summaries {
@@ -268,19 +282,36 @@ fn summarize(
 enum View {
     Full,
     Stats,
+    World,
     Explain(usize),
     Dot,
+}
+
+fn names(vm: &Vm, count: usize) -> BTreeMap<usize, String> {
+    (1..=count)
+        .map(|id| (id, vm.get_object_name(id as u16)))
+        .collect()
+}
+
+/// Predicted targets of each call reached from the given routines.
+pub(crate) fn call_targets(vm: &Vm, story: &[u8], roots: BTreeSet<usize>) -> Result<Calls> {
+    let tables = syntax::parse(story, vm.entries()).ok();
+    let layout = calls::Layout::new(vm, story, tables.as_ref());
+    let (.., graph) = calls::close(vm, story, &layout, roots)?;
+    let mut targets = Targets::default();
+    graph.extend(&mut targets);
+    Ok(targets.known)
 }
 
 fn analyze(
     vm: &Vm,
     story: &[u8],
     roots: &[usize],
-    observed: &Calls,
+    targets: &Targets,
     view: View,
     trace: &Value,
 ) -> Result<Value> {
-    let (functions, opaque) = program(vm, story, roots, observed, true)?;
+    let (functions, opaque) = program(vm, story, roots, targets, true)?;
     match view {
         View::Explain(pc) => {
             return Ok(json!({"explanation":report::explain(&functions,pc,trace)?}));
@@ -288,7 +319,7 @@ fn analyze(
         View::Dot => return Ok(Value::String(report::dot(&functions, roots)?)),
         _ => {}
     }
-    let summaries = summarize(&functions, &opaque, observed);
+    let summaries = summarize(&functions, &opaque, targets);
     let stats = report::coverage(&functions, opaque.len(), &summaries, trace);
     if view == View::Stats {
         return Ok(json!({"stats":stats,"opaque":opaque}));
@@ -312,11 +343,7 @@ fn analyze(
         .collect::<Vec<_>>();
     let mut result = json!({"event_rules":event_rules,"stats":stats,"memory":memory,"operators":operators,"functions":functions,"summaries":summaries,"opaque":opaque});
     if let Ok(world) = World::read(story) {
-        result["objects"] = json!(
-            (1..=world.objects.len() / 9)
-                .map(|id| (id, vm.get_object_name(id as u16)))
-                .collect::<BTreeMap<_, _>>()
-        );
+        result["objects"] = json!(names(vm, world.objects.len() / 9));
     }
     Ok(result)
 }
@@ -326,12 +353,23 @@ pub fn run(story: &[u8], args: &[String]) -> Result<()> {
     let mut path = None;
     let mut seed = 1;
     let mut handlers = false;
+    let mut dispatch = false;
+    let mut goal = None;
+    let mut deep = false;
     let mut view = View::Full;
     for arg in args {
-        if arg == "--stats" || arg == "--dot" || arg.starts_with("--explain=") {
+        if let Some(text) = arg.strip_prefix("--why=") {
+            ensure!(view == View::Full, "choose only one IR view");
+            view = View::World;
+            goal = Some(text.to_owned());
+            handlers = true;
+            continue;
+        }
+        if arg == "--stats" || arg == "--world" || arg == "--dot" || arg.starts_with("--explain=") {
             ensure!(view == View::Full, "choose only one IR view");
             view = match arg.as_str() {
                 "--stats" => View::Stats,
+                "--world" => View::World,
                 "--dot" => View::Dot,
                 _ => View::Explain(usize::from_str_radix(
                     arg[10..].trim_start_matches("0x"),
@@ -346,19 +384,24 @@ pub fn run(story: &[u8], args: &[String]) -> Result<()> {
             ensure!(path.replace(p).is_none(), "one trace file");
         } else if let Some(value) = arg.strip_prefix("--seed=") {
             seed = value.parse()?;
+        } else if arg == "--deep" {
+            deep = true;
+        } else if arg == "--dispatch" {
+            dispatch = true;
         } else if arg == "--handlers" {
             handlers = true;
         } else {
             anyhow::bail!("unknown IR option {arg}")
         }
     }
+    ensure!(!deep || goal.is_some(), "--deep extends --why");
     ensure!(
         view != View::Dot || (!roots.is_empty() && !handlers && path.is_none()),
         "DOT requires explicit routines only"
     );
     let vm = machine(story, seed);
     let mut report = json!({"version":1,"story_sha256":crate::hex(Sha256::digest(story))});
-    if handlers || roots.is_empty() && path.is_none() {
+    if handlers || roots.is_empty() && path.is_none() && !dispatch {
         let t = syntax::parse(story, vm.entries())?;
         roots.extend(
             t.actions
@@ -371,6 +414,39 @@ pub fn run(story: &[u8], args: &[String]) -> Result<()> {
             report["grammar"] = syntax::report(&t, vm.entries().len());
         }
     }
+    let mut graph = None;
+    if dispatch || view == View::World {
+        let tables = syntax::parse(story, vm.entries()).ok();
+        let layout = calls::Layout::new(&vm, story, tables.as_ref());
+        let (functions, _, calls) = calls::close(&vm, story, &layout, roots.clone())?;
+        roots.extend(calls::entry(story));
+        roots.extend(calls.indirect());
+        if view == View::World {
+            let mut resolver = calls::Resolver::new(&functions, &layout, &calls);
+            if let Some(goal) = &goal {
+                let goal = why::Goal::parse(goal, &vm, layout.objects)?;
+                report["objects"] = json!(names(&vm, layout.objects));
+                report["why"] =
+                    resolver.stable(|r| why::Graph::new(r, tables.as_ref()).explain(&goal, deep));
+                println!("{report}");
+                return Ok(());
+            }
+            let result = resolver.stable(|r| {
+                let roles = world::Roles::new(&functions, r);
+                world::World {
+                    functions: &functions,
+                    resolver: r,
+                    tables: tables.as_ref(),
+                    roles: &roles,
+                }
+                .report(&vm, story)
+            });
+            report["world"] = result;
+            println!("{report}");
+            return Ok(());
+        }
+        graph = Some((calls, functions, layout));
+    }
     let mut observed = BTreeMap::new();
     if let Some(path) = path {
         let commands = fs::read_to_string(path)?
@@ -380,22 +456,44 @@ pub fn run(story: &[u8], args: &[String]) -> Result<()> {
             .map(String::from)
             .collect::<Vec<_>>();
         let trace = trace::collect(story, seed, &commands)?;
+        let writes = trace.writes;
         observed = trace.calls;
         roots.extend(observed.values().flatten().copied());
         report["trace"] = trace.report;
+        if let Some((graph, functions, layout)) = &graph {
+            let checks = &mut report["trace"]["checks"];
+            graph.check(&observed, checks);
+            let mut resolver = calls::Resolver::new(functions, layout, graph);
+            let ([closed, open], failures) = resolver.stable(|r| r.check(&writes));
+            checks["writes"] = json!({"closed":closed,"open":open});
+            checks["mismatches"]
+                .as_array_mut()
+                .unwrap()
+                .extend(failures);
+        }
     }
 
+    let mut targets = Targets {
+        known: observed,
+        ..Targets::default()
+    };
+    if let Some((graph, ..)) = &graph {
+        graph.extend(&mut targets);
+    }
     let mut ir = analyze(
         &vm,
         story,
         &roots.into_iter().collect::<Vec<_>>(),
-        &observed,
+        &targets,
         view,
         &report["trace"],
     )?;
     if let Value::String(dot) = ir {
         print!("{dot}");
         return Ok(());
+    }
+    if let Some((graph, ..)) = &graph {
+        report["calls"] = graph.report();
     }
     if view != View::Full {
         report.as_object_mut().unwrap().remove("trace");
@@ -502,7 +600,7 @@ mod tests {
             0, 0x4a, 16, 4, 0x40, 0xb2, 0x80, 0, 0xe0, 0x2f, hi, lo, 16, 0, 0xb8,
         ]);
         let vm = machine(&story, 1);
-        let (functions, opaque) = program(&vm, &story, &[base], &Calls::new(), false)?;
+        let (functions, opaque) = program(&vm, &story, &[base], &Targets::default(), false)?;
         assert!(opaque.is_empty(), "{opaque:?}");
         let rules = writers(&functions, base, true);
         assert_eq!(
@@ -523,7 +621,7 @@ mod tests {
             &vm,
             &story,
             &[base],
-            &Calls::new(),
+            &Targets::default(),
             View::Full,
             &Value::Null,
         )?;
@@ -573,7 +671,7 @@ mod tests {
         );
         assert_eq!(f.effects[0].op, Op::StoreVariable);
         assert_eq!(f.effects[0].args, [number, Atom::Word(5)]);
-        assert!(summary(&f, &Calls::new()).unknown.contains(&f.entry));
+        assert!(summary(&f, &Targets::default()).unknown.contains(&f.entry));
 
         // An empty return stops one path. The other keeps its effect.
         let f = lift(&[0xa0, 1, 0xc3, 0xb8, 0x0d, 16, 5, 0xb0])?;
@@ -601,7 +699,7 @@ mod tests {
                 .copied()
                 .filter(|&r| r != 0)
                 .collect::<Vec<_>>();
-            let (functions, opaque) = program(&vm, &story, &roots, &Calls::new(), false)?;
+            let (functions, opaque) = program(&vm, &story, &roots, &Targets::default(), false)?;
             assert!(opaque.is_empty(), "{name}: {opaque:?}");
             assert!(
                 functions
@@ -620,7 +718,7 @@ mod tests {
         let vm = machine(&story, 1);
         let f = Function::lift(&vm, &story, base)?;
         assert!(f.tests.is_empty());
-        let s = summary(&f, &Calls::new());
+        let s = summary(&f, &Targets::default());
         assert_eq!(s.globals, BTreeSet::from([0]));
         assert_eq!(s.returns, BTreeSet::from([Atom::Word(1)]));
         Ok(())

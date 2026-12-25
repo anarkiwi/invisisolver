@@ -55,14 +55,11 @@ and captures resolved. Turn zero is boot. A trace may add routines to the model.
   Input and result tokens name formal parameters and producer instructions.
   Guard polarity is required nonzero truth. Alternative paths, callers and
   ordering can impose further constraints. `actions` lists grammar action IDs
-  whose action or preaction summaries include the PC. Object dispatch and
-  timers can operate outside those summaries. `rules` includes derived timer
+  whose action or preaction summaries include the PC. Summaries follow
+  recovered object handlers. Timers and the main loop run outside them. `rules` includes derived timer
   transitions. Consult `opaque` and summary unknown sites for coverage gaps.
-* `dispatch` identifies additional routine roots. The analysis follows property
-  reads used as call targets, Infocom routine exits, and callback registrations
-  sharing a global buffer base and word index with an indirect call. It follows
-  literal arguments forwarded through direct calls and repeats until no new
-  roots are found. These are candidate bindings. `exits` retains directional
+* `dispatch` names the bindings of each routine reached by a
+  [recovered call target](dependencies.md#call-targets). `exits` retains directional
   properties, including blocked directions, doors, routines and flag tests.
 
 ## Guarded value sets
