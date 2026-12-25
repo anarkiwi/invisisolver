@@ -146,6 +146,8 @@ struct Player {
     /// Commands typed, and commands run in all.
     acts: usize,
     steps: usize,
+    /// How many commands may run in all.
+    limit: usize,
     text: String,
     visited: BTreeSet<usize>,
     ended: bool,
@@ -178,6 +180,7 @@ impl Player {
             stuck: false,
             acts: 0,
             steps: 0,
+            limit: PREDICTIONS,
             text: String::new(),
             visited: BTreeSet::new(),
             ended: false,
@@ -310,8 +313,9 @@ impl Player {
         let rng = self.vm.options.rand_seed;
         self.steps += 1;
         ensure!(
-            self.steps <= PREDICTIONS,
-            "gave up after {PREDICTIONS} predicted commands"
+            self.steps <= self.limit,
+            "gave up after {} predicted commands",
+            self.limit
         );
         if let Some(input) = input {
             ensure!(!self.ended, "story ended before {:?}", input.label());
@@ -421,7 +425,7 @@ fn predict(player: &Shared, run: impl FnOnce() -> Outcome<Dynamic>) -> Outcome<D
     now.goal.truncate(goals);
     now.depth -= 1;
     // Running out of predictions ends the script instead.
-    if std::mem::take(&mut now.stuck) && result.is_err() && now.steps <= PREDICTIONS {
+    if std::mem::take(&mut now.stuck) && result.is_err() && now.steps <= now.limit {
         return Ok(Dynamic::UNIT);
     }
     result
@@ -790,10 +794,23 @@ struct Run {
     row: Value,
     edges: Vec<Edge>,
     needs: Vec<String>,
+    steps: usize,
 }
 
 fn play(game: &Arc<Game>, source: &str, seed: u32, trace: bool, order: &Order) -> Run {
-    let player = Player::new(game.clone(), seed, order.clone());
+    attempt(game, source, seed, trace, order, PREDICTIONS)
+}
+
+fn attempt(
+    game: &Arc<Game>,
+    source: &str,
+    seed: u32,
+    trace: bool,
+    order: &Order,
+    limit: usize,
+) -> Run {
+    let mut player = Player::new(game.clone(), seed, order.clone());
+    player.limit = limit;
     let player = Rc::new(RefCell::new(player));
     let engine = engine(&player);
     let result = (|| -> Outcome<()> {
@@ -827,27 +844,49 @@ fn play(game: &Arc<Game>, source: &str, seed: u32, trace: bool, order: &Order) -
         row,
         edges: std::mem::take(&mut player.edges),
         needs: player.upkeep.drain(..).map(|need| need.name).collect(),
+        steps: player.steps,
     }
 }
 
+/// A run in another order is lost once it takes this many times the commands of the declared one.
+const DETOUR: usize = 5;
+
+/// What a run changes, the order that does, and the seeds to play with their limits.
+type Trial = (Value, Order, Vec<(u32, usize)>);
+
 /// Turn each constraint round and leave out each upkeep, and report whether the script still wins.
+/// A constraint that only some seeds declare is tested on those.
 fn explain(game: &Arc<Game>, source: &str, seeds: RangeInclusive<u32>) -> Result<()> {
-    let first = play(game, source, *seeds.start(), false, &Order::Declared);
-    ensure!(first.passed, "the script fails as declared: {}", first.row);
-    let edges = first.edges.into_iter().map(|edge| {
-        let row = json!({"task": edge.task, "after": edge.after});
-        (row, Order::Reversed(edge))
-    });
-    let needs = first.needs.into_iter().map(|name| {
-        let row = json!({"upkeep": name});
-        (row, Order::Neglected(name))
-    });
-    let trials: Vec<_> = edges.chain(needs).collect();
+    let declared: Vec<_> = seeds
+        .into_par_iter()
+        .map(|seed| (seed, play(game, source, seed, false, &Order::Declared)))
+        .collect();
+    let mut trials: Vec<Trial> = Vec::new();
+    for (seed, run) in declared {
+        ensure!(run.passed, "the script fails as declared: {}", run.row);
+        let edges = run.edges.into_iter().map(|edge| {
+            let row = json!({"task": edge.task, "after": edge.after});
+            (row, Order::Reversed(edge))
+        });
+        let needs = run.needs.into_iter().map(|name| {
+            let row = json!({"upkeep": name});
+            (row, Order::Neglected(name))
+        });
+        for (row, order) in edges.chain(needs) {
+            let run = (seed, run.steps * DETOUR);
+            match trials.iter_mut().find(|trial| trial.0 == row) {
+                Some(trial) => trial.2.push(run),
+                None => trials.push((row, order, vec![run])),
+            }
+        }
+    }
     let rows: Vec<_> = trials
         .into_par_iter()
-        .map(|(mut row, order)| {
-            let runs = seeds.clone().into_par_iter();
-            let runs: Vec<_> = runs.map(|s| play(game, source, s, false, &order)).collect();
+        .map(|(mut row, order, seeds)| {
+            let runs = seeds.into_par_iter();
+            let runs: Vec<_> = runs
+                .map(|(seed, limit)| attempt(game, source, seed, false, &order, limit))
+                .collect();
             let won = runs.iter().filter(|run| run.passed).count();
             let failed = runs.iter().find(|run| !run.passed).map(|run| &run.row);
             let error = failed.map(|row| row["error"].as_str().unwrap_or("the goal is not met"));
@@ -1231,6 +1270,29 @@ mod tests {
         let extra = good.replace(r#"task("egg", []"#, r#"task("egg", ["open"]"#);
         assert!(play(&game, &extra, 1, false, &Order::Declared).passed);
         assert!(explain(&game, &extra, 1..=4).is_err());
+        let fight = r#"
+            let alive = || predict(|| {
+                cmds("n; e; open window; w; w; get lamp; light lamp; get sword; move rug");
+                cmds("open trapdoor; d; n; kill troll with sword; kill troll with sword");
+                here("troll")
+            });"#;
+        let alive = |seed| {
+            let source =
+                format!("{fight} throw if alive.call() {{ \"alive\" }} else {{ \"gone\" }};");
+            let run = play(&game, &source, seed, false, &Order::Declared);
+            run.row["error"].as_str().unwrap().contains("alive")
+        };
+        let calm = SEEDS.into_iter().find(|&seed| !alive(seed)).unwrap();
+        let wild = SEEDS.into_iter().find(|&seed| alive(seed)).unwrap();
+        let rare =
+            format!(r#"{fight} if alive.call() {{ task("late", ["egg"], || ()); }} solve();"#);
+        let rare = good.replace("solve();", &rare);
+        assert!(explain(&game, &rare, calm..=calm).is_ok());
+        let both = calm.min(wild)..=calm.max(wild);
+        assert!(
+            explain(&game, &rare, both).is_err(),
+            "other seeds declare more"
+        );
         for (source, reason) in [
             (
                 r#"win("turns>=0"); task("a", [], || ());"#,

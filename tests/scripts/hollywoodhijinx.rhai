@@ -1,61 +1,195 @@
 // Hollywood Hijinx
+//
+// A treasure counts once it has been taken, and may stay where it is after that. The tenth, whichever
+// it is, uncovers the peg that leads to the end.
 
 story("39845a4c71ed6fd97be3fec337bc49545c8ac7ddd33547128a94bc53ae6c958f");
 win("pc=15994");
 lose(|| holds("prompt=99b2") && !won());
 
-cmds("turn statue west; turn statue east; turn statue north");
-cmds("n; open mailbox; get piece of paper and business card; open door; n; turn on flashlight; n");
-cmds("examine model; press green; press green; press green; press black; press black; press white");
-cmds("press white; press green; press green; press green; press black; press blue; press green");
-cmds("press green; press green; press red; press red; press red; get ring; e; e; s");
-cmds("get film and slide; examine film projector; remove cap; drop it; turn on slide projector");
-cmds("insert slide in it; focus slide lens; insert film in film projector; turn on film projector");
-cmds("examine screen; n; get yellow card; w; w; s; w; examine red statuette; examine white  statuette");
-cmds("examine blue statuette; e; e; look behind painting; get green card; examine safe");
-cmds("turn dial right 3; turn it left 7; turn it right 5; open safe; get grater; e");
-// The film names the song that opens the trapdoor.
-let songs = ["Yesterday", "Greensleeves", "Camelot", "Stardust", "Misty", "People", "Feelings", "Tomorrow", "Tonight", "Oklahoma"];
-cmd("play " + songs[peek(100)]);
-cmds("push piano north; d; s; get pillar; drop it; n; u; push piano south; again; d; n; get meter; s");
-cmds("u; open piano; get violet card; w; w; drop ring; drop grater; drop meter; n; unlock door");
-cmds("open it; n; get orange card; s; s; open closet; in; pull third peg; open door; out; turn newel");
-cmds("w; s; look under mat; get red card; n; e; e; get sack; open window; open sack");
-cmds("w; d; drop sack; w; in; remove brick; drop it; get indigo card; drop all but flashlight; u");
-cmds("u; u; e; d; get penguin; u; w; d; d; d; take all; out; n; w; d; read business card; drop it; open closet door; s; get blue card; n");
-cmds("examine computer; turn it on; insert red card in slot; insert orange card in slot");
-cmds("insert yellow card in slot; insert green card in slot; insert blue card in slot");
-cmds("insert indigo card in slot; insert violet card in slot; examine lights; u; get matchbox; e");
-cmds("get paper; put it on yellowed paper; s; get red statuette; dial 576-3190; e; n; w; w; d");
-cmds("take toupee; u; e; e; s; u; in; get skis; pull second peg; open door; out; n; w; w; d; u; e; e");
-cmds("s; drop toupee; drop photo; drop letter; get finch; drop finch; n; n; n; nw; get shovel; ne; n");
-cmds("n; w; n; w; n; w; s; w; w; n; w; s; e; s; e; n; e; s; w; n; w; s; w; n; w; s; w; n; e; n; e; n");
-cmds("e; e; n; e; s; e; e; s; e; n; e; n; e; s; s; s; w; w; s; e; n; w; s; dig in ground; drop shovel");
-cmds("get stamp; n; e; s; w; n; e; e; n; n; n; w; s; w; s; w; n; w; w; n; w; s; w; w; s; w; s; w; s");
-cmds("e; n; e; s; e; n; e; s; e; n; w; s; w; n; w; n; e; s; e; e; n; e; s; e; s; e; s; s; n; e; n");
-cmds("get ball; put it in cannon; open matchbox; get match; light it; light fuse with match");
-cmds("open compartment; get mask; e; e; drop flashlight; wear skis; d; remove skis; drop them");
-cmds("get match; light candle with fire; put match in wax; s; w; dive; d; d; w; u; u; n; light match");
-cmds("light candle with match; n; u; pull chain; burn rope with candle; enter right end of plank");
-cmds("wait; drop all but candle; get ladder; put it in hole; d; get ladder; hang it on hooks");
-cmds("examine safe; read plaque; turn dial left 4; turn it right 5; turn it left 7; open safe");
-cmds("get film; u; get all; u; e; e; get flashlight");
-fetch("rusty bucket", "bucket");
-walk("Garden, North");
-cmd("fill bucket with water");
-walk("Closet");
-// The closet sinks under the full bucket and rises again as it leaks.
-cmds("hang bucket on third peg; out; u; open door; in; wait");
-while !in_room("Attic") { cmds("wait; open door; n"); }
-cmds("open panel; open trunk; get hydrant; get peg; read note; d");
-cmds("open closet door; in; put chipped peg in hole");
-// The props break; the third blow fells Herman, and the saw is then two turns away.
-fn blows() { peek(155) }
-let props = #{
-    "gun": "gun", "big stick": "stick", "hairy club": "club", "glowing mop": "mop", "giant nail clippers": "clippers",
-    "elvish sword of great antiquity": "sword", "salivating hedge shears": "shears",
-};
-for prop in props.keys() {
-    if blows() < 3 && within(prop, "Prop Vault") { cmds(`get ${props[prop]}; hit herman with ${props[prop]}`); }
+/// Global 140 counts the treasures.
+fn treasure(room, word) {
+    walk(room);
+    cmds(`get ${word}; drop ${word}`);
+    if peek(140) == 10 { cmd("get chipped peg"); }
 }
-cmd("untie hildegarde");
+
+/// The closet and its shaft lead elsewhere whenever it has moved, so they are no way through.
+fn walk(place) { walk(place, ["Closet", "Top of Closet", "Shaft Bottom"]); }
+
+/// Do something in the closet. Global 108 is the floor it is on.
+fn closet(commands) {
+    walk("#" + peek(108));
+    cmds("open closet door; in; " + commands);
+}
+
+/// The computer takes the seven cards in any order.
+fn insert(color) {
+    walk("Cellar");
+    if !flag("computer", 20) { cmd("turn on computer"); }
+    cmd(`insert ${color} card in slot`);
+}
+
+cmds("turn statue west; turn statue east; turn statue north; n; open door; n; turn on flashlight");
+
+task("staircase", [], || {
+    closet("pull third peg; open door; out; turn newel");
+    closet("pull second peg; open door; out");
+});
+
+task("ring", [], || {
+    walk("Game Room");
+    cmds("press green; press green; press green; press black; press black; press white; press white");
+    cmds("press green; press green; press green; press black; press blue; press green; press green");
+    cmds("press green; press red; press red; press red");
+    treasure("Game Room", "ring");
+});
+
+task("safe", [], || {
+    walk("Hallway");
+    cmds("look behind painting; turn dial right 3; turn dial left 7; turn dial right 5; open safe");
+    treasure("Hallway", "grater");
+});
+
+task("green card", ["safe"], || {
+    fetch("green punch card", "green card");
+    insert("green");
+});
+
+task("violet card", [], || {
+    walk("Parlor");
+    cmds("open piano; get violet card");
+    insert("violet");
+});
+
+task("yellow card", [], || {
+    fetch("yellow punch card", "yellow card");
+    insert("yellow");
+});
+
+task("orange card", [], || {
+    walk("Game Room");
+    cmds("unlock door; open patio door; n; get orange card");
+    insert("orange");
+});
+
+task("red card", ["staircase"], || {
+    walk("Upstairs Bathroom");
+    cmds("look under mat; get red card");
+    insert("red");
+});
+
+// The hole of the brick is a foothold in the chimney.
+task("indigo card", [], || {
+    walk("Fireplace");
+    cmds("remove brick; get indigo card");
+    insert("indigo");
+});
+
+task("blue card", [], || {
+    walk("Cellar");
+    cmds("open closet door; s; get blue card; n");
+    insert("blue");
+});
+
+task("toupee", ["red card", "orange card", "yellow card", "green card", "blue card", "indigo card", "violet card"], || {
+    walk("Living Room");
+    cmd("dial 576-3190");
+    treasure("Cellar", "toupee");
+});
+
+// The story picks the song when its name appears on the screen.
+task("song", [], || {
+    walk("Projection Booth");
+    cmds("get film and slide; remove cap; drop it; turn on slide projector; insert slide in it");
+    cmds("focus slide lens; insert film in film projector; turn on film projector; examine screen");
+});
+
+// Global 100 numbers the song, which opens the trapdoor.
+task("meter", ["song"], || {
+    let songs = ["Yesterday", "Greensleeves", "Camelot", "Stardust", "Misty", "People", "Feelings", "Tomorrow", "Tonight", "Oklahoma"];
+    walk("Parlor");
+    cmd("play " + songs[peek(100)]);
+    cmds("push piano north; d; s; get pillar; drop it; n; u; push piano south; push piano south; d; n");
+    treasure("Small Passage", "meter");
+});
+
+task("penguin", ["indigo card"], || {
+    walk("Fireplace");
+    cmds("drop all but flashlight; u; u; u; e; d");
+    treasure("#50", "penguin");
+    cmds("u; w; d; d; d");
+});
+
+task("finch", ["staircase"], || {
+    walk("Upstairs Hall, East");
+    cmds("get sack; open window; open sack");
+    treasure("Upstairs Hall, East", "finch");
+    cmd("w");
+});
+
+task("stamp", [], || {
+    let way = ["n", "w", "n", "w", "n", "w", "s", "w", "w", "n", "w", "s", "e", "s", "e", "n", "e", "s", "w",
+        "n", "w", "s", "w", "n", "w", "s", "w", "n", "e", "n", "e", "n", "e", "e", "n", "e", "s", "e", "e", "s",
+        "e", "n", "e", "n", "e", "s", "s", "s", "w", "w", "s", "e", "n", "w", "s"];
+    let back = #{ n: "s", s: "n", e: "w", w: "e" };
+    fetch("shovel");
+    walk("Entrance to Hedge Maze");
+    for step in way { cmd(step); }
+    cmd("dig in ground");
+    treasure("#143", "stamp");
+    way.reverse();
+    for step in way { cmd(back[step]); }
+});
+
+task("mask", [], || {
+    fetch("matchbox");
+    walk("Cannon Emplacement");
+    cmds("get ball; put it in cannon; open matchbox; get red match; light it; light fuse with match");
+    cmd("open compartment");
+    treasure("Cannon Emplacement", "mask");
+});
+
+// The skis go down the broken stairs once, and only the hatch above the shelter leads back up. The
+// flashlight would not survive the water, but a match in wax does.
+task("film", [], || {
+    closet("get skis; out");
+    fetch("red wax statuette", "red statuette");
+    walk("Top Landing");
+    cmds("drop flashlight; wear skis; d; remove skis; drop them; get match; light candle with fire");
+    cmds("put match in wax; s; w; dive; d; d; w; u; u; n; light match; light candle with match; n; u");
+    cmds("pull chain; burn rope with candle; enter right end of plank; wait; drop all but candle");
+    cmds("get ladder; put it in hole; d; get ladder; hang it on hooks");
+    cmds("turn dial left 4; turn it right 5; turn it left 7; open safe");
+    treasure("Bomb Shelter", "film");
+    cmds("u; u; e; e; get flashlight");
+});
+
+task("hydrant", ["staircase"], || {
+    closet("get bucket; out");
+    walk("Garden, North");
+    cmd("fill bucket with water");
+    // The bucket holds the peg down until it has leaked, and then the closet lifts whoever stands on top.
+    closet("hang bucket on third peg; out; u; open door; in");
+    let floor = peek(108);
+    wait_until(|| peek(108) != floor);
+    cmds("open door; n; open panel; open trunk");
+    treasure("Attic", "hydrant");
+    cmd("d");
+});
+
+task("Herman", ["ring", "toupee", "meter", "penguin", "finch", "stamp", "mask", "film", "hydrant"], || {
+    closet("put chipped peg in hole");
+    // The props break; the third blow fells Herman, and the saw is then two turns away.
+    let props = #{
+        "gun": "gun", "big stick": "stick", "hairy club": "club", "glowing mop": "mop", "giant nail clippers": "clippers",
+        "elvish sword of great antiquity": "sword", "salivating hedge shears": "shears",
+    };
+    // Global 155 counts the blows.
+    for prop in props.keys() {
+        if peek(155) < 3 && within(prop, "Prop Vault") { cmds(`get ${props[prop]}; hit herman with ${props[prop]}`); }
+    }
+    cmd("untie hildegarde");
+});
+
+solve();

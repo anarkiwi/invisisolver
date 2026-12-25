@@ -1,5 +1,5 @@
 //! The shortest walk to a place, over the map of a V3 story or by trying directions.
-use super::{Input, Outcome, PREDICTIONS, Player, Shared, halt, predict, raise, turn};
+use super::{Input, Outcome, Player, Shared, halt, predict, raise, turn};
 use crate::{
     goal,
     ir::{Exit, Model},
@@ -103,8 +103,8 @@ fn explore(
                 now.vm.resume_prompt(&state);
                 now.ended = false;
                 let refused = now.advance(Some(&Input::Line(word.clone()))).is_err();
-                if refused && now.steps > PREDICTIONS {
-                    return raise(Err(anyhow!("found no walk in {PREDICTIONS} moves")));
+                if refused && now.steps > now.limit {
+                    return raise(Err(anyhow!("found no walk in {} moves", now.limit)));
                 }
                 let room = now.here();
                 if refused || now.ended || now.asks_key() || seen.contains(&room) {

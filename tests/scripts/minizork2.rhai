@@ -5,8 +5,9 @@
 // the balloon, and without them the demon's fee of ten treasures cannot be paid. The goal is as far
 // as it goes: every other treasure paid, and the refusal.
 //
-// Once the demon stands in his pentagram the Wizard casts no more spells, so most treasures
-// come after him. Earlier stages that a spell would ruin start only when none will come.
+// Every task leaves everything but the lamp behind and fetches what it needs. The Wizard's spells
+// end once the demon stands in his pentagram, and the demon takes the treasures in any order.
+// Until then a stage that a spell would ruin starts only when none will come.
 
 story("29fb04d8c2cc76ff43a137258c691a59b6e9c01cf593e5f0818d24222c79eeae");
 // Global 134 counts the treasures paid.
@@ -16,11 +17,12 @@ win("pc=b917");
 lose(|| peek(92) > 0);
 
 /// Leaving the Carousel Room while it spins mostly crashes the game, which stores the exits it has
-/// used in static memory (34eb). Walk once that will not happen on the way. The Topiary is deadly.
+/// used in static memory (34eb). Walk once that will not happen on the way, and wait without wasting
+/// the lamp. The Topiary is deadly.
 fn walk(place) {
     let way = || { light_lamp(); walk(place, ["Topiary"]); true };
     for turn in 0..100 {
-        if predict(way) == true { break; }
+        if predict(|| { avoid(|| false, []); way.call() }) == true { break; }
         idle();
     }
     way.call();
@@ -87,7 +89,6 @@ fn lure_dragon() {
 
 /// The princess leaves at once when the chest wakes her. The unicorn gives its key to her escort.
 fn escort_princess() {
-    walk("Dragon's Lair");
     while within("beautiful princess", "Dragon's Lair") { cmd("open chest"); }
     while !carry("delicate gold key") {
         if here("delicate gold key") { cmd("get gold key"); }
@@ -96,69 +97,99 @@ fn escort_princess() {
     }
 }
 
+/// Bring something from above the well, going up with water and down without it. The portrait there
+/// comes along to save the lamp.
+fn up_well(prize, visit, done) {
+    let teapot = ["china teapot", "teapot"];
+    if !within("quantity of water", "china teapot") {
+        undisturbed([teapot], "Deep Ford", || cmd("fill teapot with water"), || within("quantity of water", "china teapot"));
+    }
+    undisturbed([teapot], "Circular Room", || {
+        ride("Top of Well", "drop water");
+        walk("Tea Room");
+        visit.call();
+    }, || carry(prize[0]) && done.call());
+    let load = [teapot, prize];
+    if within("portrait of J. Pierpont Flathead", "Tea Room") {
+        load.push(["portrait of J. Pierpont Flathead", "portrait"]);
+    }
+    undisturbed(load, "Tea Room", || {
+        walk("Top of Well");
+        ride("Circular Room", "fill teapot");
+    }, || true);
+}
+
 /// Global 87 is set once the demon has his fee of ten treasures.
 fn pay(treasures) {
     fetch_all(treasures);
     hand_over(treasures, "Pentagram Room", |word| `give ${word} to demon`);
 }
 
+/// Do something that others may do before or after, and leave everything but the lamp.
+fn trip(errand) {
+    errand.call();
+    cmd("drop all but lamp");
+    light_lamp();
+}
+
 cmds("get lamp; light lamp");
 // The topiary animals close in on whoever a spell keeps there.
 avoid(|| peek(92) > 0 || spellbound() && in_room("Topiary"), ["wait", "look"]);
 on("spell", || spellbound(), || outlast_spell());
-let teapot = ["china teapot", "teapot"];
 let blue = ["blue crystal sphere", "blue sphere"];
 let red = ["red crystal sphere", "red sphere"];
 let key = ["delicate gold key", "gold key"];
 let candy = ["package of candy", "candy"];
-let portrait = ["portrait of J. Pierpont Flathead", "portrait"];
 let sword = ["elvish sword", "sword"];
 
-undisturbed([sword], "Stone Bridge", || lure_dragon(), || true);
-cmd("drop sword");
+task("dragon", [], || trip(|| undisturbed([sword], "Stone Bridge", || lure_dragon(), || true)));
 
-undisturbed([teapot, ["place mat", "mat"], ["letter opener", "opener"]], "Ledge in Ravine", || {
-    cmds("put mat under door; put opener in keyhole; remove opener; drop opener; pull mat; get rusty key");
-    cmds("unlock door with rusty key; open door; drop rusty key; n; get blue sphere");
-}, || carry("blue crystal sphere"));
-undisturbed([], "Dragon Room", || escort_princess(), || true);
+task("princess", ["dragon"], || trip(|| undisturbed([], "Dragon's Lair", || escort_princess(), || true)));
 
-// The well, the cakes and the robot. Floating or falling at the Top of Well is fatal.
-at("Riddle Room", ["answer \"a well\""]);
-undisturbed([teapot, blue, key], "Deep Ford", || cmd("fill teapot with water"), || within("quantity of water", "china teapot"));
-undisturbed([teapot, blue, key], "Circular Room", || {
-    ride("Top of Well", "drop water");
-    walk("Tea Room");
+task("blue sphere", [], || trip(|| {
+    undisturbed([["china teapot", "teapot"], ["place mat", "mat"], ["letter opener", "opener"]], "Ledge in Ravine", || {
+        cmds("put mat under door; put opener in keyhole; remove opener; drop opener; pull mat; get rusty key");
+        cmds("unlock door with rusty key; open door; drop rusty key; n; get blue sphere");
+    }, || carry("blue crystal sphere"));
+}));
+
+task("riddle", [], || trip(|| at("Riddle Room", ["answer \"a well\""])));
+
+// Floating or falling at the Top of Well is fatal.
+task("candy", ["riddle"], || trip(|| up_well(candy, || {
     cmds("drop teapot; get red, blue and green cake; eat green; e; put red cake in pool; get candy; w; eat blue cake");
-}, || carry("package of candy") && in_room("Tea Room"));
-undisturbed([teapot, blue, key, candy, portrait], "Tea Room", || {
+}, || in_room("Tea Room"))));
+
+task("red sphere", ["riddle"], || trip(|| up_well(red, || {
     walk("Top of Well");
     cmd("robot, northeast and south");
     walk("Dingy Closet");
     cmds("get red sphere; robot, lift cage; get red sphere; robot, north and press triangular button");
-    walk("Top of Well");
-    ride("Circular Room", "fill teapot");
-    cmd("drop portrait and teapot");
-}, || carry("red crystal sphere") && holder("robot") == "Machine Room");
+}, || holder("robot") == "Machine Room")));
+
+task("lizard", ["candy", "princess"], || trip(|| undisturbed([candy, key], "Guarded Room",
+    || cmds("give candy to lizard; unlock door with gold key; open door"),
+    || opened("door"))));
 
 // Three spheres summon the demon.
-undisturbed([candy, key], "Guarded Room",
-    || cmds("give candy to lizard; unlock door with gold key; open door"),
-    || opened("door"));
-undisturbed([sword, blue, red], "Wizard's Workshop", || {
+task("demon", ["lizard", "blue sphere", "red sphere"], || trip(|| undisturbed([sword, blue, red], "Wizard's Workshop", || {
     cmds("put blue sphere in sapphire stand; put red sphere in ruby stand; w; w");
     cmds("throw sword at aquarium; get clear sphere; e; e; put clear sphere in diamond stand");
     cmds("get black sphere; s; put black sphere on pentagram");
-}, || within("demon", "Pentagram Room"));
+}, || within("demon", "Pentagram Room"))));
 
-// The treasures at hand.
-pay([key]);
-at("Dragon's Lair", ["open chest"]);
-pay([["golden dragon statuette", "statuette"], ["pearl necklace", "necklace"], ["fancy violin", "violin"]]);
+task("key", ["demon"], || trip(|| pay([key])));
+task("ruby", ["demon"], || trip(|| pay([["ruby", "ruby"]])));
+task("bills", ["demon"], || trip(|| pay([["stack of zorkmid bills", "bills"]])));
+task("violin", ["demon"], || trip(|| pay([["fancy violin", "violin"]])));
+task("necklace", ["demon"], || trip(|| pay([["pearl necklace", "necklace"]])));
+task("statuette", ["demon"], || trip(|| {
+    at("Dragon's Lair", ["open chest"]);
+    pay([["golden dragon statuette", "statuette"]]);
+}));
+task("portrait", ["demon"], || trip(|| pay([["portrait of J. Pierpont Flathead", "portrait"]])));
 
-pay([portrait, ["stack of zorkmid bills", "bills"], ["ruby", "ruby"]]);
+solve();
 
-fetch("newspaper");
-fetch("matchbook");
 walk("Volcano Bottom");
 cmds("get in basket; open receptacle");

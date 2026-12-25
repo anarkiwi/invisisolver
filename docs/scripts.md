@@ -82,7 +82,7 @@ Use `on` for what can be done at once and anywhere, such as eating something the
 Two options test the claims:
 
 - `--shuffle` runs the tasks of each seed in another allowed order. A loss means a constraint is missing.
-- `--order` turns each constraint round and leaves out each upkeep in turn, keeping the others, and prints a row with how many seeds still win and the first error. The verdict is `needed` if no seed wins and `safer` if some do. It is `unneeded` if all win, and `implied` if other constraints already force the order. The last two make the process fail.
+- `--order` turns each constraint round and leaves out each upkeep in turn, keeping the others, and prints a row with how many seeds still win and the first error. A constraint that only some seeds declare is tested on those. The verdict is `needed` if no seed wins and `safer` if some do. It is `unneeded` if all win, and `implied` if other constraints already force the order. The last two make the process fail.
 
 Without either option tasks run as declared, except that a task waits for those it names.
 
