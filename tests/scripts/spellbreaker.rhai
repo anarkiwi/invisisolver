@@ -91,7 +91,8 @@ rest();
 cast("liskon", "me", || peek(78) == 1);
 while !holds("set=bottle,8") { cmd("frotz bottle"); }
 learn("blorple");
-cmds("drop all except bottle; get 3; enter outflow pipe; w; get cube; w; climb out of pipe; blorple 3; n; get all; write 4 on cube; put bottle in zipper");
+cmds("drop all except bottle; get 3; enter outflow pipe; w; get cube; w; climb out of pipe; blorple 3; n; get all");
+cmds("write 4 on cube; put bottle in zipper");
 enter(1, "Packed Earth");
 cmds("e; n");
 // The shrunken serpent leaves the way north open.
@@ -182,21 +183,21 @@ enter(9, "No Place");
 cmds("s; get fragment from zipper; give fragment to green rock; sit on green rock");
 
 // The green rock carries the player over a grid while the brown rock slides away from it.
-// Grid positions count four to a row.
-fn apart() {
-    let rows = (peek(73) / 4 - peek(212) / 4).abs();
-    let columns = (peek(73) % 4 - peek(212) % 4).abs();
-    if rows > columns { rows } else { columns }
+fn met() { peek(73) == peek(212) }
+fn can_meet(moves) {
+    if met() { return true; }
+    if moves == 0 { return false; }
+    for way in ["n", "ne", "e", "se", "s", "sw", "w", "nw"] {
+        let from = peek(73);
+        if would("rock, " + way, || peek(73) != from && can_meet(moves - 1)) { return true; }
+    }
+    false
 }
-let rides = ["n", "ne", "e", "se", "s", "sw", "w", "nw"].map(|way| "rock, " + way);
-let cornered = || rides.some(|ride| would(ride, || apart() == 0));
-while apart() > 0 {
-    let gap = apart();
-    choose(rides, || apart() == 0)
-        || choose(rides, cornered)
-        || choose(rides, || apart() < gap)
-        || choose(rides, || apart() == gap)
-        || act(rides[0]);
+let limit = 1;
+while !can_meet(limit) { limit += 1; }
+while !met() {
+    limit -= 1;
+    choose(["n", "ne", "e", "se", "s", "sw", "w", "nw"].map(|way| "rock, " + way), || can_meet(limit));
 }
 cmds("jump to brown rock; get cube; write 10 on cube");
 enter(10, "Dark Room");
@@ -240,7 +241,8 @@ cmds("get x" + real + "; blorple x" + real + "; d; get key from zipper; unlock c
 learn("blorple", 3);
 cmds("put spell book in cabinet; close cabinet; lock cabinet with key; rezrov door; blorple x" + real);
 // The sack in the flooding ruins takes the place of the zipper, which has to be left as it will be found.
-cmds("u; open sack; get flimsy scroll; get magic burin from zipper; copy flimsy scroll to vellum scroll; get sack; empty zipper into sack; put flimsy scroll in zipper; close zipper; drop zipper; get 12; blorple 12");
+cmds("u; open sack; get flimsy scroll; get magic burin from zipper; copy flimsy scroll to vellum scroll; get sack");
+cmds("empty zipper into sack; put flimsy scroll in zipper; close zipper; drop zipper; get 12; blorple 12");
 cmds("e; z; z; z; get knife; z; z; z; z; z; z");
 // Something else must take the place of the magic cube while time stands still.
 cmds("cast girgol; get 12; put sack in tesseract");

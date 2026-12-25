@@ -154,7 +154,7 @@ undisturbed([club, blue, red], "Wizard's Workroom", || {
 }, || within("demon", "Pentagram Room"));
 cmds("n; turn on lamp");
 
-// Two trips for the treasures at hand.
+// The treasures at hand.
 pay([key]);
 at("Carousel Room", ["open box"]);
 at("Dragon's Lair", ["open chest"]);
