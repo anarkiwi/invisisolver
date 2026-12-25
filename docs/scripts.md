@@ -1,45 +1,111 @@
 # Play a game from a script
 
-A script is a solution that reacts to what happens. Playback runs forward only. It never searches, rewinds or looks ahead, so a script that wins on many seeds handles the game's random events.
+A script automates a game. It reads typed state from the Z-machine, asks the machine what a command would do, and decides. The plan is the script's own: nothing searches for one. A script is finished when every seed wins.
 
 ```sh
 solver=target/release/invisisolver
-"$solver" target/zork1.z3 --play tests/scripts/zork1.json --seeds=1-20
-"$solver" target/zork1.z3 --play tests/scripts/zork1.json --seeds=7 --trace
+"$solver" target/zork1.z3 --play tests/scripts/zork1.rhai --seeds=1-20
+"$solver" target/zork1.z3 --play tests/scripts/zork1.rhai --seeds=7 --trace
 ```
 
-Each seed prints one JSON row with `passed`, `commands` and `error`. A failed row has the `last` turn, and `--trace` lists every turn. A turn gives the command, room, output, waiting input instruction (`prompt`), the objects that `moved` with their old and new parents, the changed `flags` as object, attribute and new value, the changed `globals` with their old and new values, and whether the game drew a `random` number. The process fails unless every seed passes. Seeds follow dfrotz.
+Scripts are written in [Rhai](https://rhai.rs/book/), with functions, loops, closures, arrays and maps. They see typed game state through the functions below. They cannot read files, import modules or use `eval`.
 
-## File
+```rust
+story("SHA-256 of the story");
+win("pc=1327e");
+lose(|| peek(102) > 0);
 
-```json
-{
-  "story_sha256": "digest of the story",
-  "names": {"dead": "prompt=98e0", "armed": "state=carry(sword)"},
-  "goal": "pc=1327e",
-  "never": "@dead",
-  "steps": [
-    "open window",
-    {"goto": "Kitchen"},
-    {"until": {"not": "state=here(troll)"}, "max": 40, "do": [
-      {"if": "@armed", "then": ["kill troll with sword"], "else": ["get sword"]}
-    ]}
-  ]
+on("light", || carry("lamp") && !lit("lamp"), || cmd("light lamp"));
+
+fn fight(foe) {
+    while here(foe) {
+        if carry("sword") { cmd(`kill ${foe} with sword`); } else { fetch("sword"); }
+    }
 }
+
+cmds("open window; west");
+walk("The Troll Room");
+fight("troll");
 ```
 
-Conditions use the [goal atoms](goals.md#atoms) with `all`, `any` and `not`. `@NAME` stands for an entry of `names`. The run passes when `goal` holds after the last step, and stops when `never` holds.
+## Rules
 
-| Step | Effect |
+| Function | Effect |
 | --- | --- |
-| `"COMMAND"` | types a command. `{NAME}` inserts a value |
-| `{"until": C, "max": N, "do": [...]}` | repeats the steps until C holds, 50 times by default |
-| `{"if": C, "then": [...], "else": [...]}` | chooses once |
-| `{"expect": C}` | fails unless C holds |
-| `{"on": ID, "when": C, "do": [...]}` | from now on, runs the steps after any command that leaves C true. Handlers do not interrupt each other |
-| `{"off": ID}` | removes a handler |
-| `{"goto": ROOM, "avoid": [...]}` | walks the shortest way over the exits in the [map](dependencies.md#world) that doors and flags allow now. It replans if something moves the player and skips an exit that did not lead anywhere. An object stands for the room that holds it now |
-| `{"at": ROOM, "do": [...]}` | runs the steps in ROOM, walking back before each one if something moved the player |
-| `{"let": NAME, "global": N, "map": {...}}` | reads a global, optionally through a table |
+| `story(sha)` | stops unless the story matches |
+| `win(goal)` | declares a [goal](goals.md#atoms). All of them must hold when the script ends |
+| `lose(condition)` | abandons the run when the condition holds after a command |
+| `on(name, condition, body)` | from now on, runs the body after any command that leaves the condition true. Handlers do not interrupt each other |
+| `off(name)` | removes a handler |
+| `watch(goal)` | records a `pc=` goal from the start, so that `holds` can ask for it |
+
+## Commands
+
+| Function | Effect |
+| --- | --- |
+| `cmd(text)`, `cmd([text, ...])` | types commands |
+| `cmds("a; b; c")` | types commands separated by semicolons |
+| `walk(place)`, `walk(place, [avoid, ...])` | walks the shortest way over the exits in the [map](dependencies.md#world) that doors and flags allow now. An object stands for the room that holds it. It replans if something moves the player and skips an exit that did not lead anywhere |
+| `at(room, [step, ...])` | runs commands or closures, walking back to the room before each one |
+| `fetch(object)`, `fetch(object, word)` | goes to an object and takes it until the player carries it |
+| `bring(object, word, room)` | fetches an object and drops it in a room |
+| `wait_until(condition)` | waits until the condition holds |
+
+`cmds`, `act`, `at`, `fetch`, `bring`, `wait_until`, `would` and `choose` are themselves written in Rhai, in [`src/prelude.rhai`](../src/prelude.rhai).
+
+## Predictions
+
+A prediction runs on a copy of the game, with its random numbers, so it tells exactly what will happen.
+
+| Function | Effect |
+| --- | --- |
+| `predict(closure)` | runs the closure, returns its value and puts the game back. Returns `()` if the game cannot go on. Script variables keep changes the closure makes |
+| `would(step, condition)` | whether the condition would hold after a command list or closure |
+| `choose([step, ...], condition)` | takes the first step after which the condition holds. Returns false if there is none |
+| `avoid(condition, [command, ...])` | from now on, checks each command before typing it. While it would lead to the condition, types the first of the listed commands that does not |
+
+A turn can be lost whatever the player types, because every command draws the same random number. Then predict further ahead, from where there is still a choice:
+
+```rust
+let visit = || { cmd("press button"); wait_until(|| peek(50) == 0); };
+while !would(visit, || !ended()) { cmd("look"); }
+visit.call();
+```
+
+## State
+
+| Function | Value |
+| --- | --- |
+| `room()`, `in_room(name)` | the current room |
+| `carry(object)`, `here(object)` | whether the player holds the object, and whether it lies directly in the current room, not in a container |
+| `lit(object)`, `opened(object)` | whether it is on or open |
+| `within(object, holder)`, `holder(object)` | direct containment |
+| `peek(n)` | global variable `n` |
+| `prop(object, n)` | numeric property `n` of an object |
+| `clock()` | minutes since midnight, in games that show the time |
+| `ended()`, `won()` | whether the story has stopped, and whether every goal holds |
+| `holds(goal)` | any [goal atom](goals.md#atoms) |
 
 Name objects and rooms by their text. Numbers change between releases. Use `#ID` only where several objects share a name, as in a maze.
+
+## Output
+
+Each seed prints one JSON row with `passed`, `commands` and `error`, which gives the script line and calls. A failed row has the `last` turn, and `--trace` lists every turn. A turn gives the command, room, output, waiting input instruction (`prompt`), the objects that `moved` with their old and new parents, the changed `flags` as object, attribute and new value, the changed `globals` with their old and new values, and whether the game drew a `random` number. The process fails unless every seed passes. Seeds follow dfrotz.
+
+A script that types 3000 commands, or computes for too long without typing one, fails.
+
+## Solutions
+
+[tests/scripts](../tests/scripts) has a solution for each V3 story in the [catalog](infocom.md). CI plays each one on a range of seeds and fails if any seed does not win. Run the check with the release solver and the [Python dependencies](stoneburner.md):
+
+```sh
+tests/fixtures.sh
+fixturecache fetch tests/infocom.toml
+RAYON_NUM_THREADS=1 pytest -n auto --dist=worksteal tools/test_scripts.py
+```
+
+Three goals need explaining:
+
+- Hypochondriac is unfinished and has no winning ending. Its script collects every point that can be scored and plays to the last scripted event.
+- The sampler holds four excerpts. Its script completes all of them with full scores.
+- Moonmist has four variations. CI plays all of them from one script.

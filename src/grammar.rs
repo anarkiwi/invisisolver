@@ -96,7 +96,7 @@ impl Grammar {
                 on_mask = 1u32 << (31 - row[3]);
             }
             forms.push(Form {
-                verb: t.verbs[&id][0].to_owned() + &first,
+                verb: format!("{}{first}", t.verbs[&id][0]),
                 second,
                 row,
             });

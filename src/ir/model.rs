@@ -155,3 +155,31 @@ impl Model {
         json!({"player":self.player,"open":bits(&self.open),"on":bits(&self.on),"rooms":rooms.len()})
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{goal, relations};
+    use std::fs;
+
+    #[test]
+    #[ignore = "requires fixtures"]
+    fn recovers_roles_and_exits() -> Result<()> {
+        for (name, room, word, to) in [
+            ("zork1", "West of House", "north", "North of House"),
+            ("zork3", "Endless Stair", "south", "Junction"),
+        ] {
+            let story = fs::read(format!("target/{name}.z3"))?;
+            let vm = goal::boot(&story, 1);
+            let model = Model::of(&vm, &story)?;
+            let id = |name| relations::resolve(name, &story, &vm, false);
+            assert!(model.player.is_some());
+            assert_eq!((model.open.len(), model.on.len()), (1, 1), "{name}");
+            let (room, to) = (id(room)?, id(to)?);
+            let exit = model.exits.iter().find(|e| e.room == room && e.to == [to]);
+            assert_eq!(exit.map(|e| &e.word[..1]), Some(&word[..1]), "{name}");
+            assert_eq!(model.report()["on"].as_array().unwrap().len(), 1);
+        }
+        Ok(())
+    }
+}

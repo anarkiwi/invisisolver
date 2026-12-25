@@ -9,7 +9,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeSet, HashMap},
     fs,
     sync::Arc,
 };
@@ -23,27 +23,6 @@ pub(crate) enum Expr {
     All { all: Vec<Expr> },
     Any { any: Vec<Expr> },
     Not { not: Box<Expr> },
-}
-
-impl Expr {
-    /// Replace each @NAME with its definition.
-    pub(crate) fn expand(&self, names: &BTreeMap<String, Self>) -> Result<Self> {
-        let list = |items: &[Self]| items.iter().map(|e| e.expand(names)).collect::<Result<_>>();
-        Ok(match self {
-            Self::Atom(spec) => match spec.strip_prefix('@') {
-                Some(name) => names
-                    .get(name)
-                    .with_context(|| format!("unknown condition {spec}"))?
-                    .clone(),
-                None => self.clone(),
-            },
-            Self::All { all } => Self::All { all: list(all)? },
-            Self::Any { any } => Self::Any { any: list(any)? },
-            Self::Not { not } => Self::Not {
-                not: Box::new(not.expand(names)?),
-            },
-        })
-    }
 }
 
 fn yes() -> bool {
@@ -144,7 +123,7 @@ pub(crate) fn global(mem: &[u8], slot: u8) -> i16 {
 }
 
 /// A property of an object now, as a signed word.
-fn property(mem: &[u8], id: u8, number: u8) -> Option<i16> {
+pub(crate) fn property(mem: &[u8], id: u8, number: u8) -> Option<i16> {
     crate::grammar::properties(mem, crate::entry(mem, id))
         .find(|&(n, _)| n == number)
         .and_then(|(_, data)| match *data {
@@ -327,6 +306,13 @@ impl Test {
             "in" | "state" => {
                 let mut parts = Vec::new();
                 for part in value.split(';') {
+                    // The solver's activation flag is a guess from the grammar. Prefer the code's.
+                    if part.starts_with("on(")
+                        && let Ok(role) = modeled(part, story, vm)
+                    {
+                        parts.push(Self::Leaf(role, spec.to_owned()));
+                        continue;
+                    }
                     let found = Relations::parse(part, story, vm, false)
                         .or_else(|e| Relations::parse(part, story, vm, true).map_err(|_| e));
                     let found = match found {
@@ -967,6 +953,39 @@ mod tests {
         let verdict = spec.judge(&story, &commands(list))?;
         assert_eq!(verdict.report["passed"], verdict.passed);
         Ok(verdict.report)
+    }
+
+    #[test]
+    #[ignore = "requires fixtures"]
+    fn atoms_read_typed_state() -> Result<()> {
+        let route = ["n", "e", "open window", "w", "w", "get lamp", "light lamp"];
+        let mut story = zork();
+        for (clocked, atom, met) in [
+            (false, "state=on(brass lantern)", 7),
+            (false, "state=at(Kitchen)", 4),
+            (false, "state=here(brass lantern)", 5),
+            (false, "property:sword:15>=30", 0),
+            (true, "time>=0:03", 3),
+        ] {
+            let mut story = story.clone();
+            story[1] |= if clocked { 2 } else { 0 };
+            let goals = format!(r#"{{"goals":[{{"id":"a","reach":"{atom}"}}]}}"#);
+            let report = Spec::parse(&goals, &story)?
+                .judge(&story, &commands(&route))?
+                .report;
+            assert_eq!(report["goals"][0]["met_at"], met, "{atom}: {report}");
+        }
+        let vm = boot(&story, 1);
+        let prompt = format!("prompt={:x}", vm.debug_pc());
+        assert!(Test::atom(&prompt, &story, &vm).is_ok());
+        for wrong in ["time=1:00", "property:sword:1=0", "state=at(nowhere land)"] {
+            assert!(Test::atom(wrong, &story, &vm).is_err(), "{wrong}");
+        }
+        story[1] |= 2;
+        for wrong in ["time=noon", "time=24:00"] {
+            assert!(Test::atom(wrong, &story, &vm).is_err(), "{wrong}");
+        }
+        Ok(())
     }
 
     #[test]
