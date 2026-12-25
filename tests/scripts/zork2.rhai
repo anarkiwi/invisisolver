@@ -32,22 +32,19 @@ fn outlast_spell() {
 /// Take a stage from a room, carrying some items, once it will reach its goal without a spell or a
 /// death. Until then a spell may move the player or their belongings.
 fn undisturbed(items, room, stage, done) {
-    let run = || { light_lamp(); stage.call(); };
-    let trial = || {
+    let run = || {
         lose(|| spellbound() || peek(85) > 0);
-        run.call();
-        done.call()
+        light_lamp();
+        stage.call();
     };
-    for turn in 0..300 {
+    when_lucky(run, done, || idle(), || {
         while !(in_room(room) && items.all(|item| carry(item[0]))) {
             light_lamp();
-            for item in items { fetch(item[0], item[1]); }
+            fetch_all(items);
             walk(room);
         }
-        if predict(trial) == true { run.call(); return; }
-        idle();
-    }
-    throw "the stage never succeeds";
+    });
+    lose(|| peek(85) > 0);
 }
 
 /// Water weighs the bucket down or lets it rise.
@@ -90,9 +87,8 @@ fn land(ledge, beside) {
 
 /// Global 17 is set once the demon has his fee of ten treasures.
 fn pay(treasures) {
-    for item in treasures { fetch(item[0], item[1]); }
-    walk("Pentagram Room");
-    for item in treasures { cmd(`give ${item[1]} to demon`); }
+    fetch_all(treasures);
+    hand_over(treasures, "Pentagram Room", |word| `give ${word} to demon`);
 }
 
 cmds("get lamp and sword; light lamp");
@@ -185,16 +181,14 @@ cmd("get out of basket");
 pay([["gaudy crown", "crown"], ["Flathead stamp", "stamp"], ["priceless zorkmid", "zorkmid"], ["ruby", "ruby"]]);
 
 // The bank. The curtain leads to where the player last came from.
-let portrait = "portrait of J. Pierpont Flathead";
-let bills = "stack of zorkmid bills";
-fetch(portrait, "portrait");
+fetch("portrait of J. Pierpont Flathead", "portrait");
 walk("Safety Depository");
 cmds("go through curtain; go through south wall; go through curtain; get bills; go through north wall");
 cmd("drop portrait and bills");
 walk("West Teller's Room");
 walk("Safety Depository");
 cmds("get portrait and bills; go through curtain; s");
-pay([[portrait, "portrait"], [bills, "bills"]]);
+pay([["portrait of J. Pierpont Flathead", "portrait"], ["stack of zorkmid bills", "bills"]]);
 
 cmds("demon, give me wand; get wand");
 at("Menhir Room", ["point wand at menhir", "say \"float\""]);

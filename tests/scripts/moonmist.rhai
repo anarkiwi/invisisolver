@@ -1,9 +1,9 @@
-// moonmist
+// Moonmist
+
 story("fef340b8dbbdf86a699285806f99b3ae00dd8d44f0394de31811256ead69d539");
 win("pc=b313");
 lose(|| holds("prompt=ee3b"));
 
-fn asked() { holds("prompt=a170") }
 fn questioned() { peek(192) != 0 }
 
 fn travel(name, room) {
@@ -17,7 +17,7 @@ fn take(object, command) {
     while !carry(object) { cmd(command); }
 }
 
-fn hidden(object) { holds(`set=${object},13`) }
+fn hidden(object) { flag(object, 13) }
 
 fn search_for(object, command) {
     while hidden(object) { cmd(command); }
@@ -170,7 +170,7 @@ cmds("follow tamara; follow tamara");
 while !within("your luggage", "your bed") { cmd("yes"); }
 cmds("yes; n; remove clothes; take bath; s; dress for dinner; look in drawer");
 travel("dining room", "dining room");
-on("answer", || asked(), || { while asked() { cmd("yes"); } });
+answer_yes("prompt=a170");
 cmd("yes");
 while clock() < 20 * 60 { cmd("wait 5 minutes"); }
 cmd("eat dinner");

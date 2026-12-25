@@ -1,8 +1,8 @@
-// leathergoddesses
+// Leather Goddesses of Phobos
+
 story("0528b5117c26b59e258542bbb7cf10910d9b3b260db9dc59dcde2e9028fbf901");
 win("pc=1c8f8");
-lose(|| holds("prompt=8d39") && !holds("pc=1c8f8"));
-watch("pc=1c8f8");
+lose(|| holds("prompt=8d39") && !won());
 
 // The orange button starts the barge and, next to a dock, stops it there.
 fn ride(dock) {
@@ -24,8 +24,7 @@ let raid = || {
     cmds("get his sword; throw his sword to thorbast; hit monster with sword; untie woman; follow woman");
 };
 // She hands over the photo.
-while !would(raid, || carry("#53")) { cmds("e; w"); }
-raid.call();
+when_lucky(raid, || carry("#53"), "e; w");
 cmds("s; s; mount horse; e; dismount horse");
 cmds("w; w; w; stand on circle; w; w; nw; show painting to mouse; get mouse; give mouse to trent; s; stand on circle; u; u; n");
 cmds("stand on circle; e; e; get can; nw; offer flashlight to salesman; get odd machine; knock on door; d");
@@ -46,8 +45,7 @@ cmds("exit barge; press orange; w; get rabbit; put black stain on circle; stand 
 cmds("tear sheet; tie strips together; tie rope to bed; throw rope out of window; wait; wait; get headlight; go down the stairs");
 cmds("e; get trellis; move sod; stand on circle; n; stand on circle; e; enter well; exit barge; s; se; give coin to penguin; se");
 cmds("n; wrap baby in blanket; get baby; put baby in basket; s; s; put baby on stoop; wait; wait; open door; enter igloo");
-cmds("get cotton balls");
-cmds("s; n; nw; w; stand on circle; w; stand on circle; ne; e; stand on circle; n; stand on circle; give cotton balls to trent");
+cmds("get cotton balls; s; n; nw; w; stand on circle; w; stand on circle; ne; e; stand on circle; n; stand on circle; give cotton balls to trent");
 cmds("give headlight to trent; give angle to trent; remove pin; get hose; give hose to trent; get blender; give blender to trent");
 cmds("get photo; give photo to trent; drop all; get coin; ne; yes; say \"riddle\"; w");
 // The coded message gives the wife's number backwards.

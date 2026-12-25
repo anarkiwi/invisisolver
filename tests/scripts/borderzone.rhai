@@ -17,7 +17,7 @@ key("1");
 cmds("take camera; drop document; take picture of document; again; rewind film; open camera; take color film; open window; throw camera through window; remove carnation; take bag; throw bag through window; take document; open door; e; s; w");
 cmds("take towel; turn on water; wet towel; turn off water; drop color film; drop carnation; put document in toilet; e; n; w; clean up blood; e; s; w; put towel in toilet; flush toilet");
 // A shred of the document comes back up after a while.
-while !within("shred of the document", "toilet") { cmd("wait"); }
+wait_until(|| within("shred of the document", "toilet"));
 cmds("flush toilet; e; n; w");
 wait_until(|| holds("prompt=b75a"));
 cmd("no");
@@ -37,8 +37,7 @@ cmds("open door; e; ne; ne; se; enter swamp; s; sw; sw; w; n; n; n; nw; w; nw");
 cmds("open door; in; take binoculars; examine tools; wear gloves; take cutters; out; n; n; watch lights");
 // The run across the open field is timed. The searchlights must not meet it.
 let run = || { cmd("run north"); while asks_key() { tick(); } };
-wait_until(|| would(run, || !over.call() && !in_room("Border Zone, Left")));
-run.call();
+when_lucky(run, || !over.call() && !in_room("Border Zone, Left"), "wait");
 // A guard notices each command with a chance that grows as he comes closer.
 avoid(|| over.call() && !holds(border), ["wait", "look"]);
 cmds("watch guards; e; examine fence; cut fence with cutters; bend fence; climb through fence; n; open pen; press button; press button; attach pen to nw post");
@@ -46,8 +45,7 @@ let escape = || {
     cmds("close pen; up; climb brace; knock on door; pull leg; climb ladder; enter tower");
     wait_until(over);
 };
-wait_until(|| would(escape, || holds(border)));
-must(escape, || holds(border));
+when_lucky(escape, || holds(border), "wait");
 cmd("continue");
 // Topaz follows, and shoots the sniper if something small outside shows him the door.
 // Globals 108 and 199 are the sniper's floor and hallway, and 103 picks his password.

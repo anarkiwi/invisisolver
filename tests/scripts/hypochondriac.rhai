@@ -13,16 +13,14 @@ lose(|| holds("pc=86a5") || holds("pc=bc6b"));
 
 // Elsa answers the house telephone and listens to the Swedish tape. Global 85 is set while she does.
 cmd("get out of bed");
-while !carry("mangled cassette") { cmd("search trash"); }
-cmds("open door; put mangled cassette in slot; press play; dial 491-7750");
-if peek(85) != 1 { throw "Elsa is not on the telephone"; }
+wait_until(|| carry("mangled cassette"), "search trash");
+must("open door; put mangled cassette in slot; press play; dial 491-7750", || peek(85) == 1);
 
 // She gives chase from the hall, and the back of the fireplace is the way out.
 cmds("s; s; enter fireplace; enter rear wall; get torch");
-while !in_room("Hazy Room") { cmd("e"); }
+wait_until(|| in_room("Hazy Room"), "e");
 
 // The Contra does the opposite of what he is told. Asking picks the safe door, global 117.
-cmd("contra, don't tell me about correct door");
-if peek(117) == 0 { throw "the Contra named no door"; }
+must("contra, don't tell me about correct door", || peek(117) != 0);
 cmds("open correct door; n; u; u; e; u");
 wait_until(|| holds("pc=a5ca"));

@@ -50,22 +50,19 @@ fn outlast_spell() {
 /// Take a stage from a room, carrying some items, once it will reach its goal without a spell or a
 /// death. Until then a spell may move the player or their belongings.
 fn undisturbed(items, room, stage, done) {
-    let run = || { light_lamp(); stage.call(); };
-    let trial = || {
+    let run = || {
         lose(|| spellbound() || peek(92) > 0);
-        run.call();
-        done.call()
+        light_lamp();
+        stage.call();
     };
-    for turn in 0..300 {
+    when_lucky(run, done, || idle(), || {
         while !(in_room(room) && items.all(|item| carry(item[0]))) {
             light_lamp();
-            for item in items { fetch(item[0], item[1]); }
+            fetch_all(items);
             walk(room);
         }
-        if predict(trial) == true { run.call(); return; }
-        idle();
-    }
-    throw "the stage never succeeds";
+    });
+    lose(|| peek(92) > 0);
 }
 
 /// Water weighs the bucket down or lets it rise.
@@ -101,9 +98,8 @@ fn escort_princess() {
 
 /// Global 87 is set once the demon has his fee of ten treasures.
 fn pay(treasures) {
-    for item in treasures { fetch(item[0], item[1]); }
-    walk("Pentagram Room");
-    for item in treasures { cmd(`give ${item[1]} to demon`); }
+    fetch_all(treasures);
+    hand_over(treasures, "Pentagram Room", |word| `give ${word} to demon`);
 }
 
 cmds("get lamp; light lamp");

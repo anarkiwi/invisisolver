@@ -1,15 +1,12 @@
-// cutthroats
+// Cutthroats
+
 story("7b163a675a494a6373fc98742d02c11dc11d6e4178c3caeaadf6f250c90c5e1a");
-fn asked() { holds("prompt=96c6") }
+/// Global 184 is 1 when this game's wreck holds the coins.
 fn coin() { peek(184) == 1 }
 win("pc=110c6");
-lose(|| holds("prompt=9638") && !holds("pc=110c6"));
-watch("pc=110c6");
-let chip = "";
+lose(|| holds("prompt=9638") && !won());
 
-on("shark", || here("shark"), || {
-    cmd("open shark repellent");
-});
+on("shark", || here("shark"), || cmd("open shark repellent"));
 cmds("wind watch; get out of bed; open dresser; get passbook and room key; open door; n");
 cmds("close door; lock door");
 walk("The Shanty");
@@ -26,15 +23,10 @@ wait_until(|| peek(15) >= 4);
 walk("Point Lookout");
 wait_until(|| peek(14) >= 1);
 cmds("yes; show $500");
-if coin() {
-    cmd("yes");
-} else {
-    cmd("no");
-}
+cmd(if coin() { "yes" } else { "no" });
 walk("Outfitters Int'l");
 wait_until(|| peek(12) > 0);
-chip = peek(12);
-cmd(`give $${chip}`);
+cmd(`give $${peek(12)}`);
 cmd("buy flashlight and repellent");
 if !coin() {
     cmds("buy c battery and putty; buy electromagnet; rent compressor");
@@ -42,40 +34,23 @@ if !coin() {
 walk("The Shanty");
 cmds("sit; order food; order drink; eat food; drink drink; get out of chair");
 walk("Ferry Landing");
-wait_until(|| holds("in=Merchant Seaman's card:McGinty"));
+wait_until(|| within("Merchant Seaman's card", "McGinty"));
 walk("#152");
-wait_until(|| holds("in=Merchant Seaman's card:envelope") && !holds("in=McGinty:McGinty Salvage") && !holds("in=McGinty:#162"));
+wait_until(|| within("Merchant Seaman's card", "envelope") && !within("McGinty", "McGinty Salvage") && !within("McGinty", "#162"));
 cmds("open window; enter window; get envelope; n");
 if !coin() {
     walk("Upstairs Hallway");
     cmds("unlock door; open door; s; get all from closet; n; close door; lock door");
-    walk("#97");
-    walk("#61");
-    cmd("hide envelope under bunk");
-    walk("#58");
-} else {
-    walk("#97");
-    walk("#80");
-    cmd("hide envelope under bunk");
-    walk("#73");
 }
-while !(peek(103) != 0 && peek(102) != 0) {
-    if here("Johnny Red") {
-        if coin() {
-            cmds("latitude is 40; longitude is 45");
-        } else {
-            cmds("latitude is 25; longitude is 25");
-        }
-    } else {
-        cmd("wait");
-    }
-}
-if coin() {
-    walk("#80");
-} else {
-    walk("#61");
-}
-wait_until(|| holds("in=cretin:bunk"));
+let bunk = if coin() { "#80" } else { "#61" };
+walk("#97");
+walk(bunk);
+cmd("hide envelope under bunk");
+walk(if coin() { "#73" } else { "#58" });
+let position = if coin() { "latitude is 40; longitude is 45" } else { "latitude is 25; longitude is 25" };
+while peek(103) == 0 || peek(102) == 0 { cmds(if here("Johnny Red") { position } else { "wait" }); }
+walk(bunk);
+wait_until(|| within("cretin", "bunk"));
 cmds("get out of bunk; get envelope");
 if coin() {
     walk("#86");
@@ -87,9 +62,7 @@ if coin() {
     walk("#91");
     wait_until(|| here("Johnny Red"));
     cmds("attach airhose to suit; turn on compressor; dive in ocean; turn on flashlight");
-    while !in_room("Top Deck") {
-        cmd("d");
-    }
+    wait_until(|| in_room("Top Deck"), "d");
     cmds("d; s; get iron bar; s; s; move bunks with bar; wedge bar under bunks; s; d; n; n");
     cmds("n; get sword; n; push maple chest south; push maple chest south");
     cmd("push oak chest west");
@@ -98,9 +71,7 @@ if coin() {
     cmds("push maple chest south; push maple chest south; stand on maple chest; u; n; n");
     cmds("push cask north; push cask north; stand on cask; cut rope with sword; drop sword");
     cmd("u");
-    while !holds("pc=110c6") {
-        cmd("u");
-    }
+    wait_until(|| won(), "u");
 } else {
     cmds("get wet suit; wear wet suit; get flippers; wear flippers; get mask; get air tank");
     walk("#65");
@@ -114,14 +85,10 @@ if coin() {
     cmd("wear air tank");
     wait_until(|| here("Johnny Red"));
     cmds("dive in ocean; turn on flashlight");
-    while !in_room("Top Deck") {
-        cmd("d");
-    }
+    wait_until(|| in_room("Top Deck"), "d");
     cmds("d; d; s; open door; s; put magnet on mine; turn on magnet; drop magnet; u");
     cmds("remove tank; s; s; turn drill on; drill safe with drill; turn drill off");
     cmds("get glass case; n; n; wear air tank; d; n; u; turn drill on; drill case with drill");
     cmds("open tube; put glob on case; d; n");
-    while !holds("pc=110c6") {
-        cmd("u");
-    }
+    wait_until(|| won(), "u");
 }

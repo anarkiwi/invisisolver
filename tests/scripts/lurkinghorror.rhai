@@ -1,13 +1,13 @@
-// lurkinghorror
+// The Lurking Horror
+
 story("79f06726be1683509501ec0d31415baa9789b2ff2a4c9993659de2bc21e6bfd7");
 win("pc=18c59");
-lose(|| holds("prompt=82af") && !holds("pc=18c59"));
-watch("pc=18c59");
+lose(|| holds("prompt=82af") && !won());
 
 cmds("turn on pc; login 872325412; password uhlersoth; click menu with mouse; click on paper");
 cmds("read page; click on more; again; again; again");
 cmds("d; z; get stone");
-while !in_room("Terminal Room") { cmd("wait"); }
+wait_until(|| in_room("Terminal Room"));
 cmds("stand; s; w; open fridge; get coke and carton; open carton; open oven; put carton in oven; close oven");
 cmds("press 4; press 0; press 5; press med; press start; wait; wait; wait; wait; open oven; get carton; e; n");
 cmds("give carton to hacker; ask hacker about keys; ask hacker for master key");

@@ -18,8 +18,7 @@ lose(died);
 
 /// Play an excerpt to its ending with every point. Global 1 holds the score.
 fn finish(play, ending, points) {
-    play.call();
-    if !holds(ending) || peek(1) != points { throw `${ending} not reached with ${points} points`; }
+    must(play, || holds(ending) && peek(1) == points);
 }
 
 let tutorial = || {
@@ -45,11 +44,11 @@ let trinity = || {
     cmds("look; e; get ball; n; n; wait; throw ball at umbrella; get umbrella; w; w; s; wait");
     cmds("buy bag; get bag; get coin; feed birds");
     // A bird takes the ruby from the crumbs, and the wind turns west.
-    wait_until(|| holds("set=#51,3"));
+    wait_until(|| flag("#51", 3));
     cmds("n; push pram east; push pram east; push pram south");
     cmds("open pram; get in pram; open umbrella; e");
     // The missile falls slowly, and the door appears below it.
-    wait_until(|| holds("set=white door,18"));
+    wait_until(|| flag("white door", 18));
     cmd("e");
 };
 

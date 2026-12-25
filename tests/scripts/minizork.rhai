@@ -26,10 +26,7 @@ fn treasures() {[
 
 /// Put the treasures the player carries in the trophy case, except those still needed.
 fn deposit(keep) {
-    walk("Living Room");
-    for item in treasures() {
-        if carry(item[0]) && !keep.contains(item[0]) { cmd(`put ${item[1]} in case`); }
-    }
+    hand_over(treasures().filter(|item| !keep.contains(item[0])), "Living Room", |word| `put ${word} in case`);
 }
 
 /// Property 15 is a fighter's strength, and the player starts with 6.
@@ -40,16 +37,11 @@ fn fight(foe) {
     while here(foe) { cmd(`kill ${foe} with sword`); }
 }
 
-/// Pushing the sword draws a random number. Set out only when the whole errand will go well.
-fn when_lucky(errand, done) {
-    while !would(errand, done) { cmd("push sword"); }
-    errand.call();
-}
-
 cmds("n; n; u; get egg; d; s; e; open window; w; open sack; get garlic; w");
 cmds("get lamp; e; u; get rope; d; w; drop rope; drop garlic; douse lamp; get sword");
 cmds("open case; put egg in case; move rug; open trapdoor");
 
+// Pushing the sword draws a random number.
 when_lucky(
     || {
         cmds("d; n");
@@ -59,18 +51,18 @@ when_lucky(
         cmd("odysseus");
         deposit([]);
     },
-    || carry("sword")
+    || carry("sword"),
+    "push sword"
 );
 cmd("douse lamp");
 heal();
 when_lucky(
     || { walk("Thief's Lair"); fight("thief"); },
-    || in_room("Thief's Lair") && holder("thief") == ""
+    || in_room("Thief's Lair") && holder("thief") == "",
+    "push sword"
 );
 cmd("drop sword");
-for item in treasures() {
-    if within(item[0], "Thief's Lair") { fetch(item[0], item[1]); }
-}
+fetch_all(treasures().filter(|item| within(item[0], "Thief's Lair")));
 deposit([]);
 cmd("douse lamp");
 heal();

@@ -6,8 +6,9 @@ player("you");
 
 // An interrupted wait asks whether to go on, and some sounds want a key.
 // 11594 asks what to do after an ending.
-lose(|| holds("prompt=11594") && !holds("pc=156b9"));
-on("key", || asks_key() && !holds("prompt=11594"), || while asks_key() && !holds("prompt=11594") { key("y"); });
+lose(|| holds("prompt=11594") && !won());
+let sound = || asks_key() && !holds("prompt=11594");
+on("key", sound, || while sound.call() { key("y"); });
 
 key("enter");
 cmd("$sound");
@@ -36,7 +37,8 @@ cmds("e; d; take oar; u; w");
 // Global 233 is the girl's heartbeat, 1 when fast and 2 when slow. The other pill kills her.
 ride("covent garden");
 cmds("wear stethoscope; listen to girl; open bag; open brown bottle; open blue bottle");
-cmds(if peek(233) == 2 { "take yellow pill; give yellow pill to girl" } else { "take orange pill; give orange pill to girl" });
+let pill = if peek(233) == 2 { "yellow pill" } else { "orange pill" };
+cmds(`take ${pill}; give ${pill} to girl`);
 cmd("take off stethoscope");
 
 // The bird fetches the ruby from Nelson's blind eye.
@@ -53,9 +55,7 @@ cmds("holmes, give me newspaper; light newspaper with pipe; take torch; light to
 // The clapper of Big Ben swings within reach while global 98 is 1.
 ride("houses of parliament");
 cmds("take cotton balls; put cotton balls in ears; se; u");
-while !carry("#242") {
-    cmd(if peek(98) == 1 { "take sapphire" } else { "look" });
-}
+while !carry("#242") { cmd(if peek(98) == 1 { "take sapphire" } else { "look" }); }
 cmds("d; nw; take off cotton balls; drop cotton balls; drop telescope; drop matchbook; drop pipe");
 ride("the embankment");
 cmds("enter boat; put oar in oarlock; raise anchor; launch boat");

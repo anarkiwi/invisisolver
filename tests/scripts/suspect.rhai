@@ -1,26 +1,15 @@
-// suspect
+// Suspect
+
 story("cdfc32fc1512f2fa89410656d7015204e94efff8aeda93a0c60cbda6eedfc30b");
-fn asked() { holds("prompt=7f2c") }
 win("pc=1a11e");
 lose(|| holds("pc=178ea"));
 watch("pc=178ea");
-watch("pc=1a11e");
+let question = "prompt=7f2c";
 
 walk("Long Hall South");
-while !in_room("Long Hall Begins") {
-    cmd("s");
-}
+wait_until(|| in_room("Long Hall Begins"), "s");
 walk("Entry Hall");
-while !holds("in=#80:Front Porch") {
-    if asked() {
-        cmd("yes");
-    } else {
-        cmd("wait 1 minute");
-    }
-}
-if asked() {
-    cmd("no");
-}
+wait_until(|| within("#80", "Front Porch"), "wait 1 minute", question);
 cmds("open front door; examine weather");
 walk("East Coat Closet");
 cmd("examine wet overcoat");
@@ -28,87 +17,23 @@ walk("Hall at Office");
 cmds("n; examine basket; take business card; take manila folder; take fairy mask");
 cmds("look into fairy mask; drop notebook; drop pen; n; w; open tool chest; take crowbar");
 cmd("hide behind bmw");
-while !holds("in=trust folder:BMW's trunk") {
-    if asked() {
-        cmd("yes");
-    } else {
-        cmd("wait 1 minute");
-    }
-}
-if asked() {
-    cmd("no");
-}
-while holds("in=#170:Garage") {
-    if asked() {
-        cmd("yes");
-    } else {
-        cmd("wait 1 minute");
-    }
-}
-if asked() {
-    cmd("no");
-}
+wait_until(|| within("trust folder", "BMW's trunk"), "wait 1 minute", question);
+wait_until(|| !within("#170", "Garage"), "wait 1 minute", question);
 cmds("stand; open bmw's trunk with crowbar; drop crowbar; take trust folder; read documents");
 walk("Office");
 walk("Near Fireplace");
-while !holds("in=sheet of paper:fieldstone fireplace") {
-    if asked() {
-        cmd("yes");
-    } else {
-        cmd("wait 1 minute");
-    }
-}
-if asked() {
-    cmd("no");
-}
+wait_until(|| within("sheet of paper", "fieldstone fireplace"), "wait 1 minute", question);
 cmds("take paper; read paper");
 walk("East Coat Closet");
 cmd("take wet overcoat");
 walk("Kitchen");
 cmd("take basket");
-while !(peek(28) == 1) {
-    walk("#50");
-    cmd("show business card to detective");
-}
-while !(peek(25) == 1) {
-    walk("#50");
-    cmd("show paper to detective");
-}
-while !(peek(27) == 1) {
-    walk("#50");
-    cmd("show manila folder to detective");
-}
-while !(peek(26) == 1) {
-    walk("#50");
-    cmd("show trust folder to detective");
-}
-while !(peek(31) == 1) {
-    walk("#50");
-    cmd("show wet overcoat to detective");
-}
-while !(peek(22) == 1) {
-    walk("#50");
-    cmd("tell detective about weather");
-}
-while !(peek(29) == 1) {
-    walk("#50");
-    cmd("show dark hair to detective");
-}
-while !(peek(30) == 1) {
-    walk("#50");
-    cmd("detective, fingerprint glass");
-}
-while holds("in=Sergeant Duffy:Police Laboratory") {
-    if asked() {
-        cmd("yes");
-    } else {
-        cmd("wait 1 minute");
-    }
-}
-if asked() {
-    cmd("no");
-}
-while !holds("pc=1a11e") {
-    walk("#50");
-    cmd("detective, arrest michael and alicia");
-}
+// Each global is 1 once the detective has taken in that piece of evidence.
+let evidence = [
+    [28, "show business card to detective"], [25, "show paper to detective"],
+    [27, "show manila folder to detective"], [26, "show trust folder to detective"],
+    [31, "show wet overcoat to detective"], [22, "tell detective about weather"],
+    [29, "show dark hair to detective"], [30, "detective, fingerprint glass"],
+];
+for item in evidence { wait_until(|| peek(item[0]) == 1, || { walk("#50"); cmd(item[1]); }); }
+wait_until(|| won(), || { walk("#50"); cmd("detective, arrest michael and alicia"); });

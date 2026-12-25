@@ -5,7 +5,7 @@
 
 story("37084966477dff679282de42974b2077156b1bd68fad92a65d4ea94d8eb64d79");
 win("score=350");
-win("text=Inside the Barrow");
+win("pc=a855");
 // Global 102 counts deaths.
 lose(|| peek(102) > 0);
 
@@ -26,10 +26,7 @@ fn treasures() {[
 
 /// Put the treasures the player carries in the trophy case, except those still needed.
 fn deposit(keep) {
-    walk("Living Room");
-    for item in treasures() {
-        if carry(item[0]) && !keep.contains(item[0]) { cmd(`put ${item[1]} in case`); }
-    }
+    hand_over(treasures().filter(|item| !keep.contains(item[0])), "Living Room", |word| `put ${word} in case`);
 }
 
 /// Property 7 is the player's strength, below zero while wounded.
@@ -42,17 +39,12 @@ fn fight(foe, weapon, word) {
     }
 }
 
-/// Every greeting draws a random number. Set out only when the whole errand will go well.
-fn when_lucky(errand, done) {
-    while !would(errand, done) { cmd("hello"); }
-    errand.call();
-}
-
 cmds("n; n; u; get egg; d; s; e; open window; w; open sack; get garlic; w");
 cmds("get lamp; e; u; get rope; get knife; d; w; drop rope; drop garlic; douse lamp; get sword");
 cmds("open case; move rug; open trapdoor");
 
-// The thief may already be in the maze, and he knocks the knife away or kills.
+// The thief may already be in the maze, and he knocks the knife away or kills. Every greeting draws
+// a random number.
 when_lucky(
     || {
         cmds("d; n");
@@ -63,7 +55,8 @@ when_lucky(
         cmd("odysseus");
         deposit(["jewel-encrusted egg"]);
     },
-    || carry("nasty knife")
+    || carry("nasty knife"),
+    "hello"
 );
 cmd("douse lamp");
 heal();
@@ -75,12 +68,11 @@ when_lucky(
         if carry("jewel-encrusted egg") { cmd("give egg to thief"); }
         fight("thief", "nasty knife", "nasty knife");
     },
-    || in_room("Treasure Room") && holder("thief") == ""
+    || in_room("Treasure Room") && holder("thief") == "",
+    "hello"
 );
 cmd("drop nasty knife");
-for item in treasures() {
-    if within(item[0], "Treasure Room") { fetch(item[0], item[1]); }
-}
+fetch_all(treasures().filter(|item| within(item[0], "Treasure Room")));
 deposit([]);
 cmd("douse lamp");
 heal();

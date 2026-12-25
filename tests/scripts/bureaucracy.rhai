@@ -141,8 +141,7 @@ fn replace_file() {
     for i in 1..=byte(peek(55)) { name.push(byte(peek(55) + i)); }
     for text in [name.as_string(), "Y"] { enter(text); }
 }
-while !would(replace_file, || peek(228) == 1) { enter("DIR"); }
-replace_file();
+when_lucky(|| replace_file(), || peek(228) == 1, || enter("DIR"));
 while holds("prompt=2015d") { enter("DIR"); }
 cmds("w; u");
 wait_until(|| in_room("hallway"));

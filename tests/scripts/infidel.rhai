@@ -1,4 +1,5 @@
-// infidel
+// Infidel
+
 story("739570dd8c998a7e9bc9fd4e016139e2c5679e47d6feab2daeb1bca0bc0c23b7");
 win("pc=db23");
 lose(|| holds("pc=7d02"));

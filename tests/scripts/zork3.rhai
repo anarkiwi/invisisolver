@@ -23,10 +23,7 @@ fn collect(object, word) {
 }
 
 fn at_lake() {
-    for place in ["Lake Shore", "Western Shore", "Southern Shore", "On the Lake", "Underwater"] {
-        if in_room(place) { return true; }
-    }
-    false
+    ["Lake Shore", "Western Shore", "Southern Shore", "On the Lake", "Underwater"].contains(room())
 }
 
 /// Bring an object from the lake to a shore. Entering the water drops everything but the amulet.
@@ -88,9 +85,7 @@ fn board() {
 // The earthquake breaks the aqueduct from move 71, so cross it first.
 cmds("get lamp; s; light lamp");
 walk("Lake Shore");
-cmds("turn off lamp; drop lamp");
-cmds("jump lake; w");
-cmds("s; get torch");
+cmds("turn off lamp; drop lamp; jump lake; w; s; get torch");
 let home = || in_room("Scenic Vista");
 table(2);
 cmd("get can");
@@ -122,9 +117,7 @@ walk_lit("Lake Shore");
 cmd("drop all");
 swim("golden amulet", "amulet", "Lake Shore", "n");
 // The Dungeon Master looks for all of these, the book and the ring. The rest is too heavy.
-for item in [["torch", "torch"], ["hood", "hood"], ["cloak", "cloak"], ["strange key", "key"], ["wooden staff", "staff"], ["chest", "chest"], ["vial", "vial"]] {
-    fetch(item[0], item[1]);
-}
+fetch_all([["torch", "torch"], ["hood", "hood"], ["cloak", "cloak"], ["strange key", "key"], ["wooden staff", "staff"], ["chest", "chest"], ["vial", "vial"]]);
 
 // The chest blocks the beam, and the earthquake opens the way to the museum.
 collect("chest", "chest");
@@ -139,13 +132,7 @@ let visit = || {
     cmd("press button");
     wait_until(|| peek(50) == 0);
 };
-loop {
-    board();
-    cmd("set dial to 776");
-    if would(visit, || !ended()) { break; }
-    cmd("get out of golden machine");
-}
-visit.call();
+when_lucky(visit, || !ended(), "get out of golden machine", || { board(); cmd("set dial to 776"); });
 cmds("get ring; open door; w; open wooden door; n; lift seat; hide ring under seat");
 cmds("get in golden machine; set dial to 948; press button; get out of golden machine");
 cmds("lift seat; open wooden door; s; open stone door; e; get all; w; s; d; press south wall");

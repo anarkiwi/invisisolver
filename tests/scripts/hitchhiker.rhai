@@ -1,465 +1,129 @@
-// hitchhiker
+// The Hitchhiker's Guide to the Galaxy
+
 story("88b968cb0ab1f564fa40183e4e5fe93c41157fe7883a802ca31ae3095769acf6");
 win("pc=19e29");
-lose(|| holds("prompt=726a") && !holds("pc=19e29"));
-watch("pc=19e29");
-let tool = "";
-let word = "";
+lose(|| holds("prompt=726a") && !won());
+
+/// The Dark leads to the room in global 73, and only one sense finds the way out. After the drive has
+/// had tea, the room changes every turn. Global 74 counts the turns, and the senses take four to return.
+fn leave_dark(room) {
+    let ways = #{
+        "Vogon Hold": [121, "smell; examine shadow"], "Lair": [99, "smell; examine shadow"],
+        "Living Room": [76, "touch; drink liquid"], "Inside the Sperm Whale": [213, "touch; drink liquid"],
+        "Country Lane": [137, "see; examine light"], "Presidential Speedboat": [66, "see; examine light"],
+        "Entry Bay Number Two": [190, "listen; aft"], "War Chamber": [86, "listen; aft"],
+    };
+    wait_until(|| in_room("Dark") && peek(74) > 3 && peek(73) == ways[room][0]);
+    must(ways[room][1], || in_room(room));
+}
+
+fn board() {
+    leave_dark("Entry Bay Number Two");
+    wait_until(|| in_room("Bridge"), "aft; up");
+}
+
+/// Take a thing. While it is out of sight, only waiting passes a turn.
+fn grab(object, word) {
+    while !carry(object) {
+        cmd("get " + word);
+        if !carry(object) { cmd("wait"); }
+    }
+}
+
+/// Let the drive take the player to a room for an errand, and come back to the ship.
+fn dream(room, errand) {
+    cmd("turn on drive");
+    leave_dark(room);
+    act(errand);
+    board();
+}
 
 cmds("get up; turn on light; get gown; wear gown; look in pocket; take analgesic; get all; S");
 cmds("get mail; S; lie down in front of bulldozer; wait; wait; wait; wait; wait; wait; wait");
 cmds("follow Ford; enter pub; look shelf; buy sandwich; drink beer; drink beer; drink beer");
 cmds("exit; feed dog sandwich; get towel");
-wait_until(|| holds("in=electronic Sub-Etha signaling device:Country Lane") || carry("electronic Sub-Etha signaling device"));
+let device = "electronic Sub-Etha signaling device";
+wait_until(|| within(device, "Country Lane") || carry(device));
 cmds("get device; push green button");
-while peek(0) == 25 {
-    if peek(74) > 3 {
-        cmds("smell; examine shadow");
-    } else {
-        cmd("wait");
-    }
-}
+leave_dark("Vogon Hold");
 cmds("eat peanuts; take off gown; put gown on hook; put towel over drain");
 wait_until(|| here("#141"));
-cmds("get satchel; put satchel in front of panel; put mail on satchel; push dispenser button");
-if !carry("babel fish") { throw "expected state=carry(babel fish)"; }
+cmds("get satchel; put satchel in front of panel; put mail on satchel");
+must("push dispenser button", || carry("babel fish"));
 cmds("get gown; wear gown; get all; push switch");
 wait_until(|| in_room("Captain's Quarters"));
 cmds("wait; wait; wait; wait; wait; enjoy poetry");
 wait_until(|| in_room("Vogon Hold"));
-if peek(107) <= 2 {
-    word = #{"1": "fripping", "2": "lyshus", "3": "wimbgunts"}[peek(106).to_string()];
-}
-if peek(107) >= 3 && peek(107) <= 4 {
-    word = #{"1": "gashee", "2": "morphousite", "3": "thou"}[peek(106).to_string()];
-}
-if peek(107) >= 5 {
-    word = #{"1": "bleem", "2": "miserable", "3": "venchit"}[peek(106).to_string()];
-}
-cmd(`type "${word}"`);
-cmd("get plotter");
-if !carry("atomic vector plotter") { throw "expected state=carry(atomic vector plotter)"; }
+// Globals 107 and 106 pick a line and a word of the captain's second verse.
+let words = [["fripping", "lyshus", "wimbgunts"], ["gashee", "morphousite", "thou"], ["bleem", "miserable", "venchit"]];
+cmd(`type "${words[(peek(107) - 1) / 2][peek(106) - 1]}"`);
+must("get plotter", || carry("atomic vector plotter"));
 wait_until(|| in_room("Airlock"));
 cmds("examine thumb; press green button");
-while peek(0) == 25 {
-    if peek(74) > 3 {
-        cmds("listen; aft");
-    } else {
-        cmd("wait");
-    }
-}
-if !in_room("Entry Bay Number Two") { throw "expected room=Entry Bay Number Two"; }
+leave_dark("Entry Bay Number Two");
 cmd("read brochure");
-while !in_room("Bridge") {
-    cmds("aft; up");
-}
+wait_until(|| in_room("Bridge"), "aft; up");
 cmds("wait; wait; put all into thing");
-while !carry("#12") {
-    cmd("take pincer");
-}
+wait_until(|| carry("#12"), "take pincer");
 cmds("put pincer into thing; d; port; touch pad; get cup; starboard; aft; aft; yes; yes; aft");
 cmds("no; look; look; drop thing");
-while !carry("#11") {
-    cmd("get rasp");
-}
+wait_until(|| carry("#11"), "get rasp");
 cmds("get pliers; put rasp into thing; put pliers into thing; get improbability drive");
 cmds("get thing; fore; fore; up; drop drive; drop cup");
-while !carry("atomic vector plotter") {
-    cmd("get plotter");
-    if !carry("atomic vector plotter") {
-        cmd("wait");
-    }
-}
-while !carry("#156") {
-    cmd("get thing");
-    if !carry("#156") {
-        cmd("wait");
-    }
-}
+grab("atomic vector plotter", "plotter");
+grab("#156", "thing");
 cmds("get towel; drop plotter; put small plug in plotter; put bit in cup");
-while !(carry("#88") || holds("in=#88:Galley")) {
-    cmd("turn on drive");
-    while peek(0) == 25 {
-        if peek(74) <= 3 {
-            cmd("wait");
-        } else {
-            if peek(73) == 99 || peek(73) == 121 {
-                cmds("smell; look at shadow");
-            }
-            if peek(0) == 25 && peek(73) == 76 {
-                cmds("touch; drink liquid");
-            }
-            if (peek(0) == 25 && peek(73) == 137) || (peek(0) == 25 && peek(73) == 66) {
-                cmds("see; examine light");
-            }
-            if (peek(0) == 25 && peek(73) == 190) || (peek(0) == 25 && peek(73) == 86) {
-                cmds("listen; aft");
-            }
-        }
-    }
-    if in_room("Entry Bay Number Two") || in_room("Bridge") {
-        cmd("aft");
-        if in_room("Bridge") {
-            cmds("d; aft; d; wait; wait; wait; up; fore");
-        }
-        cmd("up");
-    } else {
-        if in_room("Lair") {
-            cmds("say my name; e; examine memorial; get sharp stone; put towel on your head");
-            cmds("carve my name on the memorial; remove towel; drop stone; w; sw");
-            cmd("get interface");
-        }
-        if in_room("Living Room") {
-            cmds("examine arthur; drop wine; get fluff; open bag; put fluff in bag; get wine");
-        }
-        if in_room("Country Lane") {
-            cmds("N; open satchel; get fluff; get towel; give towel to Arthur; idiot");
-            cmds("walk around bulldozer; Prosser, lie in the mud; S; W; buy beer");
-            cmds("buy peanuts; drink beer; drink beer; E; N; give fluff to Arthur");
-        }
-        if in_room("Presidential Speedboat") {
-            cmds("look under seat; unlock box with key; get glass; get wrench");
-            cmds("push autopilot button; steer towards rocky spire");
-            wait_until(|| peek(90) == 1);
-            cmds("stand up; out; wave at crowd");
-            wait_until(|| here("Trillian"));
-            cmds("guards, drop rifles; Trillian, shoot rifles; enter");
-        }
-        if in_room("Inside the Sperm Whale") {
-            while !carry("flowerpot") {
-                cmd("get flowerpot");
-            }
-            cmds("put it in thing; examine thumb; press red button; give thumb to robot");
-            cmds("wait; show warranty; press green button");
-        }
-        if in_room("War Chamber") {
-            while !carry("ultra-plasmic vacuum awl") {
-                cmd("get awl");
-            }
-            wait_until(|| in_room("Maze"));
-            while !here("particle") {
-                cmd("N");
-                if !here("particle") {
-                    cmd("E");
-                }
-            }
-            cmd("get particle");
-        }
-        wait_until(|| peek(0) == 25);
-        while peek(0) == 25 {
-            if peek(74) > 3 && peek(73) == 190 {
-                cmds("listen; aft");
-            } else {
-                cmd("wait");
-            }
-        }
-        while !in_room("Bridge") {
-            cmds("aft; up");
-        }
-    }
-}
+// The first use of the drive picks a room at random. #99 is the Lair.
+wait_until(|| would("turn on drive", || peek(73) == 99));
+dream("Lair", || {
+    cmds("say my name; e; examine memorial; get sharp stone; put towel on your head");
+    cmds("carve my name on the memorial; remove towel; drop stone; w; sw; get interface");
+});
 cmds("d; port");
-if here("#88") {
-    cmd("get interface");
-}
+if here("#88") { cmd("get interface"); }
 cmds("open panel; take circuit; drop circuit; insert interface in nutrimat; close panel");
 cmds("touch pad; starboard; up; put large plug in large receptacle");
 wait_until(|| peek(215) >= 7);
 cmds("turn on drive; d; port");
-while !carry("#9") {
-    cmd("get tea");
-}
+wait_until(|| carry("#9"), "get tea");
 cmds("starboard; up; drop tea; remove bit; put bit in tea");
-while !holds("in=#69:handbag") {
-    cmd("turn on drive");
-    wait_until(|| peek(73) == 76);
-    cmds("touch; drink liquid");
-    if in_room("Lair") {
-        cmds("say my name; e; examine memorial; get sharp stone; put towel on your head");
-        cmds("carve my name on the memorial; remove towel; drop stone; w; sw; get interface");
-    }
-    if in_room("Living Room") {
-        cmds("examine arthur; drop wine; get fluff; open bag; put fluff in bag; get wine");
-    }
-    if in_room("Country Lane") {
-        cmds("N; open satchel; get fluff; get towel; give towel to Arthur; idiot");
-        cmds("walk around bulldozer; Prosser, lie in the mud; S; W; buy beer; buy peanuts");
-        cmds("drink beer; drink beer; E; N; give fluff to Arthur");
-    }
-    if in_room("Presidential Speedboat") {
-        cmds("look under seat; unlock box with key; get glass; get wrench");
-        cmds("push autopilot button; steer towards rocky spire");
-        wait_until(|| peek(90) == 1);
-        cmds("stand up; out; wave at crowd");
-        wait_until(|| here("Trillian"));
-        cmds("guards, drop rifles; Trillian, shoot rifles; enter");
-    }
-    if in_room("Inside the Sperm Whale") {
-        while !carry("flowerpot") {
-            cmd("get flowerpot");
-        }
-        cmds("put it in thing; examine thumb; press red button; give thumb to robot; wait");
-        cmds("show warranty; press green button");
-    }
-    if in_room("War Chamber") {
-        while !carry("ultra-plasmic vacuum awl") {
-            cmd("get awl");
-        }
-        wait_until(|| in_room("Maze"));
-        while !here("particle") {
-            cmd("N");
-            if !here("particle") {
-                cmd("E");
-            }
-        }
-        cmd("get particle");
-    }
-    wait_until(|| peek(0) == 25);
-    while peek(0) == 25 {
-        if peek(74) > 3 && peek(73) == 190 {
-            cmds("listen; aft");
-        } else {
-            cmd("wait");
-        }
-    }
-    while !in_room("Bridge") {
-        cmds("aft; up");
-    }
-}
+
+dream("Living Room", "examine arthur; drop wine; get fluff; open bag; put fluff in bag; get wine");
 cmds("open handbag; get tweezers; get fluff; get thing; put all in thing");
-while !holds("in=flowerpot:#156") {
-    cmd("turn on drive");
-    wait_until(|| peek(73) == 213);
-    cmds("touch; drink liquid");
-    if in_room("Lair") {
-        cmds("say my name; e; examine memorial; get sharp stone; put towel on your head");
-        cmds("carve my name on the memorial; remove towel; drop stone; w; sw; get interface");
-    }
-    if in_room("Living Room") {
-        cmds("examine arthur; drop wine; get fluff; open bag; put fluff in bag; get wine");
-    }
-    if in_room("Country Lane") {
-        cmds("N; open satchel; get fluff; get towel; give towel to Arthur; idiot");
-        cmds("walk around bulldozer; Prosser, lie in the mud; S; W; buy beer; buy peanuts");
-        cmds("drink beer; drink beer; E; N; give fluff to Arthur");
-    }
-    if in_room("Presidential Speedboat") {
-        cmds("look under seat; unlock box with key; get glass; get wrench");
-        cmds("push autopilot button; steer towards rocky spire");
-        wait_until(|| peek(90) == 1);
-        cmds("stand up; out; wave at crowd");
-        wait_until(|| here("Trillian"));
-        cmds("guards, drop rifles; Trillian, shoot rifles; enter");
-    }
-    if in_room("Inside the Sperm Whale") {
-        while !carry("flowerpot") {
-            cmd("get flowerpot");
-        }
-        cmds("put it in thing; examine thumb; press red button; give thumb to robot; wait");
-        cmds("show warranty; press green button");
-    }
-    if in_room("War Chamber") {
-        while !carry("ultra-plasmic vacuum awl") {
-            cmd("get awl");
-        }
-        wait_until(|| in_room("Maze"));
-        while !here("particle") {
-            cmd("N");
-            if !here("particle") {
-                cmd("E");
-            }
-        }
-        cmd("get particle");
-    }
-    wait_until(|| peek(0) == 25);
-    while peek(0) == 25 {
-        if peek(74) > 3 && peek(73) == 190 {
-            cmds("listen; aft");
-        } else {
-            cmd("wait");
-        }
-    }
-    while !in_room("Bridge") {
-        cmds("aft; up");
-    }
-}
-while !holds("in=#17:Hatchway") {
-    cmd("turn on drive");
-    wait_until(|| peek(73) == 66);
-    cmds("see; examine light");
-    if in_room("Lair") {
-        cmds("say my name; e; examine memorial; get sharp stone; put towel on your head");
-        cmds("carve my name on the memorial; remove towel; drop stone; w; sw; get interface");
-    }
-    if in_room("Living Room") {
-        cmds("examine arthur; drop wine; get fluff; open bag; put fluff in bag; get wine");
-    }
-    if in_room("Country Lane") {
-        cmds("N; open satchel; get fluff; get towel; give towel to Arthur; idiot");
-        cmds("walk around bulldozer; Prosser, lie in the mud; S; W; buy beer; buy peanuts");
-        cmds("drink beer; drink beer; E; N; give fluff to Arthur");
-    }
-    if in_room("Presidential Speedboat") {
-        cmds("look under seat; unlock box with key; get glass; get wrench");
-        cmds("push autopilot button; steer towards rocky spire");
-        wait_until(|| peek(90) == 1);
-        cmds("stand up; out; wave at crowd");
-        wait_until(|| here("Trillian"));
-        cmds("guards, drop rifles; Trillian, shoot rifles; enter");
-    }
-    if in_room("Inside the Sperm Whale") {
-        while !carry("flowerpot") {
-            cmd("get flowerpot");
-        }
-        cmds("put it in thing; examine thumb; press red button; give thumb to robot; wait");
-        cmds("show warranty; press green button");
-    }
-    if in_room("War Chamber") {
-        while !carry("ultra-plasmic vacuum awl") {
-            cmd("get awl");
-        }
-        wait_until(|| in_room("Maze"));
-        while !here("particle") {
-            cmd("N");
-            if !here("particle") {
-                cmd("E");
-            }
-        }
-        cmd("get particle");
-    }
-    wait_until(|| peek(0) == 25);
-    while peek(0) == 25 {
-        if peek(74) > 3 && peek(73) == 190 {
-            cmds("listen; aft");
-        } else {
-            cmd("wait");
-        }
-    }
-    while !in_room("Bridge") {
-        cmds("aft; up");
-    }
-}
+dream("Inside the Sperm Whale", || {
+    wait_until(|| carry("flowerpot"), "get flowerpot");
+    cmds("put it in thing; examine thumb; press red button; give thumb to robot; wait");
+    cmds("show warranty; press green button");
+});
+dream("Presidential Speedboat", || {
+    cmds("look under seat; unlock box with key; get glass; get wrench");
+    cmds("push autopilot button; steer towards rocky spire");
+    wait_until(|| peek(90) == 1);
+    cmds("stand up; out; wave at crowd");
+    wait_until(|| here("Trillian"));
+    cmds("guards, drop rifles; Trillian, shoot rifles; enter");
+});
 cmds("d; aft; d; get fluff; get tools; up; fore; up");
-while !(!holds("in=#140:satchel") && !holds("in=#140:sandstone memorial")) {
-    cmd("turn on drive");
-    wait_until(|| peek(73) == 137);
-    cmds("see; examine light");
-    if in_room("Lair") {
-        cmds("say my name; e; examine memorial; get sharp stone; put towel on your head");
-        cmds("carve my name on the memorial; remove towel; drop stone; w; sw; get interface");
+dream("Country Lane", || {
+    cmds("N; open satchel; get fluff; get towel; give towel to Arthur; idiot");
+    cmds("walk around bulldozer; Prosser, lie in the mud; S; W; buy beer; buy peanuts");
+    cmds("drink beer; drink beer; E; N; give fluff to Arthur");
+});
+dream("War Chamber", || {
+    wait_until(|| carry("ultra-plasmic vacuum awl"), "get awl");
+    wait_until(|| in_room("Maze"));
+    while !here("particle") {
+        cmd("N");
+        if !here("particle") { cmd("E"); }
     }
-    if in_room("Living Room") {
-        cmds("examine arthur; drop wine; get fluff; open bag; put fluff in bag; get wine");
-    }
-    if in_room("Country Lane") {
-        cmds("N; open satchel; get fluff; get towel; give towel to Arthur; idiot");
-        cmds("walk around bulldozer; Prosser, lie in the mud; S; W; buy beer; buy peanuts");
-        cmds("drink beer; drink beer; E; N; give fluff to Arthur");
-    }
-    if in_room("Presidential Speedboat") {
-        cmds("look under seat; unlock box with key; get glass; get wrench");
-        cmds("push autopilot button; steer towards rocky spire");
-        wait_until(|| peek(90) == 1);
-        cmds("stand up; out; wave at crowd");
-        wait_until(|| here("Trillian"));
-        cmds("guards, drop rifles; Trillian, shoot rifles; enter");
-    }
-    if in_room("Inside the Sperm Whale") {
-        while !carry("flowerpot") {
-            cmd("get flowerpot");
-        }
-        cmds("put it in thing; examine thumb; press red button; give thumb to robot; wait");
-        cmds("show warranty; press green button");
-    }
-    if in_room("War Chamber") {
-        while !carry("ultra-plasmic vacuum awl") {
-            cmd("get awl");
-        }
-        wait_until(|| in_room("Maze"));
-        while !here("particle") {
-            cmd("N");
-            if !here("particle") {
-                cmd("E");
-            }
-        }
-        cmd("get particle");
-    }
-    wait_until(|| peek(0) == 25);
-    while peek(0) == 25 {
-        if peek(74) > 3 && peek(73) == 190 {
-            cmds("listen; aft");
-        } else {
-            cmd("wait");
-        }
-    }
-    while !in_room("Bridge") {
-        cmds("aft; up");
-    }
-}
-while holds("in=#15:War Chamber") {
-    cmd("turn on drive");
-    wait_until(|| peek(73) == 86);
-    cmds("listen; aft");
-    if in_room("Lair") {
-        cmds("say my name; e; examine memorial; get sharp stone; put towel on your head");
-        cmds("carve my name on the memorial; remove towel; drop stone; w; sw; get interface");
-    }
-    if in_room("Living Room") {
-        cmds("examine arthur; drop wine; get fluff; open bag; put fluff in bag; get wine");
-    }
-    if in_room("Country Lane") {
-        cmds("N; open satchel; get fluff; get towel; give towel to Arthur; idiot");
-        cmds("walk around bulldozer; Prosser, lie in the mud; S; W; buy beer; buy peanuts");
-        cmds("drink beer; drink beer; E; N; give fluff to Arthur");
-    }
-    if in_room("Presidential Speedboat") {
-        cmds("look under seat; unlock box with key; get glass; get wrench");
-        cmds("push autopilot button; steer towards rocky spire");
-        wait_until(|| peek(90) == 1);
-        cmds("stand up; out; wave at crowd");
-        wait_until(|| here("Trillian"));
-        cmds("guards, drop rifles; Trillian, shoot rifles; enter");
-    }
-    if in_room("Inside the Sperm Whale") {
-        while !carry("flowerpot") {
-            cmd("get flowerpot");
-        }
-        cmds("put it in thing; examine thumb; press red button; give thumb to robot; wait");
-        cmds("show warranty; press green button");
-    }
-    if in_room("War Chamber") {
-        while !carry("ultra-plasmic vacuum awl") {
-            cmd("get awl");
-        }
-        wait_until(|| in_room("Maze"));
-        while !here("particle") {
-            cmd("N");
-            if !here("particle") {
-                cmd("E");
-            }
-        }
-        cmd("get particle");
-    }
-    wait_until(|| peek(0) == 25);
-    while peek(0) == 25 {
-        if peek(74) > 3 && peek(73) == 190 {
-            cmds("listen; aft");
-        } else {
-            cmd("wait");
-        }
-    }
-    while !in_room("Bridge") {
-        cmds("aft; up");
-    }
-}
+    cmd("get particle");
+});
 cmds("remove bit; take tea; take no tea; get thing; get flowerpot");
 cmds("put seat fluff in flowerpot; put satchel fluff in flowerpot");
 cmds("put jacket fluff in flowerpot; put pocket fluff in flowerpot");
-wait_until(|| holds("in=plant:flowerpot"));
+wait_until(|| within("plant", "flowerpot"));
 cmds("port; examine plant; get fruit");
-while !carry("fruit") {
-    cmd("get fruit");
-}
+wait_until(|| carry("fruit"), "get fruit");
 cmds("d; aft; open door; drink tea; port; drop flowerpot");
 while !carry("thermo-fusion chisel") {
     cmd("get chisel");
@@ -468,7 +132,9 @@ while !carry("thermo-fusion chisel") {
     }
 }
 cmds("Marvin, open the hatch; starboard; d; eat fruit");
-tool = #{"10": "chipper", "11": "rasp", "12": "pincer", "13": "tweezers", "14": "pliers", "15": "awl", "16": "chisel", "17": "wrench", "18": "screwdriver", "19": "toothbrush"}[peek(219).to_string()];
+// Global 219 is the tool that Marvin will ask for.
+let tools = ["chipper", "rasp", "pincer", "tweezers", "pliers", "awl", "chisel", "wrench", "screwdriver", "toothbrush"];
+let tool = tools[peek(219) - 10];
 cmd(`get ${tool}`);
 cmd(`drop all but ${tool}`);
 cmds("drop thing; starboard");

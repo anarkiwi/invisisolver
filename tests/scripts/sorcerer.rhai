@@ -1,42 +1,38 @@
-// sorcerer
+// Sorcerer
+
 story("8f8522b06a97414d9f682a6c531cdf868b53518693429310a4089446b6012654");
 win("pc=16806");
-lose(|| holds("prompt=78ef") && !holds("pc=16806"));
-watch("pc=16806");
-let button = "";
-let combination = "";
+lose(|| holds("prompt=78ef") && !won());
 
-cmds("WAIT; FROTZ BOOK; GET UP; W; READ NOTE; DROP IT; W; OPEN DESK; GET BOX AND JOURNAL");
-cmds("LOOK BEHIND TAPESTRY; GET KEY; OPEN JOURNAL; READ IT; DROP JOURNAL AND KEY; E; S; S; W");
-cmds("GET VIAL, CALENDAR AND MATCHBOOK; E; OPEN RECEPTACLE; READ MATCHBOOK");
-cmds("PUT IT IN RECEPTACLE; E; GET SCROLL; READ IT; GNUSTO MEEF SPELL; W; D");
-while !holds("set=sturdy trunk,15") {
-    button = #{"1": "black", "2": "gray", "3": "red", "4": "purple", "5": "white"}[peek(26).to_string()];
-    cmd(`press ${button} button`);
-}
-cmds("GET SCROLL; READ IT; OPEN VIAL; DRINK OCHRE POTION; DROP VIAL; U; OPEN RECEPTACLE");
-cmds("GET ORANGE VIAL; N; W; GET SCROLL; READ IT; GNUSTO GASPAR SPELL; AIMFIZ BELBOZ; NE; E");
-cmds("NE; LEARN PULVER; PULVER RIVER; D; NE; GET GUANO, SCROLL AND AMBER VIAL; READ SCROLL");
-cmds("GNUSTO FWEEP SPELL; D; S; GET INDIGO VIAL; W; D; W; SW; SW; W; LEARN IZYUK SPELL");
-cmds("AGAIN; IZYUK ME; W; W; N; GET COIN; S; E; IZYUK ME; E; E; NE; NE; E; E; WAKE GNOME");
-cmds("GIVE COIN TO GNOME; SEARCH GNOME; E; E; N; N; SLEEP; LEARN FWEEP; LEARN FWEEP");
-cmds("LEARN FWEEP; LEARN FWEEP; LEARN FWEEP; DROP ALL; E; FWEEP ME; N; E; S; S; W; D; E; E");
-cmds("N; N; U; U; S; E; GET SCROLL; READ IT; PUT IT IN HOLE; FWEEP ME; W; W; S; E; D; D; W");
-cmds("W; U; U; N; N; D; E; FWEEP ME; S; E; N; D; W; S; W; U; W; WAIT; WAIT; GET ALL; S; S; E");
-cmds("OPEN BOX; DROP BOX; GET AMULET AND SCROLL; GNUSTO SWANZO SPELL; LEARN IZYUK; W; W; W");
-cmds("W; U; U; W; W; IZYUK ME; NE; SE; E; LOWER FLAG; EXAMINE IT; DROP CALENDAR");
-cmds("GET AQUA VIAL; E; LOOK IN CANNON; PUT GUANO IN CANNON; GET SCROLL; READ IT; W; W");
-cmds("LEARN IZYUK; IZYUK ME; NW; SW; W; D; D; S; S; SW; W; GIVE COIN TO GNOME; W; W; S");
-cmds("SLEEP; OPEN AQUA VIAL; DRINK POTION; DROP AQUA VIAL; GET BALL; THROW IT AT RABBIT");
-cmds("READ GLITTERING SCROLL; GNUSTO MALYON SPELL; N; E; E; NE; S; YONK MALYON SPELL");
-cmds("LEARN MALYON; MALYON DRAGON; S; OPEN ORANGE VIAL; FROTZ ME; E; DRINK POTION");
-cmds("THROW ALL BUT BOOK INTO LOWER CHUTE; GIVE BOOK TO TWIN; E");
-combination = peek(52);
-cmd(`TURN DIAL TO ${combination}`);
-cmds("OPEN DOOR; E; GET ROPE; U; NW; GET TIMBER; NW; W; TIE ROPE TO TIMBER");
-cmds("PUT TIMBER ACROSS CHUTE; THROW ROPE INTO CHUTE; D; GET SHIMMERING SCROLL; READ IT");
-cmds("GOLMAC ME; OPEN LAMP; GET SMELLY SCROLL; D; WAIT; WAIT");
-cmd(`SAY TO TWIN "THE COMBINATION IS ${combination}"`);
-cmds("D; WAIT; SLEEP; LEARN MEEF, MEEF AND SWANZO; DROP ALL; E; D; MEEF WEEDS; OPEN CRATE");
-cmds("GET SUIT; U; W; GET ALL; WEAR SUIT; NE; N; MEEF VINES; W; W; OPEN WHITE DOOR");
-cmds("VARDIK ME; SWANZO BELBOZ");
+cmds("wait; frotz book; get up; w; read note; drop it; w; open desk; get box and journal");
+cmds("look behind tapestry; get key; open journal; read it; drop journal and key; e; s; s; w");
+cmds("get vial, calendar and matchbook; e; open receptacle; read matchbook");
+cmds("put it in receptacle; e; get scroll; read it; gnusto meef spell; w; d");
+// Global 26 is the next button of the code.
+wait_until(|| flag("sturdy trunk", 15), || cmd(`press ${["black", "gray", "red", "purple", "white"][peek(26) - 1]} button`));
+cmds("get scroll; read it; open vial; drink ochre potion; drop vial; u; open receptacle");
+cmds("get orange vial; n; w; get scroll; read it; gnusto gaspar spell; aimfiz belboz; ne; e");
+cmds("ne; learn pulver; pulver river; d; ne; get guano, scroll and amber vial; read scroll");
+cmds("gnusto fweep spell; d; s; get indigo vial; w; d; w; sw; sw; w; learn izyuk spell");
+cmds("again; izyuk me; w; w; n; get coin; s; e; izyuk me; e; e; ne; ne; e; e; wake gnome");
+cmds("give coin to gnome; search gnome; e; e; n; n; sleep; learn fweep; learn fweep");
+cmds("learn fweep; learn fweep; learn fweep; drop all; e; fweep me; n; e; s; s; w; d; e; e");
+cmds("n; n; u; u; s; e; get scroll; read it; put it in hole; fweep me; w; w; s; e; d; d; w");
+cmds("w; u; u; n; n; d; e; fweep me; s; e; n; d; w; s; w; u; w; wait; wait; get all; s; s; e");
+cmds("open box; drop box; get amulet and scroll; gnusto swanzo spell; learn izyuk; w; w; w");
+cmds("w; u; u; w; w; izyuk me; ne; se; e; lower flag; examine it; drop calendar");
+cmds("get aqua vial; e; look in cannon; put guano in cannon; get scroll; read it; w; w");
+cmds("learn izyuk; izyuk me; nw; sw; w; d; d; s; s; sw; w; give coin to gnome; w; w; s");
+cmds("sleep; open aqua vial; drink potion; drop aqua vial; get ball; throw it at rabbit");
+cmds("read glittering scroll; gnusto malyon spell; n; e; e; ne; s; yonk malyon spell");
+cmds("learn malyon; malyon dragon; s; open orange vial; frotz me; e; drink potion");
+cmds("throw all but book into lower chute; give book to twin; e");
+let combination = peek(52);
+cmd(`turn dial to ${combination}`);
+cmds("open door; e; get rope; u; nw; get timber; nw; w; tie rope to timber");
+cmds("put timber across chute; throw rope into chute; d; get shimmering scroll; read it");
+cmds("golmac me; open lamp; get smelly scroll; d; wait; wait");
+cmd(`say to twin "the combination is ${combination}"`);
+cmds("d; wait; sleep; learn meef, meef and swanzo; drop all; e; d; meef weeds; open crate");
+cmds("get suit; u; w; get all; wear suit; ne; n; meef vines; w; w; open white door");
+cmds("vardik me; swanzo belboz");

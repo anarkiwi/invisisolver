@@ -1,10 +1,9 @@
-// spellbreaker
+// Spellbreaker
+
 story("e274e4ea6da1224eeb1ad2050bf55c3998426b4de49daa2d04f0fccbd9f987ae");
 win("pc=92fe");
 // The dead are sent to the boneyard.
-lose(|| holds("prompt=b4bd") && !holds("pc=92fe") || in_room("Boneyard"));
-fn fatal(command) { predict(|| { cmd(command); true }) != true }
-watch("pc=92fe");
+lose(|| holds("prompt=b4bd") && !won() || in_room("Boneyard"));
 
 // Magic fails at random, so a spell is learned and cast until it has worked.
 fn learn(spell, copies) {
@@ -35,10 +34,10 @@ fn rest() { while peek(15) >= 0 { cmd("sleep"); } }
 
 // The guildmasters turn into newts and the shadowy figure leaves by the south door.
 cmds("z; z; z; z; s; get bread; s");
-cast("lesoch", "", || holds("set=cloud of orange smoke,12"));
+cast("lesoch", "", || flag("cloud of orange smoke", 12));
 cmds("get cube; write 1 on cube");
 enter(1, "Packed Earth");
-while !holds("set=magic burin,8") { cmd("frotz burin"); }
+while !flag("magic burin", 8) { cmd("frotz burin"); }
 // The way down leads into the air, where a roc usually catches the falling. With the ground close, go back and try again.
 while !in_room("In Roc Nest") {
     if in_room("Packed Earth") {
@@ -50,7 +49,7 @@ while !in_room("In Roc Nest") {
         cmd("z");
     }
 }
-cmds("get stained scroll");
+cmd("get stained scroll");
 inscribe("caskly");
 
 enter(1, "Packed Earth");
@@ -58,9 +57,9 @@ cmds("e; s; get zipper; open zipper; reach in zipper; look in zipper; get flimsy
 enter(1, "Packed Earth");
 cmds("s; get dirty scroll");
 inscribe("throck");
-cmds("u");
+cmd("u");
 // Time has to stop with the avalanche overhead.
-while !fatal("z") { cmd("z"); }
+while would("z", || true) { cmd("z"); }
 cmds("cast girgol; u; u; u; u; get coin; w");
 while !carry("#100") {
     attempt("caskly", "hut");
@@ -69,7 +68,7 @@ while !carry("#100") {
 cmds("write 2 on cube; e; put coin in zipper; put bread in zipper; put knife in zipper");
 enter(2, "Soft Room");
 cmd("s");
-while !carry("weed") { cmd("pull weed"); }
+wait_until(|| carry("weed"), "pull weed");
 
 enter(1, "Packed Earth");
 cmds("w; n");
@@ -89,7 +88,7 @@ inscribe("liskon");
 cmds("get all; n");
 rest();
 cast("liskon", "me", || peek(78) == 1);
-while !holds("set=bottle,8") { cmd("frotz bottle"); }
+while !flag("bottle", 8) { cmd("frotz bottle"); }
 learn("blorple");
 cmds("drop all except bottle; get 3; enter outflow pipe; w; get cube; w; climb out of pipe; blorple 3; n; get all");
 cmds("write 4 on cube; put bottle in zipper");
@@ -100,7 +99,7 @@ while !would("n", || in_room("North of Serpent")) { attempt("liskon", "serpent")
 cmds("n; n");
 
 // The idol lives for a few turns. The jaw stays open if it turns back to stone in the middle of a yawn.
-fn alive() { holds("set=rodent idol,31") }
+fn alive() { flag("rodent idol", 31) }
 fn doze() {
     cmd("espnis idol");
     while alive() { cmd("z"); }
@@ -131,19 +130,16 @@ while !opened("trap door") { cmd("rezrov trap door"); }
 // Two layers of ice block the drain, the chamber fills, and a floe carries the player up to the trap door.
 // The water ruins an unprotected book, so both castings must work without another look at it.
 let flood = || cmds("put spell book in zipper; put blue carpet in zipper; close zipper; tinsot channel; tinsot water");
-loop {
+when_lucky(flood, || here("ice floe"), "tinsot zipper", || {
     while peek(44) < 1 { attempt("tinsot", "channel"); }
     learn("tinsot", 2);
-    if would(flood, || here("ice floe")) { break; }
-    cmd("tinsot zipper");
-}
-flood.call();
+});
 cmd("stand on ice floe");
 wait_until(|| peek(119) == 4);
 cmds("u; get cube; open zipper; write 6 on cube; put all in zipper; get spell book; e; n");
 while !opened("#107") { cmd("rezrov cabinet"); }
 cmds("get moldy book");
-cast("caskly", "moldy book", || holds("clear=moldy book,6"));
+cast("caskly", "moldy book", || !flag("moldy book", 6));
 cmds("read moldy book");
 inscribe("snavig");
 cmds("s; w; u; get blue carpet; drop blue carpet; sit on blue carpet; u; w; w; w; w; d; get off carpet; get cube");
@@ -157,21 +153,18 @@ let dive = || {
     for i in 0..8 { if peek(177) == 161 { cmd("z"); } }
     cmds("get all; get cube; u");
 };
-loop {
+when_lucky(dive, || carry(cube(3)) && carry(cube(8)), "snavig zipper", || {
     rest();
     learn("blorple", 2);
     learn("snavig");
-    if would(dive, || carry(cube(3)) && carry(cube(8))) { break; }
-    cmd("snavig zipper");
-}
-dive.call();
+});
 enter(3, "Water Room");
 cmds("get zipper; open zipper; put all in zipper; get magic burin; get spell book; get cube; write 8 on cube; n");
 
 enter(8, "Light Room");
 cmds("w");
 wait_until(|| here("lava fragment"));
-cast("tinsot", "fragment", || holds("clear=lava fragment,6"));
+cast("tinsot", "fragment", || !flag("lava fragment", 6));
 cmds("get fragment; put fragment in zipper");
 enter(4, "Changing Room");
 cmds("n; get compass rose");
@@ -183,21 +176,19 @@ enter(9, "No Place");
 cmds("s; get fragment from zipper; give fragment to green rock; sit on green rock");
 
 // The green rock carries the player over a grid while the brown rock slides away from it.
+fn rides() { ["n", "ne", "e", "se", "s", "sw", "w", "nw"].map(|way| "rock, " + way) }
 fn met() { peek(73) == peek(212) }
 fn can_meet(moves) {
     if met() { return true; }
     if moves == 0 { return false; }
-    for way in ["n", "ne", "e", "se", "s", "sw", "w", "nw"] {
-        let from = peek(73);
-        if would("rock, " + way, || peek(73) != from && can_meet(moves - 1)) { return true; }
-    }
-    false
+    let from = peek(73);
+    rides().some(|ride| would(ride, || peek(73) != from && can_meet(moves - 1)))
 }
 let limit = 1;
 while !can_meet(limit) { limit += 1; }
 while !met() {
     limit -= 1;
-    choose(["n", "ne", "e", "se", "s", "sw", "w", "nw"].map(|way| "rock, " + way), || can_meet(limit));
+    choose(rides(), || can_meet(limit));
 }
 cmds("jump to brown rock; get cube; write 10 on cube");
 enter(10, "Dark Room");
@@ -209,13 +200,10 @@ let visit = || {
     while peek(177) != 0 { cmd("z"); }
 };
 cmds("put all in zipper; get spell book; get magic burin; drop magic burin; close zipper; drop zipper");
-loop {
+when_lucky(visit, || carry(cube(11)) && in_room("Dark Cave"), "snavig zipper", || {
     rest();
     learn("snavig");
-    if would(visit, || carry(cube(11)) && in_room("Dark Cave")) { break; }
-    cmd("snavig zipper");
-}
-visit.call();
+});
 cmds("get all; open zipper; write 11 on cube");
 enter(11, "Fire Room");
 

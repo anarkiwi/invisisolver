@@ -1,24 +1,21 @@
-// stationfall
+// Stationfall
+
 story("55983c43da044e4b49206012c0fe536fbcd9aa1f291f60431d02b836e8cc9094");
 win("pc=18042");
-lose(|| holds("prompt=9391") && !holds("pc=18042"));
-watch("pc=18042");
+lose(|| holds("prompt=9391") && !won());
 
+/// Global 28 is above zero while the player is tired, and 128 while they are hungry.
 fn weary() { peek(28) > 0 }
-fn dark() { peek(72) == 0 }
 fn hungry() { peek(128) > 0 }
-fn welder_stage() { peek(13) }
-fn plato_attacks() { peek(125) > 0 && here("Plato") }
-fn floyd_alerted() { peek(215) != 0 }
 
-fn eat() {
-    if within("blob of orange goo", "survival kit") { cmd("eat orange goo"); }
-    else if within("blob of gray goo", "survival kit") { cmd("eat gray goo"); }
-    else if within("blue soup", "Thermos bottle") && opened("Thermos bottle") { cmd("drink soup"); }
-    else if within("vacuum taffy", "survival kit") { cmd("eat taffy"); }
-    else if within("cup of nectar", "survival kit") { cmd("drink nectar"); }
-    else { return false; }
-    true
+/// The command for the next meal that is within reach, or an empty string.
+fn meal() {
+    let meals = [
+        ["blob of orange goo", "survival kit", "eat orange goo"], ["blob of gray goo", "survival kit", "eat gray goo"],
+        ["blue soup", "Thermos bottle", "drink soup"], ["vacuum taffy", "survival kit", "eat taffy"],
+        ["cup of nectar", "survival kit", "drink nectar"],
+    ].filter(|meal| within(meal[0], meal[1]) && opened(meal[1]));
+    if meals.is_empty() { "" } else { meals[0][2] }
 }
 
 fn put_down(item, word) { if carry(item) { cmd("drop " + word); } }
@@ -26,7 +23,7 @@ fn put_down(item, word) { if carry(item) { cmd("drop " + word); } }
 fn nap() {
     if !weary() { return; }
     walk("Sick Bay");
-    while weary() { cmds("lie down on bed; wait"); }
+    wait_until(|| !weary(), "lie down on bed; wait");
     cmd("stand up");
 }
 
@@ -38,6 +35,7 @@ let words = #{
 };
 // Things to pick up again whenever sleep, a fumble or Plato's stun ray knocks them loose.
 let kept = [];
+let keep = |item| { fetch(item, words[item]); kept.push(item); };
 let trail = [room(), room()];
 let refuge = "";
 
@@ -45,18 +43,20 @@ on("react", || true, || {
     loop {
         if room() != trail[1] { trail = [trail[1], room()]; }
         let loose = kept.filter(|item| !carry(item) && within(item, room()));
-        if dark() && carry("headlamp") && !lit("headlamp") {
+        // Global 72 is zero in the dark, 125 is set while Plato attacks, and 215 once Floyd knows.
+        if peek(72) == 0 && carry("headlamp") && !lit("headlamp") {
             cmd("turn on headlamp");
-        } else if plato_attacks() {
-            cmd(if floyd_alerted() { "wait" } else { "Floyd, help me" });
-        } else if here("hull welder") && welder_stage() > 1 {
-            // It strikes on its fourth turn in a room and goes when the player does.
+        } else if peek(125) > 0 && here("Plato") {
+            cmd(if peek(215) != 0 { "wait" } else { "Floyd, help me" });
+        } else if here("hull welder") && peek(13) > 1 {
+            // Global 13 counts its turns in a room. It strikes on the fourth and goes when the player does.
             refuge = room();
             walk(trail[0]);
         } else if refuge != "" {
             walk(refuge);
             refuge = "";
-        } else if hungry() && carry("survival kit") && opened("survival kit") && eat() {
+        } else if hungry() && carry("survival kit") && opened("survival kit") && meal() != "" {
+            cmd(meal());
         } else if !loose.is_empty() {
             cmd(if within("#218", "bed") { "stand up" } else { `get ${words[loose[0]]}` });
         } else {
@@ -88,8 +88,7 @@ cmds("get headlamp; wear headlamp");
 walk("Shady Dan's");
 cmds("put id card in machine; turn on machine; type 9; get id card; put id card in pocket");
 
-fetch("spray can", "can");
-kept.push("spray can");
+keep.call("spray can");
 nap();
 walk("Pet Store");
 cmd("open cage");
@@ -109,10 +108,8 @@ for place in ["Broadway", "Makeshift Connector", "East Connection", "Station Con
 walk("Chapel");
 cmds("open pulpit; turn switch");
 lure("Chapel");
-cmds("get leash; get star; D; open star; get m hyperdiode");
-if !carry("M-series hyperdiode") { throw "no hyperdiode"; }
-kept.clear();
-kept.push("survival kit");
+must("get leash; get star; d; open star; get m hyperdiode", || carry("M-series hyperdiode"));
+kept = ["survival kit"];
 cmds("drop star; drop can");
 
 walk("Main Storage");
@@ -125,8 +122,7 @@ while !in_room("Armory") {
     cmds("put id card in reader; N");
 }
 cmds("drop id card");
-fetch("fusor-beam zapgun", "zapgun");
-kept.push("fusor-beam zapgun");
+keep.call("fusor-beam zapgun");
 nap();
 
 // Only Floyd can reach into the heating chamber, and he will not once Plato has turned.
@@ -135,34 +131,27 @@ while within("medium drill bit", "heating chamber") {
     if here("Floyd") { cmd("Floyd, take medium drill bit"); } else { cmd("wait"); }
     if weary() { nap(); walk("Robot Shop"); }
 }
-fetch("medium drill bit", "medium bit");
-kept.push("medium drill bit");
-fetch("drill");
-kept.push("drill");
+keep.call("medium drill bit");
+keep.call("drill");
 walk("Commander's Quarters");
 cmds("get small bit; drop small bit");
 fetch("medium drill bit", "medium bit");
 fetch("drill");
 cmds("put medium bit in drill; drill hole in safe");
-kept.clear();
-kept.push("survival kit");
-kept.push("fusor-beam zapgun");
+kept = ["survival kit", "fusor-beam zapgun"];
 put_down("drill", "drill");
 put_down("detonator", "detonator");
 nap();
 
 walk("Loan Shark");
 cmd("shoot box with zapgun");
-fetch("coin");
-kept.push("coin");
+keep.call("coin");
 walk("Pet Store");
 cmds("examine ceiling; open ceiling panel");
-fetch("stick of ostrich nip", "nip");
-kept.push("stick of ostrich nip");
+keep.call("stick of ostrich nip");
 walk("Barbershop");
 cmd("break mirror");
-fetch("reflective foil", "foil");
-kept.push("reflective foil");
+keep.call("reflective foil");
 nap();
 walk("Grocery");
 cmd("open bag");
@@ -193,12 +182,8 @@ while !within("timer", "The PX") {
     lead_ostrich("The PX");
     if here("ostrich") { cmd("scare ostrich"); }
 }
-kept.clear();
-kept.push("survival kit");
-kept.push("fusor-beam zapgun");
-kept.push("reflective foil");
-fetch("timer");
-kept.push("timer");
+kept = ["survival kit", "fusor-beam zapgun", "reflective foil"];
+keep.call("timer");
 walk("Commander's Quarters");
 fetch("timer");
 kept.pop();
@@ -206,20 +191,17 @@ cmds("drop timer; connect timer to detonator");
 put_down("stick of ostrich nip", "nip");
 nap();
 walk("Level Five");
-kept.clear();
-kept.push("survival kit");
+kept = ["survival kit"];
 put_down("fusor-beam zapgun", "zapgun");
 put_down("reflective foil", "foil");
 
-fetch("twenty-prong fromitz board", "twenty-prong board");
-kept.push("twenty-prong fromitz board");
+keep.call("twenty-prong fromitz board");
 walk("Storage");
 fetch("jammer");
 // Its battery is short and the station lights fail later.
 kept.push("jammer");
 cmds("connect twenty-prong board to jammer; set jammer to 710");
-kept.clear();
-kept.push("survival kit");
+kept = ["survival kit"];
 walk("Level Five");
 cmd("turn off headlamp");
 put_down("jammer", "jammer");
@@ -251,13 +233,9 @@ put_down("pair of magnetic boots", "boots");
 walk("Commander's Quarters");
 kept.clear();
 cmds("open thermos; get explosive; put explosive in hole; connect detonator to explosive; set timer to 10; w; e; drop thermos");
-fetch("key");
-kept.push("key");
+keep.call("key");
 nap();
-for item in ["jammer", "fusor-beam zapgun", "reflective foil"] {
-    fetch(item, words[item]);
-    kept.push(item);
-}
+for item in ["jammer", "fusor-beam zapgun", "reflective foil"] { keep.call(item); }
 // The welder may have knocked the jammer away before its frequency was set.
 if peek(83) != 710 { cmd("set jammer to 710"); }
 walk("Dome");

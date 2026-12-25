@@ -70,6 +70,12 @@ fn ride() {
     film("wait");
 }
 
+/// Read on when the story next stops for a key.
+fn turn_pages() {
+    wait_until(|| asks_key());
+    while asks_key() { key("space"); }
+}
+
 key("space");
 // Part I. The experts ask for nine recordings of 2041.
 wait_until(|| holder("#59") == "PRISM.MESSAGES");
@@ -93,8 +99,7 @@ film("talk to elder");
 film_at("Power Station", "look");
 ride();
 cmds("abort; peof");
-wait_until(|| asks_key());
-while asks_key() { key("space"); }
+turn_pages();
 
 // On the first morning out of a simulation, message #309 calls for a test in Perelman's office
 // and simulations stay closed until it is over. Global 207 is positive once the test begins.
@@ -146,8 +151,7 @@ simulate("; 2081");
 cmds("record on; s; peof");
 wait_until(|| here("Dr. Perelman"));
 cmd("show buffer to perelman");
-wait_until(|| asks_key());
-while asks_key() { key("space"); }
+turn_pages();
 
 // Part III. Record the senator's threats, then stop the men who land on the roof. Global 216
 // counts their steps. Fumes from the unvented sector knock them out. The feeder comes on line later.
@@ -160,8 +164,7 @@ key("n");
 cmd("hvac controller, shut off ventilation in delta sector");
 wait_until(|| holder("WNN Feeder") != "");
 cmd("wnn feeder, transmit record buffer");
-wait_until(|| asks_key());
-while asks_key() { key("space"); }
+turn_pages();
 
 // The epilogue. The simulation of 2091 needs no code and runs to the spaceport.
 cmd("enter simulation mode");

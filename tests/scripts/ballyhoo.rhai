@@ -1,8 +1,8 @@
-// ballyhoo
+// Ballyhoo
+
 story("05e6558febc163cb6e6ea6fb0d2af3a9238fe8cb1360a9245c3e81ff01da0b44");
 win("pc=16850");
-lose(|| holds("prompt=b0d9") && !holds("pc=16850"));
-watch("pc=16850");
+lose(|| holds("prompt=b0d9") && !won());
 
 cmds("s; help midget; w; take mask; s; w; hide behind president; listen to conversation");
 cmds("again; e; e; take pole; n; n; n; drop mask; u; e; e; e; e; e; e; take balloon; w; w; w");

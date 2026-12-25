@@ -1,8 +1,8 @@
-// hollywoodhijinx
+// Hollywood Hijinx
+
 story("39845a4c71ed6fd97be3fec337bc49545c8ac7ddd33547128a94bc53ae6c958f");
 win("pc=15994");
-lose(|| holds("prompt=99b2") && !holds("pc=15994"));
-watch("pc=15994");
+lose(|| holds("prompt=99b2") && !won());
 
 cmds("turn statue west; turn statue east; turn statue north");
 cmds("n; open mailbox; get piece of paper and business card; open door; n; turn on flashlight; n");
