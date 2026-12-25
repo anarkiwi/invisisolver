@@ -5,6 +5,7 @@ use super::{
         Edge, Function, Op, Value as Atom,
         Value::{Global, Input, Ref, Result as Output, Word},
     },
+    why::Field,
 };
 use crate::{Vm, dis, grammar::properties, syntax::Tables};
 use serde::Serialize;
@@ -12,6 +13,7 @@ use serde_json::{Value, json};
 use std::{
     cell::RefCell,
     collections::{BTreeMap, BTreeSet, HashMap},
+    rc::Rc,
 };
 
 /// The datum binding a routine to a call site.
@@ -102,10 +104,10 @@ impl Calls {
     }
 }
 
-struct Property {
-    object: u8,
-    number: u8,
-    data: Vec<u8>,
+pub(super) struct Property {
+    pub object: u8,
+    pub number: u8,
+    pub data: Vec<u8>,
 }
 
 /// Fixed story data used to interpret loads.
@@ -114,7 +116,8 @@ pub(super) struct Layout {
     globals: usize,
     /// End of the object and property tables.
     data: usize,
-    properties: Vec<Property>,
+    pub properties: Vec<Property>,
+    pub objects: usize,
     tables: Vec<(usize, Vec<Via>)>,
     /// Property numbers of directions, which an unresolved player choice selects.
     directions: Option<BTreeSet<u16>>,
@@ -166,9 +169,44 @@ impl Layout {
             globals: vm.globals_base(),
             data,
             properties,
+            objects,
             tables,
             directions: grammar.map(|g| g.directions.keys().map(|&d| d.into()).collect()),
         }
+    }
+
+    /// Starting value of a field.
+    pub fn initial(&self, field: Field) -> Option<u16> {
+        let entry = |object| crate::entry(&self.story, object);
+        match field {
+            Field::Global(slot) => Some(self.global(slot)),
+            Field::Parent(o) => self.story.get(entry(o) + 4).map(|&n| n.into()),
+            Field::Attribute(o, n) => {
+                let byte = self.story.get(entry(o) + usize::from(n / 8))?;
+                Some(u16::from(byte & (128 >> (n % 8)) != 0))
+            }
+            Field::Property(o, n) => {
+                let mut found = self.properties.iter();
+                match found.find(|p| (p.object, p.number) == (o, n))?.data[..] {
+                    [n] => Some(n.into()),
+                    [a, b] => Some(u16::from_be_bytes([a, b])),
+                    _ => None,
+                }
+            }
+        }
+    }
+
+    pub fn entry(&self) -> Option<usize> {
+        entry(&self.story)
+    }
+
+    /// Address of the action table, when the grammar was found.
+    pub fn actions(&self) -> Option<usize> {
+        self.tables.first().map(|t| t.0)
+    }
+
+    pub fn global(&self, slot: u8) -> u16 {
+        word(&self.story, self.globals + 2 * usize::from(slot)).unwrap()
     }
 
     /// Whether an address lies past the objects and before code. Tables can
@@ -195,7 +233,10 @@ enum Query {
 }
 
 /// None marks an answer in progress.
-type Answers = HashMap<Query, Option<(Values, BTreeSet<u16>)>>;
+type Answers = HashMap<Query, Option<Answer>>;
+
+/// Words and, for addresses, the displaced words.
+type Answer = (Rc<Values>, Rc<BTreeSet<u16>>);
 
 /// Whether arithmetic has displaced the value on the way back.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -215,9 +256,10 @@ struct Search {
 }
 
 pub(super) struct Resolver<'a> {
-    functions: &'a Program,
+    pub functions: &'a Program,
     pub layout: &'a Layout,
-    callers: BTreeMap<usize, BTreeSet<Site>>,
+    pub calls: &'a Calls,
+    pub callers: BTreeMap<usize, BTreeSet<Site>>,
     stores: BTreeMap<u8, Vec<Site>>,
     words: Vec<Site>,
     /// Largest constant offset applied to each table held in a global.
@@ -232,7 +274,7 @@ pub(super) fn effect(f: &Function, pc: usize) -> &super::ssa::Expr {
 }
 
 impl<'a> Resolver<'a> {
-    pub fn new(functions: &'a Program, layout: &'a Layout, calls: &Calls) -> Self {
+    pub fn new(functions: &'a Program, layout: &'a Layout, calls: &'a Calls) -> Self {
         let mut callers = BTreeMap::<_, BTreeSet<_>>::new();
         let mut stores = BTreeMap::<_, Vec<_>>::new();
         let mut words = Vec::new();
@@ -275,6 +317,7 @@ impl<'a> Resolver<'a> {
         Self {
             functions,
             layout,
+            calls,
             callers,
             stores,
             words,
@@ -284,7 +327,11 @@ impl<'a> Resolver<'a> {
         }
     }
 
-    pub fn values(&self, base: usize, atom: Atom) -> Values {
+    pub fn values(&self, base: usize, atom: Atom) -> Rc<Values> {
+        self.answer(Query::Exact(base, atom)).0
+    }
+
+    fn search(&self, base: usize, atom: Atom) -> Values {
         let mut search = Search::default();
         self.visit(&mut search, base, atom, false, Via::Literal);
         search.values.open |= !search.shifted.is_empty();
@@ -297,24 +344,25 @@ impl<'a> Resolver<'a> {
             return Some(BTreeSet::from([n]));
         }
         let (values, _) = self.answer(Query::Exact(base, atom));
-        (!values.open).then(|| values.words.into_keys().collect())
+        (!values.open).then(|| values.words.keys().copied().collect())
     }
 
-    fn answer(&self, query: Query) -> (Values, BTreeSet<u16>) {
+    fn answer(&self, query: Query) -> Answer {
         if let Some(known) = self.current.borrow().get(&query) {
             let known = known.as_ref();
             let last = || self.previous.get(&query).and_then(Option::as_ref);
             return known.or_else(last).cloned().unwrap_or_default();
         }
         self.current.borrow_mut().insert(query, None);
-        let answer = match query {
-            Query::Exact(base, atom) => (self.values(base, atom), BTreeSet::new()),
+        let (values, shifted) = match query {
+            Query::Exact(base, atom) => (self.search(base, atom), BTreeSet::new()),
             Query::Addresses(base, atom) => {
                 let mut search = Search::default();
                 self.pointers(&mut search, base, atom, false);
                 (search.values, search.shifted)
             }
         };
+        let answer = (Rc::new(values), Rc::new(shifted));
         self.current
             .borrow_mut()
             .insert(query, Some(answer.clone()));
@@ -475,7 +523,7 @@ impl<'a> Resolver<'a> {
     }
 
     /// The property length required by a test before the load, if any.
-    fn length(&self, base: usize, pc: usize, address: Atom) -> Option<u16> {
+    pub fn length(&self, base: usize, pc: usize, address: Atom) -> Option<u16> {
         let f = &self.functions[&base];
         let (_, block) = f.blocks.range(..=pc).next_back()?;
         let last = block.last()?;
@@ -534,6 +582,10 @@ impl<'a> Resolver<'a> {
             return;
         }
         let (addresses, displaced, stride) = self.addresses(base, table);
+        s.values.open |= index.is_none()
+            || self.answer(Query::Addresses(base, table)).0.open
+            || addresses.is_empty() && displaced.is_empty()
+            || displaced.iter().any(|at| !self.extents.contains_key(at));
         for &at in &addresses {
             let at = usize::from(at);
             if let Some((_, entries)) = self.layout.tables.iter().find(|t| t.0 == at) {
@@ -566,7 +618,6 @@ impl<'a> Resolver<'a> {
                 }
             }
         }
-        let roots: BTreeSet<_> = addresses.union(&displaced).copied().collect();
         for &(routine, pc) in &self.words {
             let args = &effect(&self.functions[&routine], pc).args;
             if let (Some(a), Some(b)) = (&index, self.exact(routine, args[1]))
@@ -574,17 +625,22 @@ impl<'a> Resolver<'a> {
             {
                 continue;
             }
-            let (exact, moved, _) = self.addresses(routine, args[0]);
-            // Two undisplaced tables overlap only at a common address.
-            let hit = if displaced.is_empty() && moved.is_empty() {
-                !exact.is_disjoint(&addresses)
-            } else {
-                !(exact.is_disjoint(&roots) && moved.is_disjoint(&roots))
-            };
+            let hit = self.overlap((base, table), (routine, args[0]));
             if hit && s.cells.insert((routine, pc)) {
                 self.visit(s, routine, args[2], shifted, Via::Queued { routine, pc });
             }
         }
+    }
+
+    /// Whether two pointers can designate the same table. Undisplaced pointers
+    /// meet only at a common address.
+    pub fn overlap(&self, (a, left): (usize, Atom), (b, right): (usize, Atom)) -> bool {
+        let (exact, moved, _) = self.addresses(a, left);
+        let (other, shifted, _) = self.addresses(b, right);
+        !exact.is_disjoint(&other)
+            || !moved.is_disjoint(&other)
+            || !shifted.is_disjoint(&exact)
+            || !moved.is_disjoint(&shifted)
     }
 
     /// Literal table addresses, separated by whether an offset was applied, and
@@ -592,9 +648,10 @@ impl<'a> Resolver<'a> {
     fn addresses(&self, base: usize, table: Atom) -> (BTreeSet<u16>, BTreeSet<u16>, usize) {
         let (values, shifted) = self.answer(Query::Addresses(base, table));
         let is_table = |w: &u16| self.layout.table(usize::from(*w));
-        let (moved, offsets): (BTreeSet<_>, BTreeSet<_>) = shifted.into_iter().partition(is_table);
+        let (moved, offsets): (BTreeSet<_>, BTreeSet<_>) =
+            shifted.iter().copied().partition(is_table);
         let stride = offsets.into_iter().fold(0, |a, b| gcd(a, b.into()));
-        let exact = values.words.into_keys().filter(is_table).collect();
+        let exact = values.words.keys().copied().filter(is_table).collect();
         (exact, moved, stride.max(1))
     }
 
@@ -625,22 +682,65 @@ impl<'a> Resolver<'a> {
         self.visit(s, base, atom, shifted, Via::Literal);
     }
 
-    fn resolve(&mut self) -> Calls {
+    /// Repeat a computation until its cyclic queries reach their fixed point.
+    pub fn stable<T>(&mut self, compute: impl Fn(&Self) -> T) -> T {
         loop {
-            let calls = self.pass();
+            let result = compute(self);
             let current = std::mem::take(self.current.get_mut());
             if current == self.previous {
-                return calls;
+                return result;
             }
             self.previous = current;
         }
+    }
+
+    /// Record observed writes at unknown sites or outside a closed value set.
+    pub fn check(&self, writes: &BTreeMap<usize, BTreeSet<u16>>) -> (usize, Vec<Value>) {
+        let mut sites = BTreeMap::<usize, Vec<(usize, Option<Atom>)>>::new();
+        for (&base, f) in self.functions {
+            for e in &f.effects {
+                let value = match e.op {
+                    Op::StoreGlobal(_) => Some(e.args[0]),
+                    Op::Move => Some(e.args[1]),
+                    Op::StoreProperty | Op::StoreWord => Some(e.args[2]),
+                    _ => None,
+                };
+                sites.entry(e.pc).or_default().push((base, value));
+            }
+        }
+        let mut count = 0;
+        let mut failures = Vec::new();
+        for (pc, seen) in writes {
+            let Some(rows) = sites.get(pc) else {
+                failures.push(json!({"pc":pc,"unlifted_write":seen}));
+                continue;
+            };
+            for &after in seen {
+                let known = rows.iter().any(|&(base, value)| {
+                    value.is_none_or(|v| {
+                        let values = self.values(base, v);
+                        values.open || values.words.contains_key(&after)
+                    })
+                });
+                if known {
+                    count += 1;
+                } else {
+                    failures.push(json!({"pc":pc,"unpredicted_value":after}));
+                }
+            }
+        }
+        (count, failures)
+    }
+
+    fn resolve(&mut self) -> Calls {
+        self.stable(Self::pass)
     }
 
     fn pass(&self) -> Calls {
         let mut calls = Calls::default();
         for (&base, f) in self.functions {
             for e in f.effects.iter().filter(|e| e.op == Op::Call) {
-                let mut values = self.values(base, e.args[0]);
+                let mut values = Values::clone(&self.values(base, e.args[0]));
                 values
                     .words
                     .retain(|&packed, _| self.layout.routine(packed).is_some());

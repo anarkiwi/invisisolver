@@ -10,6 +10,8 @@ mod report;
 pub(crate) use query::{Analysis, Destination, destinations};
 mod ssa;
 mod trace;
+mod why;
+mod world;
 
 use crate::{Vm, machine, novelty::World, syntax};
 use anyhow::{Result, ensure};
@@ -269,6 +271,7 @@ fn summarize(
 enum View {
     Full,
     Stats,
+    World,
     Explain(usize),
     Dot,
 }
@@ -328,12 +331,22 @@ pub fn run(story: &[u8], args: &[String]) -> Result<()> {
     let mut seed = 1;
     let mut handlers = false;
     let mut dispatch = false;
+    let mut goal = None;
+    let mut deep = false;
     let mut view = View::Full;
     for arg in args {
-        if arg == "--stats" || arg == "--dot" || arg.starts_with("--explain=") {
+        if let Some(text) = arg.strip_prefix("--why=") {
+            ensure!(view == View::Full, "choose only one IR view");
+            view = View::World;
+            goal = Some(text.to_owned());
+            handlers = true;
+            continue;
+        }
+        if arg == "--stats" || arg == "--world" || arg == "--dot" || arg.starts_with("--explain=") {
             ensure!(view == View::Full, "choose only one IR view");
             view = match arg.as_str() {
                 "--stats" => View::Stats,
+                "--world" => View::World,
                 "--dot" => View::Dot,
                 _ => View::Explain(usize::from_str_radix(
                     arg[10..].trim_start_matches("0x"),
@@ -348,6 +361,8 @@ pub fn run(story: &[u8], args: &[String]) -> Result<()> {
             ensure!(path.replace(p).is_none(), "one trace file");
         } else if let Some(value) = arg.strip_prefix("--seed=") {
             seed = value.parse()?;
+        } else if arg == "--deep" {
+            deep = true;
         } else if arg == "--dispatch" {
             dispatch = true;
         } else if arg == "--handlers" {
@@ -356,6 +371,7 @@ pub fn run(story: &[u8], args: &[String]) -> Result<()> {
             anyhow::bail!("unknown IR option {arg}")
         }
     }
+    ensure!(!deep || goal.is_some(), "--deep extends --why");
     ensure!(
         view != View::Dot || (!roots.is_empty() && !handlers && path.is_none()),
         "DOT requires explicit routines only"
@@ -376,12 +392,35 @@ pub fn run(story: &[u8], args: &[String]) -> Result<()> {
         }
     }
     let mut graph = None;
-    if dispatch {
+    if dispatch || view == View::World {
         let tables = syntax::parse(story, vm.entries()).ok();
         let layout = calls::Layout::new(&vm, story, tables.as_ref());
         let (functions, opaque, calls) = calls::close(&vm, story, &layout, roots.clone())?;
         roots.extend(functions.keys().chain(opaque.keys()));
-        graph = Some(calls);
+        if view == View::World {
+            let mut resolver = calls::Resolver::new(&functions, &layout, &calls);
+            if let Some(goal) = &goal {
+                let goal = why::Goal::parse(goal, &vm, layout.objects)?;
+                report["why"] =
+                    resolver.stable(|r| why::Graph::new(r, tables.as_ref()).explain(&goal, deep));
+                println!("{report}");
+                return Ok(());
+            }
+            let result = resolver.stable(|r| {
+                let roles = world::Roles::new(&functions, r);
+                world::World {
+                    functions: &functions,
+                    resolver: r,
+                    tables: tables.as_ref(),
+                    roles: &roles,
+                }
+                .report(&vm, story)
+            });
+            report["world"] = result;
+            println!("{report}");
+            return Ok(());
+        }
+        graph = Some((calls, functions, layout));
     }
     let mut observed = BTreeMap::new();
     if let Some(path) = path {
@@ -392,11 +431,20 @@ pub fn run(story: &[u8], args: &[String]) -> Result<()> {
             .map(String::from)
             .collect::<Vec<_>>();
         let trace = trace::collect(story, seed, &commands)?;
+        let writes = trace.writes;
         observed = trace.calls;
         roots.extend(observed.values().flatten().copied());
         report["trace"] = trace.report;
-        if let Some(graph) = &graph {
-            graph.check(&observed, &mut report["trace"]["checks"]);
+        if let Some((graph, functions, layout)) = &graph {
+            let checks = &mut report["trace"]["checks"];
+            graph.check(&observed, checks);
+            let mut resolver = calls::Resolver::new(functions, layout, graph);
+            let (count, failures) = resolver.stable(|r| r.check(&writes));
+            checks["writes"] = json!(count);
+            checks["mismatches"]
+                .as_array_mut()
+                .unwrap()
+                .extend(failures);
         }
     }
 
@@ -412,7 +460,7 @@ pub fn run(story: &[u8], args: &[String]) -> Result<()> {
         print!("{dot}");
         return Ok(());
     }
-    if let Some(graph) = &graph {
+    if let Some((graph, ..)) = &graph {
         report["calls"] = graph.report();
     }
     if view != View::Full {
