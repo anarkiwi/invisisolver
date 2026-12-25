@@ -1,4 +1,5 @@
 //! Rhai scripts that read typed game state, predict commands and play a game.
+mod plan;
 mod walk;
 use crate::{
     Vm,
@@ -8,6 +9,7 @@ use crate::{
 };
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use encrusted_heart::{instruction::Opcode, zscii::ZChar};
+use plan::{Edge, Order, Task};
 use rayon::prelude::*;
 use rhai::{AST, Array, Dynamic, Engine, EvalAltResult, FnPtr, INT, NativeCallContext, Scope};
 use serde_json::{Value, json};
@@ -16,6 +18,7 @@ use std::{
     cell::RefCell,
     collections::{BTreeMap, BTreeSet, HashMap},
     fs,
+    ops::RangeInclusive,
     rc::Rc,
     sync::Arc,
 };
@@ -129,6 +132,7 @@ struct Rules {
 
 struct Player {
     game: Arc<Game>,
+    seed: u32,
     vm: Vm,
     tests: HashMap<String, Rc<Test>>,
     ids: HashMap<String, u16>,
@@ -146,10 +150,16 @@ struct Player {
     visited: BTreeSet<usize>,
     ended: bool,
     turns: Vec<Value>,
+    order: Order,
+    /// Declared tasks that have not started, and every constraint so far.
+    tasks: Vec<Task>,
+    edges: Vec<Edge>,
+    /// The task that runs now.
+    task: Option<String>,
 }
 
 impl Player {
-    fn new(game: Arc<Game>, seed: u32) -> Self {
+    fn new(game: Arc<Game>, seed: u32, order: Order) -> Self {
         Self {
             vm: goal::boot(&game.story, seed),
             game,
@@ -166,6 +176,11 @@ impl Player {
             visited: BTreeSet::new(),
             ended: false,
             turns: vec![],
+            order,
+            tasks: vec![],
+            edges: vec![],
+            task: None,
+            seed,
         }
     }
 
@@ -316,6 +331,7 @@ impl Player {
             .filter(|(_, (old, new))| old != new)
             .collect();
         self.turns.push(json!({
+            "task": self.task,
             "command": input.map(Input::label),
             "room": (!self.ended).then(|| self.name(self.here())),
             "moved": moved,
@@ -458,6 +474,30 @@ fn settle(player: &Shared, context: &NativeCallContext, input: &Input) -> Outcom
     result
 }
 
+/// Run the declared tasks in the order that was asked for.
+fn solve(player: &Shared, context: &NativeCallContext) -> Outcome<()> {
+    let tasks = {
+        let mut now = player.borrow_mut();
+        raise(if now.task.is_none() && now.depth == 0 {
+            Ok(())
+        } else {
+            Err(anyhow!("solve cannot run inside a task or a prediction"))
+        })?;
+        std::mem::take(&mut now.tasks)
+    };
+    let order = {
+        let now = player.borrow();
+        let names: Vec<_> = tasks.iter().map(|t| (&t.name[..], &t.after[..])).collect();
+        raise(plan::schedule(&names, &now.order, now.seed))?
+    };
+    for task in order.into_iter().map(|i| &tasks[i]) {
+        player.borrow_mut().task = Some(task.name.clone());
+        let _ = task.body.call_within_context::<Dynamic>(context, ())?;
+    }
+    player.borrow_mut().task = None;
+    Ok(())
+}
+
 /// The language a script sees: Rhai plus typed state and commands, without files, modules or eval.
 fn engine(player: &Shared) -> Engine {
     let mut engine = Engine::new();
@@ -560,6 +600,19 @@ fn engine(player: &Shared) -> Engine {
         p.rules.avoid = Some((condition, options));
         anyhow::Ok(())
     });
+    host!("task", |p, name: &str, after: Array, body: FnPtr| {
+        let after: Vec<_> = after.iter().map(ToString::to_string).collect();
+        p.edges.extend(after.iter().map(|other| Edge {
+            task: name.to_owned(),
+            after: other.clone(),
+        }));
+        p.tasks.push(Task {
+            name: name.to_owned(),
+            after,
+            body,
+        });
+        anyhow::Ok(())
+    });
     host!("won", |p| anyhow::Ok(p.won()));
     // These call back into the script, so they borrow the player only while no script code runs.
     macro_rules! act {
@@ -574,6 +627,7 @@ fn engine(player: &Shared) -> Engine {
     act!("predict", |p, context, body: FnPtr| predict(p, || {
         body.call_within_context::<Dynamic>(&context, ())
     }));
+    act!("solve", |p, context| solve(p, &context));
     act!("cmd", |p, context, text: &str| turn(
         p,
         &context,
@@ -600,8 +654,15 @@ fn engine(player: &Shared) -> Engine {
     engine
 }
 
-fn play(game: &Arc<Game>, source: &str, seed: u32, trace: bool) -> (bool, Value) {
-    let player = Rc::new(RefCell::new(Player::new(game.clone(), seed)));
+struct Run {
+    passed: bool,
+    row: Value,
+    edges: Vec<Edge>,
+}
+
+fn play(game: &Arc<Game>, source: &str, seed: u32, trace: bool, order: &Order) -> Run {
+    let player = Player::new(game.clone(), seed, order.clone());
+    let player = Rc::new(RefCell::new(player));
     let engine = engine(&player);
     let result = (|| -> Outcome<()> {
         let library: AST = engine.compile(PRELUDE)?;
@@ -609,10 +670,11 @@ fn play(game: &Arc<Game>, source: &str, seed: u32, trace: bool) -> (bool, Value)
         raise(player.borrow_mut().advance(None))?;
         engine.run_ast_with_scope(&mut Scope::new(), &script)
     })();
-    let player = player.borrow();
+    let mut player = player.borrow_mut();
     let error = match result {
         Err(error) => Some(error.to_string()),
         Ok(()) if player.goal.is_empty() => Some("the script never called win".to_owned()),
+        Ok(()) if !player.tasks.is_empty() => Some("the script never called solve".to_owned()),
         Ok(()) => None,
     };
     let passed = error.is_none() && player.won();
@@ -621,40 +683,92 @@ fn play(game: &Arc<Game>, source: &str, seed: u32, trace: bool) -> (bool, Value)
         "passed": passed,
         "commands": player.turns.len().saturating_sub(1),
         "error": error,
+        "task": player.task,
     });
     if trace {
         row["turns"] = json!(player.turns);
     } else if !passed {
         row["last"] = json!(player.turns.last());
     }
-    (passed, row)
+    let edges = std::mem::take(&mut player.edges);
+    Run { passed, row, edges }
 }
 
-/// Play a script for each seed. `--trace` includes every turn.
+/// Turn each constraint round and report whether the script still wins.
+fn explain(game: &Arc<Game>, source: &str, seeds: RangeInclusive<u32>) -> Result<()> {
+    let first = play(game, source, *seeds.start(), false, &Order::Declared);
+    ensure!(first.passed, "the script fails as declared: {}", first.row);
+    let rows: Vec<_> = first
+        .edges
+        .par_iter()
+        .map(|edge| {
+            let order = Order::Reversed(edge.clone());
+            let runs = seeds.clone().into_par_iter();
+            let runs: Vec<_> = runs.map(|s| play(game, source, s, false, &order)).collect();
+            let won = runs.iter().filter(|run| run.passed).count();
+            let failed = runs.iter().find(|run| !run.passed).map(|run| &run.row);
+            let error = failed.map(|row| row["error"].as_str().unwrap_or("the goal is not met"));
+            let verdict = match error {
+                None => "unneeded",
+                Some(error) if error.contains(plan::CYCLE) => "implied",
+                Some(_) if won > 0 => "safer",
+                Some(_) => "needed",
+            };
+            json!({
+                "task": edge.task,
+                "after": edge.after,
+                "verdict": verdict,
+                "won": won,
+                "played": runs.len(),
+                "in": failed.map(|row| &row["task"]),
+                "error": error,
+            })
+        })
+        .collect();
+    for row in &rows {
+        println!("{row}");
+    }
+    let count = |verdict| rows.iter().filter(|r| r["verdict"] == verdict).count();
+    let (needed, safer) = (count("needed"), count("safer"));
+    eprintln!("needed {needed}, safer {safer} of {}", rows.len());
+    ensure!(needed + safer == rows.len(), "some constraints do nothing");
+    Ok(())
+}
+
+/// Play a script for each seed. `--trace` includes every turn, `--shuffle` picks an allowed order
+/// of the tasks by the seed and `--order` tests the constraints between them.
 pub(crate) fn run(story: &[u8], args: &[String]) -> Result<()> {
     let (mut path, mut seeds, mut trace) = (None, 1..=1, false);
+    let (mut order, mut test) = (Order::Declared, false);
     for arg in args {
         if let Some(range) = arg.strip_prefix("--seeds=") {
             let (first, last) = range.split_once('-').unwrap_or((range, range));
             seeds = first.parse::<u32>()?..=last.parse()?;
         } else if arg == "--trace" {
             trace = true;
+        } else if arg == "--shuffle" {
+            order = Order::Shuffled;
+        } else if arg == "--order" {
+            test = true;
         } else if arg.starts_with("--") || path.replace(arg).is_some() {
-            bail!("expected SCRIPT [--seeds=A-B] [--trace]");
+            bail!("expected SCRIPT [--seeds=A-B] [--trace] [--shuffle] [--order]");
         }
     }
     let source = fs::read_to_string(path.context("no script")?)?;
     let game = Arc::new(Game::read(story)?);
-    let rows: Vec<_> = seeds
-        .into_par_iter()
-        .map(|seed| play(&game, &source, seed, trace))
-        .collect();
-    for (_, row) in &rows {
-        println!("{row}");
+    if test {
+        return explain(&game, &source, seeds);
     }
-    let passed = rows.iter().filter(|r| r.0).count();
-    eprintln!("passed {passed}/{}", rows.len());
-    ensure!(passed == rows.len(), "script failed");
+    let runs: Vec<_> = seeds
+        .into_par_iter()
+        .map(|seed| play(&game, &source, seed, trace, &order))
+        .collect();
+    for run in &runs {
+        println!("{}", run.row);
+    }
+    let passed = runs.iter().filter(|run| run.passed).count();
+    eprintln!("passed {passed}/{}", runs.len());
+    ensure!(passed == runs.len(), "script failed");
     Ok(())
 }
 
@@ -669,13 +783,13 @@ mod tests {
     }
 
     fn error(game: &Arc<Game>, source: &str) -> String {
-        let (passed, row) = play(game, source, 1, false);
+        let Run { passed, row, .. } = play(game, source, 1, false, &Order::Declared);
         assert!(!passed, "{source}");
         row["error"].as_str().unwrap_or_default().to_owned()
     }
 
     fn check(game: &Arc<Game>, source: &str) -> Value {
-        let (passed, row) = play(game, source, 1, true);
+        let Run { passed, row, .. } = play(game, source, 1, true, &Order::Declared);
         assert!(passed, "{source}: {}", row["error"]);
         row
     }
@@ -702,7 +816,9 @@ mod tests {
                 if !alive.call() {{ throw "beaten"; }}
                 "#
             );
-            SEEDS.filter(|&s| play(&game, &source, s, false).0).count()
+            SEEDS
+                .filter(|&s| play(&game, &source, s, false, &Order::Declared).passed)
+                .count()
         };
         let blind = wins("");
         assert!(0 < blind && blind < SEEDS.len(), "{blind}");
@@ -930,5 +1046,58 @@ mod tests {
         let ended = error(&zork, r#"win("turns>=0"); cmds("quit; y; look");"#);
         assert!(ended.contains("story ended before \"look\""), "{ended}");
         assert_eq!(error(&zork, r#"win("state=carry(sword)");"#), "");
+    }
+
+    #[test]
+    #[ignore = "requires fixtures"]
+    fn tasks_run_in_any_allowed_order() {
+        let game = load("zork1");
+        let plan = |after: &str| {
+            format!(
+                r#"
+                win("in=leaflet:cretin");
+                win("in=jewel-encrusted egg:cretin");
+                task("read", [{after}], || {{ walk("West of House"); cmd("get leaflet"); }});
+                task("open", [], || {{ walk("West of House"); cmd("open mailbox"); }});
+                task("egg", [], || {{ walk("Up a Tree"); cmd("get egg"); }});
+                solve();
+                "#
+            )
+        };
+        let good = plan(r#""open""#);
+        let firsts: BTreeSet<_> = SEEDS
+            .map(|seed| {
+                let run = play(&game, &good, seed, true, &Order::Shuffled);
+                assert!(run.passed, "{}", run.row["error"]);
+                run.row["turns"][1]["task"].to_string()
+            })
+            .collect();
+        assert_eq!(firsts, ["\"egg\"", "\"open\""].map(String::from).into());
+        let loose = plan("");
+        assert!(
+            Vec::from_iter(SEEDS).into_iter().any(|s| !play(
+                &game,
+                &loose,
+                s,
+                false,
+                &Order::Shuffled
+            )
+            .passed)
+        );
+        assert!(explain(&game, &good, 1..=4).is_ok());
+        let extra = good.replace(r#"task("egg", []"#, r#"task("egg", ["open"]"#);
+        assert!(play(&game, &extra, 1, false, &Order::Declared).passed);
+        assert!(explain(&game, &extra, 1..=4).is_err());
+        for (source, reason) in [
+            (
+                r#"win("turns>=0"); task("a", [], || ());"#,
+                "never called solve",
+            ),
+            (r#"task("a", ["b"], || ()); solve();"#, "no task"),
+            (r#"task("a", [], || solve()); solve();"#, "inside a task"),
+        ] {
+            let error = error(&game, source);
+            assert!(error.contains(reason), "{source}: {error}");
+        }
     }
 }

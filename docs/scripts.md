@@ -58,6 +58,29 @@ fight("troll");
 
 A step is a list of commands separated by semicolons, or a closure. `act(step)` takes one. The functions that take steps are written in Rhai, in [`src/prelude.rhai`](../src/prelude.rhai). A script that defines a function with the same name and number of parameters replaces them.
 
+## Tasks
+
+Most of a game can be done in more than one order. A script says which order matters by declaring tasks, each with the tasks it has to wait for:
+
+```rust
+task("dam", ["thief"], || trip(|| at("Dam", ["turn bolt with wrench"])));
+task("trunk", ["dam"], || trip(|| fetch("trunk of jewels", "trunk")));
+task("painting", ["thief"], || trip(|| fetch("painting")));
+solve();
+```
+
+| Function | Effect |
+| --- | --- |
+| `task(name, [after, ...], closure)` | declares a task and the tasks that have to come first |
+| `solve()` | runs the declared tasks. It can be called again for tasks declared since, which then wait for none of the earlier ones |
+
+Two tasks without a constraint between them, directly or through others, are claimed to work in either order. A task therefore starts from a state that every task leaves behind, such as a home room with a light, and fetches what it needs. Two options test the claims:
+
+- `--shuffle` runs the tasks of each seed in another allowed order. A loss means a constraint is missing.
+- `--order` turns each constraint round in turn, keeping the others, and prints a row with how many seeds still win and the first error. The verdict is `needed` if no seed wins and `safer` if some do. It is `unneeded` if all win, and `implied` if other constraints already force the order. The last two make the process fail.
+
+Without either option tasks run as declared, except that a task waits for those it names.
+
 ## Predictions
 
 A prediction runs on a copy of the game, with its random numbers, so it tells exactly what will happen.
@@ -113,13 +136,13 @@ Name objects and rooms by their text. Numbers change between releases. Use `#ID`
 
 ## Output
 
-Each seed prints one JSON row with `passed`, `commands` and `error`, which gives the script line and calls. A failed row has the `last` turn, and `--trace` lists every turn. A turn gives the command, room, output, waiting input instruction (`prompt`), the objects that `moved` with their old and new parents, the changed `flags` as object, attribute and new value, the changed `globals` with their old and new values, and whether the game drew a `random` number. The process fails unless every seed passes. Seeds follow dfrotz.
+Each seed prints one JSON row with `passed`, `commands` and `error`, which gives the script line and calls. `task` is the task that was running at the end. A failed row has the `last` turn, and `--trace` lists every turn. A turn gives the task, command, room, output, waiting input instruction (`prompt`), the objects that `moved` with their old and new parents, the changed `flags` as object, attribute and new value, the changed `globals` with their old and new values, and whether the game drew a `random` number. The process fails unless every seed passes. Seeds follow dfrotz.
 
 A script that types 3000 commands, or computes for too long without typing one, fails. In V4 and V5 a turn also has the text of the `status` window.
 
 ## Solutions
 
-[tests/scripts](../tests/scripts) has a solution for Zork I and for each V3, V4 and V5 story in the [catalog](infocom.md). CI plays each one on a range of seeds and fails if any seed does not win. Run the check with the release solver and the [Python dependencies](stoneburner.md):
+[tests/scripts](../tests/scripts) has a solution for Zork I and for each V3, V4 and V5 story in the [catalog](infocom.md). CI plays each one on a range of seeds, as declared and in shuffled orders, and fails if any seed does not win or a constraint is not needed. Run the check with the release solver and the [Python dependencies](stoneburner.md):
 
 ```sh
 tests/fixtures.sh

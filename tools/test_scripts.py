@@ -11,21 +11,28 @@ from tools.stories import pinned
 
 SCRIPTS = Path("tests/scripts")
 SEEDS = 100
+REVERSED_SEEDS = 8
+NAMES = sorted(path.stem for path in SCRIPTS.glob("*.rhai"))
 COLOURS = ["red", "blue", "green"]
 
 
-def play(name, script):
-    """Play a script on its pinned story and return the seeds that fail."""
+def run(name, script, seeds, *options):
+    """Run a script on its pinned story and return its rows and messages."""
     story = Path("target/zork1.z3") if name == "zork1" else pinned(name)
-    run = subprocess.run(
+    done = subprocess.run(
         ["target/release/invisisolver", story, "--play", script]
-        + [f"--seeds=0-{SEEDS - 1}"],
+        + [f"--seeds=0-{seeds - 1}", *options],
         capture_output=True,
         text=True,
         check=False,
     )
-    rows = [json.loads(line) for line in run.stdout.splitlines()]
-    assert len(rows) == SEEDS, run.stderr
+    return [json.loads(line) for line in done.stdout.splitlines()], done.stderr
+
+
+def play(name, script, *options):
+    """Play a script and return the seeds that fail."""
+    rows, messages = run(name, script, SEEDS, *options)
+    assert len(rows) == SEEDS, messages
     return [row for row in rows if not row["passed"]]
 
 
@@ -39,10 +46,24 @@ def test_every_story_has_a_solution():
     assert {path.stem for path in SCRIPTS.iterdir()} == stories | {"zork1"}
 
 
-@pytest.mark.parametrize("name", sorted(path.stem for path in SCRIPTS.glob("*.rhai")))
+@pytest.mark.parametrize("name", NAMES)
 def test_solution(name):
     """A solution wins whatever the seed."""
     assert not play(name, SCRIPTS / f"{name}.rhai")
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_any_allowed_order(name):
+    """Tasks without a constraint between them work in either order."""
+    assert not play(name, SCRIPTS / f"{name}.rhai", "--shuffle")
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_constraints_matter(name):
+    """Turning a declared constraint round loses."""
+    rows, messages = run(name, SCRIPTS / f"{name}.rhai", REVERSED_SEEDS, "--order")
+    assert rows, messages
+    assert not [row for row in rows if row["verdict"] not in ("needed", "safer")]
 
 
 @pytest.mark.parametrize("colour", COLOURS)
