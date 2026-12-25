@@ -4,7 +4,7 @@ use super::ssa::{
     self, Edge, Op,
     Value::{Global, Ref, Word},
 };
-use crate::{Step, Vm, delta, entry, frotz, machine};
+use crate::{Step, Vm, delta, entry, frotz, machine, objects::word};
 use anyhow::{Result, ensure};
 use encrusted_heart::{
     instruction::{Instruction, Opcode::*, Operand::*},
@@ -23,10 +23,6 @@ pub(super) struct Trace {
     pub writes: BTreeMap<usize, BTreeSet<u16>>,
     pub calls: BTreeMap<usize, BTreeSet<usize>>,
     pub report: Value,
-}
-
-fn word(mem: &[u8], at: usize) -> u16 {
-    u16::from_be_bytes([mem[at], mem[at + 1]])
 }
 
 fn global(vm: &Vm, var: u8) -> usize {

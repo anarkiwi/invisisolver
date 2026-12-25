@@ -41,5 +41,5 @@ tests/fuzz.sh
 - [Debugger, disassembly, parallel probes, slicing and benchmarks](docs/tools.md)
 - [Dependency queries, map, timers and call targets](docs/dependencies.md)
 - [Discovery and layout tests](docs/discovery.md) · [Action learning](docs/regression.md) · [Schedule fuzzing](docs/fuzz.md)
-- [Declared goals and verdicts](docs/goals.md) · [Search and replay](docs/search.md) · [Zork I victory analysis](docs/victory.md) · [Walkthrough probes across five games](docs/inference.md)
+- [Play a game from a script](docs/scripts.md) · [Declared goals and verdicts](docs/goals.md) · [Search and replay](docs/search.md) · [Zork I victory analysis](docs/victory.md) · [Walkthrough probes across five games](docs/inference.md)
 - [CLI reference and further experiments](docs/cli.md)

@@ -43,6 +43,20 @@ fn compact_row(data: &[u8]) -> Result<([u8; 8], usize)> {
     Ok((row, len))
 }
 
+/// The shortest word for each direction, in any story version.
+pub(crate) fn directions(s: &[u8], entries: &HashMap<String, usize>) -> Vec<String> {
+    let flags = if s[0] == 3 { 4 } else { 6 };
+    let mut names = BTreeMap::<u8, &String>::new();
+    for (name, &at) in entries.iter().filter(|(_, at)| s[**at + flags] & 16 != 0) {
+        let id = s[at + flags + 1 + usize::from(s[at + flags] & 3 != 3)];
+        let best = names.entry(id).or_insert(name);
+        if (name.len(), name) < (best.len(), *best) {
+            *best = name;
+        }
+    }
+    names.into_values().rev().cloned().collect()
+}
+
 fn syntax_rows(
     s: &[u8],
     base: usize,

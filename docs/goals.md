@@ -42,12 +42,16 @@ A condition is an atom or `{"all": [...]}`, `{"any": [...]}` or `{"not": ...}`.
 | --- | --- |
 | `in=OBJECT:PARENT` | the object is directly inside the parent |
 | `state=carry(X)`, `at(X)`, `on(X)`, `open(X)`, `closed(X)` | as in [planning](planning.md). Join several with `;` |
+| `state=here(X)` | the object is directly in the current room |
 | `set=OBJECT,N`, `clear=OBJECT,N` | attribute N is set or clear |
 | `global:N=V` | a global compares as a signed word. Also `!=`, `<`, `<=`, `>`, `>=` |
+| `property:OBJECT:N=V` | a one- or two-byte property compares as a signed word, with the same operators |
 | `score>=V`, `turns<=V` | the status line value compares, in stories that show a score |
+| `time>=H:MM` | the status line clock compares, in stories that show the time |
 | `room=NAME` | the status room has this exact name |
 | `text=WORDS` | the command's output contains the words, case-sensitive |
 | `pc=HEX` | the command ran the instruction at this address |
+| `prompt=HEX` | the story waits at the input instruction at this address, which tells a restart question from the usual prompt |
 | `ended` | the story has stopped |
 
 `#N` names an object by number. Unknown forms and names are errors.

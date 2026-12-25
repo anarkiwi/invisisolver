@@ -1,0 +1,50 @@
+
+script
+look
+shopping bizarre
+look
+inventory
+examine moose
+wait
+north
+chocolate mousse
+manicotti
+look
+write
+british
+misc
+meets
+hint
+hint
+
+
+
+
+q
+\.
+n
+p
+
+
+q
+q
+look
+beginning
+play jacks
+look
+inventory
+take all
+beginning
+eat your words
+wait
+score
+save
+restore
+version
+again
+xyzzy
+say "hello"
+quit
+no
+quit
+yes

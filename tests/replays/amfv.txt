@@ -1,0 +1,48 @@
+
+script
+peof
+wait
+look around
+ppcc
+perelman, hello
+examine perelman
+rcro
+look
+maco
+examine core
+wnnf
+wait
+wait
+pcaf
+listen
+record on
+record off
+save
+restore
+enter library mode
+n
+p
+o
+e
+hvac controller, status
+traffic computer, hello
+enter communications mode
+wait until 9:00pm
+wait 30
+enter simulation mode
+enter sleep mode
+time
+score
+xyzzy
+say "hello"
+look at the frobnitz
+examine it
+peof
+again
+peof. wait. look
+undo
+version
+quit
+n
+quit
+y

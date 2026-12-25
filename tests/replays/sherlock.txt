@@ -1,0 +1,63 @@
+
+script
+look
+inventory
+knock on door
+west
+look
+ask mrs hudson about holmes
+north
+undo
+look
+save
+restore
+wait
+time
+score
+examine holmes
+wait 5
+up
+look
+open door
+enter
+examine holmes
+ask holmes about jewels
+open bag
+look in bag
+take all from bag
+blow whistle
+"hello"
+wait until 6
+undo
+undo
+down
+north
+look
+read newspaper
+again
+north. wait. look
+hint
+
+
+
+q
+q
+q
+look
+examine frobnitz
+version
+script off
+look
+script
+look
+restart
+no
+restart
+yes
+
+look
+inventory
+quit
+no
+quit
+yes

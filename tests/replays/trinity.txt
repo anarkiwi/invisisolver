@@ -1,0 +1,51 @@
+
+script
+look
+inventory
+examine perambulators
+east
+north
+examine flower walk
+wait
+west
+open umbrella
+look under bench
+examine tree
+take all
+wear watch
+examine watch
+jump over ball
+south
+southwest
+examine statue
+northeast
+ask boy about paper
+take coin
+score
+time
+say "hello"
+xyzzy
+save
+restore
+wait until 3
+again
+look. inventory. wait
+north. north. east
+eat crumbs
+examine 7-sided coin
+read credit card
+drop wristwatch
+look
+verbose
+superbrief
+brief
+version
+$verify
+restart
+n
+restart
+y
+
+look
+quit
+y

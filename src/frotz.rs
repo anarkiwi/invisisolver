@@ -1,5 +1,35 @@
-//! Seeded RANDOM semantics for interoperability with dfrotz 2.54.
-pub fn configure(vm: &mut crate::Vm, seed: u32) {
+//! Seeded RANDOM semantics and replays for interoperability with dfrotz 2.54.
+use anyhow::{Context, Result, bail, ensure};
+use encrusted_heart::{
+    options::Options,
+    traits::{TextStyle, UI},
+    zmachine::{Step, Zmachine},
+    zscii::ZChar,
+};
+use serde_json::json;
+
+#[derive(Default)]
+struct Screen {
+    text: String,
+    transcript: String,
+}
+
+impl UI for Screen {
+    fn print(&mut self, text: &str, _: TextStyle) {
+        self.text.push_str(text);
+    }
+    fn print_upper(&mut self, _: &str, _: TextStyle, _: u16, _: u16) {}
+    fn print_transcript(&mut self, text: &str) {
+        self.transcript.push_str(text);
+    }
+    fn print_object(&mut self, text: &str) {
+        self.text.push_str(text);
+    }
+    fn debug(&mut self, _: &str) {}
+    fn set_status_bar(&mut self, _: &str, _: &str) {}
+}
+
+pub fn configure<U: UI>(vm: &mut Zmachine<U>, seed: u32) {
     vm.options.rand_seed = [seed, seed, 0, 0];
     vm.random_override = Some(draw);
 }
@@ -21,6 +51,93 @@ fn draw([initial, state, period, index]: &mut [u32; 4], range: i16) -> u16 {
         (*state >> 16) & 0x7fff
     };
     1 + (sample as u16) % (range as u16)
+}
+
+/// Read an input line as dfrotz does. A backslash escapes a key that is not text.
+fn keys(line: &str, table: &[char]) -> Result<Vec<ZChar>> {
+    let mut chars = line.chars();
+    let mut keys = Vec::new();
+    while let Some(c) = chars.next() {
+        keys.push(match c {
+            '\\' => match chars.next().context("unfinished escape")? {
+                '^' => ZChar::UP,
+                '.' => ZChar::DOWN,
+                '<' => ZChar::LEFT,
+                '>' => ZChar::RIGHT,
+                '[' => ZChar::ESC,
+                '?' => ZChar::DELETE,
+                '0' => ZChar(142),
+                n @ '1'..='9' => ZChar(132 + n as u8 - b'0'),
+                other => bail!("unknown escape {other:?}"),
+            },
+            c => ZChar::from_char(c, table).with_context(|| format!("no key for {c:?}"))?,
+        });
+    }
+    Ok(keys)
+}
+
+/// Answer one prompt with an input line. `\\t` lets the timer of a timed prompt run out.
+fn answer<U: UI>(vm: &mut Zmachine<U>, prompt: &Step, line: &str) -> Result<()> {
+    if line == "\\t" {
+        ensure!(vm.run_timer(), "the prompt has no timer");
+        return Ok(());
+    }
+    let mut keys = keys(line, vm.unicode_table())?;
+    if *prompt == Step::ReadChar {
+        ensure!(keys.len() < 2, "expected one key instead of {line:?}");
+        vm.handle_read_char(keys.pop().unwrap_or(ZChar::RETURN));
+        return Ok(());
+    }
+    let end = keys
+        .pop_if(|key| vm.terminates(*key))
+        .unwrap_or(ZChar::RETURN);
+    let table = vm.unicode_table();
+    let text = keys.iter().map(|key| key.to_char(table)).collect();
+    ensure!(vm.handle_input_key(text, end), "the line is pending");
+    Ok(())
+}
+
+/// Play input lines and print what the story shows at every stop as a line of JSON. A comparison can
+/// tell from it when dfrotz asks for a file name.
+pub fn replay(story: &[u8], inputs: &str, seed: u32) -> Result<()> {
+    ensure!(
+        story.len() >= 64 && matches!(story[0], 3..=5),
+        "expected trusted V3, V4 or V5 story"
+    );
+    let mut vm = Zmachine::new(story.to_vec(), Screen::default(), Options::default());
+    configure(&mut vm, seed);
+    let mut inputs = inputs.lines();
+    loop {
+        let mut budget = 10_000_000;
+        let step = vm.run_until(|_| {
+            budget -= 1;
+            budget == 0
+        });
+        let Screen { text, transcript } = std::mem::take(&mut vm.ui);
+        let recording = vm.debug_memory()[0x11] & 1 != 0;
+        let stop = step
+            .as_ref()
+            .map_or(None, Option::as_ref)
+            .map(|step| match step {
+                Step::Save(_) => "Save".into(),
+                step => format!("{step:?}"),
+            });
+        println!(
+            "{}",
+            json!({"stop":stop,"text":text,"upper":vm.upper_window(),"cursor":vm.upper_cursor(),"transcript":transcript,"recording":recording,
+                "timer":vm.timer(),"error":step.as_ref().err().map(ToString::to_string)})
+        );
+        match step?.context("instruction budget exceeded")? {
+            Step::Done => return Ok(()),
+            Step::Save(_) => vm.handle_save_result(false),
+            Step::Restore => vm.handle_restore_result(),
+            Step::Timer(_) => {}
+            prompt => match inputs.next() {
+                Some(line) => answer(&mut vm, &prompt, line)?,
+                None => return Ok(()),
+            },
+        }
+    }
 }
 
 #[cfg(test)]

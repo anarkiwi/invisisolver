@@ -5,8 +5,10 @@ mod control;
 mod events;
 pub(crate) use events::{Event, Tracker};
 mod memory;
+mod model;
 mod query;
 mod report;
+pub(crate) use model::{Exit, Model};
 pub(crate) use query::{Analysis, Destination, destinations};
 #[cfg(test)]
 mod dependencies;
@@ -442,6 +444,7 @@ pub fn run(story: &[u8], args: &[String]) -> Result<()> {
                 .report(&vm, story)
             });
             report["world"] = result;
+            report["model"] = Model::new(&vm, story)?.report();
             println!("{report}");
             return Ok(());
         }

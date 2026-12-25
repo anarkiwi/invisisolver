@@ -1,8 +1,5 @@
 //! Declared goals, the replay that judges commands against them, and their use in search.
-use crate::{
-    Goal, Outcome, State, Vm, advance,
-    relations::{Attribute, Relations},
-};
+use crate::{Goal, Outcome, State, Vm, advance, objects, relations::Relations};
 use anyhow::{Context, Result, bail, ensure};
 use encrusted_heart::zmachine::Step;
 use serde::Deserialize;
@@ -18,7 +15,7 @@ const INSTRUCTIONS: usize = 1_000_000;
 
 #[derive(Clone, Deserialize)]
 #[serde(untagged, deny_unknown_fields)]
-enum Expr {
+pub(crate) enum Expr {
     Atom(String),
     All { all: Vec<Expr> },
     Any { any: Vec<Expr> },
@@ -84,9 +81,16 @@ impl Compare {
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Leaf {
-    Parent(u8, u8),
-    Flag(Attribute),
+    Parent(u16, u16),
+    Flag(u16, u8, bool),
     Global(u8, Compare, i16),
+    Property(u16, u8, Compare, i16),
+    /// An object directly inside whatever a global holds.
+    Within(u16, u8),
+    /// The acting object directly inside another.
+    Actor(u8, u16),
+    Clock(Compare, i16),
+    Prompt(usize),
     Room(String),
     Text(String),
     Pc(usize),
@@ -110,18 +114,70 @@ pub(crate) struct View<'a> {
     pub ended: bool,
 }
 
-fn global(mem: &[u8], slot: u8) -> i16 {
-    let at = usize::from(u16::from_be_bytes([mem[12], mem[13]])) + 2 * usize::from(slot);
-    i16::from_be_bytes([mem[at], mem[at + 1]])
+pub(crate) fn global(mem: &[u8], slot: u8) -> i16 {
+    let table = usize::from(objects::word(mem, 12));
+    objects::word(mem, table + 2 * usize::from(slot)) as i16
+}
+
+/// Whether the status line shows the time.
+pub(crate) fn timed(story: &[u8]) -> bool {
+    story[0] == 3 && story[1] & 2 != 0
+}
+
+/// Minutes since midnight in stories whose status line shows the time.
+fn clock(mem: &[u8]) -> i16 {
+    global(mem, 1) * 60 + global(mem, 2)
+}
+
+/// State predicates that need the roles recovered from the story's code.
+fn modeled(part: &str, story: &[u8], vm: &Vm) -> Result<Leaf> {
+    let (kind, name) = part
+        .strip_suffix(')')
+        .and_then(|p| p.split_once('('))
+        .with_context(|| format!("unknown state {part:?}"))?;
+    let id = objects::resolve(name, vm)?;
+    if kind == "here" {
+        return Ok(Leaf::Within(id, 0));
+    }
+    let model = crate::ir::Model::of(vm, story)?;
+    let flag = |masks: &[u32], set| {
+        let [mask] = *masks else {
+            bail!(
+                "{} candidate attributes for {part:?}, use set=",
+                masks.len()
+            )
+        };
+        Ok(Leaf::Flag(id, mask.leading_zeros() as u8, set))
+    };
+    let actor = model.player.context("no player object");
+    match kind {
+        "carry" => Ok(Leaf::Within(id, actor?)),
+        "at" => Ok(Leaf::Actor(actor?, id)),
+        "open" => flag(&model.open, true),
+        "closed" => flag(&model.open, false),
+        "on" => flag(&model.on, true),
+        "off" => flag(&model.on, false),
+        _ => bail!("unknown state {part:?}"),
+    }
 }
 
 impl Leaf {
     fn holds(&self, view: &View) -> bool {
         let mem = view.vm.debug_memory();
         match self {
-            Self::Parent(child, dest) => crate::parent(mem, *child) == *dest,
-            Self::Flag(attribute) => attribute.holds(mem),
+            Self::Parent(child, dest) => objects::parent(mem, *child) == *dest,
+            Self::Flag(id, bit, set) => objects::flag(mem, *id, *bit) == *set,
             Self::Global(slot, op, n) => op.holds(global(mem, *slot), *n),
+            Self::Property(id, number, op, n) => {
+                objects::property(mem, *id, *number).is_some_and(|value| op.holds(value, *n))
+            }
+            Self::Within(child, slot) => {
+                let holder = global(mem, *slot) as u16;
+                holder != 0 && objects::parent(mem, *child) == holder
+            }
+            Self::Actor(slot, dest) => objects::parent(mem, global(mem, *slot) as u16) == *dest,
+            Self::Clock(op, minutes) => op.holds(clock(mem), *minutes),
+            Self::Prompt(pc) => !view.ended && view.vm.debug_pc() == *pc,
             Self::Room(name) => !view.ended && view.vm.get_current_room().1 == *name,
             Self::Text(s) => view.text.contains(s),
             Self::Pc(pc) => view.visited.contains(pc),
@@ -133,10 +189,17 @@ impl Leaf {
     fn found(&self, view: &View) -> Option<String> {
         let mem = view.vm.debug_memory();
         match self {
-            Self::Parent(child, _) => Some(match crate::parent(mem, *child) {
-                0 => "nowhere".into(),
-                p => view.vm.get_object_name(p.into()),
-            }),
+            Self::Parent(child, _) | Self::Within(child, _) => {
+                Some(match objects::parent(mem, *child) {
+                    0 => "nowhere".into(),
+                    p => view.vm.get_object_name(p),
+                })
+            }
+            Self::Property(id, number, ..) => {
+                objects::property(mem, *id, *number).map(|v| v.to_string())
+            }
+            Self::Clock(..) => Some(format!("{}:{:02}", clock(mem) / 60, clock(mem) % 60)),
+            Self::Prompt(_) => Some(format!("{:x}", view.vm.debug_pc())),
             Self::Global(slot, ..) => Some(global(mem, *slot).to_string()),
             Self::Room(_) if !view.ended => Some(view.vm.get_current_room().1),
             _ => None,
@@ -153,7 +216,9 @@ impl Test {
         }
         if let Some(at) = spec.find(['=', '!', '<', '>'])
             && let name = spec[..at].trim()
-            && (matches!(name, "score" | "turns") || name.starts_with("global:"))
+            && (matches!(name, "score" | "turns" | "time")
+                || name.starts_with("global:")
+                || name.starts_with("property:"))
         {
             let rest = &spec[at..];
             let (op, value) = [
@@ -167,12 +232,37 @@ impl Test {
             .into_iter()
             .find_map(|(text, op)| Some((op, rest.strip_prefix(text)?)))
             .with_context(|| format!("expected a comparison in {spec:?}"))?;
+            if let Some(field) = name.strip_prefix("property:") {
+                let (object, number) = field
+                    .rsplit_once(':')
+                    .context("expected property:OBJECT:NUMBER")?;
+                let id = objects::resolve(object, vm)?;
+                let number = number.parse()?;
+                ensure!(
+                    objects::property(vm.debug_memory(), id, number).is_some(),
+                    "{object} has no numeric property {number}"
+                );
+                return leaf(Leaf::Property(id, number, op, value.trim().parse()?));
+            }
+            if name == "time" {
+                ensure!(timed(story), "this story shows score, not time");
+                let (hour, minute) = value.split_once(':').context("expected HOUR:MINUTE")?;
+                let (hour, minute): (i16, i16) = (hour.trim().parse()?, minute.trim().parse()?);
+                ensure!(
+                    (0..24).contains(&hour) && (0..60).contains(&minute),
+                    "invalid time {value:?}"
+                );
+                return leaf(Leaf::Clock(op, 60 * hour + minute));
+            }
             let slot = if let Some(slot) = name.strip_prefix("global:") {
                 let slot = slot.parse().context("expected a global number")?;
                 ensure!(slot < 240, "expected a global below 240");
                 slot
             } else {
-                ensure!(story[1] & 2 == 0, "this story shows time, not score");
+                ensure!(
+                    story[0] == 3 && !timed(story),
+                    "this story has no score on its status line"
+                );
                 1 + u8::from(name == "turns")
             };
             return leaf(Leaf::Global(slot, op, value.trim().parse()?));
@@ -183,11 +273,12 @@ impl Test {
         ensure!(!value.is_empty(), "empty goal {spec:?}");
         match kind {
             "text" => leaf(Leaf::Text(value.into())),
+            "prompt" => leaf(Leaf::Prompt(usize::from_str_radix(value, 16)?)),
             "pc" => leaf(Leaf::Pc(usize::from_str_radix(value, 16)?)),
             "room" => {
-                let count = crate::World::read(story)?.objects.len() / 9;
+                ensure!(story[0] == 3, "only V3 stories have a status room");
                 ensure!(
-                    (1..=count).any(|id| vm.get_object_name(id as u16) == value),
+                    (1..=objects::count(story)).any(|id| vm.get_object_name(id) == value),
                     "unknown room {value:?}"
                 );
                 leaf(Leaf::Room(value.into()))
@@ -196,22 +287,48 @@ impl Test {
                 let (name, bit) = value
                     .rsplit_once(',')
                     .context("expected OBJECT,ATTRIBUTE")?;
-                let bit: u32 = bit.trim().parse()?;
-                ensure!(bit < 32, "expected an attribute below 32");
-                leaf(Leaf::Flag(Attribute {
-                    id: crate::relations::resolve(name, story, vm, false)
-                        .or_else(|_| crate::relations::resolve(name, story, vm, true))?,
-                    mask: 1 << (31 - bit),
-                    set: kind == "set",
-                }))
+                let bit: u8 = bit.trim().parse()?;
+                let limit = objects::attributes(story);
+                ensure!(bit < limit, "expected an attribute below {limit}");
+                let id = objects::resolve(name, vm).or_else(|e| {
+                    let robot = crate::relations::resolve(name, story, vm, true);
+                    robot.map(u16::from).map_err(|_| e)
+                })?;
+                leaf(Leaf::Flag(id, bit, kind == "set"))
             }
+            "in" if story[0] > 3 => {
+                let (object, holder) = value.split_once(':').context("expected OBJECT:PARENT")?;
+                let holder = objects::resolve(holder, vm)?;
+                leaf(Leaf::Parent(objects::resolve(object, vm)?, holder))
+            }
+            "state" if story[0] > 3 => bail!("state= needs a V3 story, use in= or set="),
             "in" | "state" => {
                 let mut parts = Vec::new();
                 for part in value.split(';') {
+                    // The solver's activation flag is a guess from the grammar. Prefer the code's.
+                    if part.starts_with("on(")
+                        && let Ok(role) = modeled(part, story, vm)
+                    {
+                        parts.push(Self::Leaf(role, spec.to_owned()));
+                        continue;
+                    }
                     let found = Relations::parse(part, story, vm, false)
-                        .or_else(|e| Relations::parse(part, story, vm, true).map_err(|_| e))?;
-                    let leaves = (found.targets.iter().map(|&(a, b)| Leaf::Parent(a, b)))
-                        .chain(found.attributes.iter().copied().map(Leaf::Flag));
+                        .or_else(|e| Relations::parse(part, story, vm, true).map_err(|_| e));
+                    let found = match found {
+                        Ok(found) => found,
+                        Err(e) if kind == "in" => return Err(e),
+                        Err(e) => {
+                            let role = modeled(part, story, vm).with_context(|| e.to_string())?;
+                            parts.push(Self::Leaf(role, format!("{kind}={part}")));
+                            continue;
+                        }
+                    };
+                    let leaves =
+                        (found.targets.iter())
+                            .map(|&(a, b)| Leaf::Parent(a.into(), b.into()))
+                            .chain(found.attributes.iter().map(|a| {
+                                Leaf::Flag(a.id.into(), a.mask.leading_zeros() as u8, a.set)
+                            }));
                     parts.extend(leaves.map(|l| Self::Leaf(l, format!("{kind}={part}"))));
                 }
                 Ok(if parts.len() == 1 {
@@ -224,7 +341,7 @@ impl Test {
         }
     }
 
-    fn parse(expr: &Expr, story: &[u8], vm: &Vm) -> Result<Self> {
+    pub(crate) fn parse(expr: &Expr, story: &[u8], vm: &Vm) -> Result<Self> {
         let list = |items: &[Expr]| {
             ensure!(!items.is_empty(), "empty all or any");
             items.iter().map(|e| Self::parse(e, story, vm)).collect()
@@ -278,7 +395,7 @@ impl Test {
         }
     }
 
-    fn addresses(&self, found: &mut BTreeSet<usize>) {
+    pub(crate) fn addresses(&self, found: &mut BTreeSet<usize>) {
         match self {
             Self::Leaf(Leaf::Pc(pc), _) => {
                 found.insert(*pc);
@@ -292,7 +409,7 @@ impl Test {
     /// The containment and state form that guided searches understand, if this is one.
     fn relations(&self) -> Option<String> {
         match self {
-            Self::Leaf(Leaf::Parent(..) | Leaf::Flag(_), label) => label
+            Self::Leaf(Leaf::Parent(..) | Leaf::Flag(..), label) => label
                 .strip_prefix("in=")
                 .or_else(|| label.strip_prefix("state="))
                 .map(String::from),
@@ -373,24 +490,35 @@ impl Objective {
     }
 }
 
-fn boot(story: &[u8], seed: u32) -> Vm {
+pub(crate) fn boot(story: &[u8], seed: u32) -> Vm {
     let mut vm = crate::machine(story, seed);
     crate::frotz::configure(&mut vm, seed);
     vm
 }
 
-fn step(vm: &mut Vm, watch: &BTreeSet<usize>) -> Result<(String, BTreeSet<usize>, bool)> {
+pub(crate) fn step(
+    vm: &mut Vm,
+    watch: &BTreeSet<usize>,
+) -> Result<(String, BTreeSet<usize>, bool)> {
     let (mut count, mut visited) = (0, BTreeSet::new());
-    let step = vm.run_until(|i| {
-        if watch.contains(&i.addr) {
-            visited.insert(i.addr);
+    loop {
+        let step = vm.run_until(|i| {
+            if watch.contains(&i.addr) {
+                visited.insert(i.addr);
+            }
+            count += 1;
+            count > INSTRUCTIONS
+        })?;
+        match step.context("instruction budget exceeded")? {
+            Step::Save(_) if vm.debug_memory()[0] > 3 => vm.handle_save_result(false),
+            Step::Restore if vm.debug_memory()[0] > 3 => vm.handle_restore_result(),
+            Step::Timer(true) => {}
+            step => {
+                let waits = matches!(step, Step::ReadLine | Step::ReadChar | Step::Timer(_));
+                return Ok((std::mem::take(&mut vm.ui.0), visited, !waits));
+            }
         }
-        count += 1;
-        count > INSTRUCTIONS
-    })?;
-    ensure!(step.is_some(), "instruction budget exceeded");
-    let text = std::mem::take(&mut vm.ui.0);
-    Ok((text, visited, step != Some(Step::ReadLine)))
+    }
 }
 
 #[derive(Clone, Default)]
@@ -836,6 +964,39 @@ mod tests {
         let verdict = spec.judge(&story, &commands(list))?;
         assert_eq!(verdict.report["passed"], verdict.passed);
         Ok(verdict.report)
+    }
+
+    #[test]
+    #[ignore = "requires fixtures"]
+    fn atoms_read_typed_state() -> Result<()> {
+        let route = ["n", "e", "open window", "w", "w", "get lamp", "light lamp"];
+        let mut story = zork();
+        for (clocked, atom, met) in [
+            (false, "state=on(brass lantern)", 7),
+            (false, "state=at(Kitchen)", 4),
+            (false, "state=here(brass lantern)", 5),
+            (false, "property:sword:15>=30", 0),
+            (true, "time>=0:03", 3),
+        ] {
+            let mut story = story.clone();
+            story[1] |= if clocked { 2 } else { 0 };
+            let goals = format!(r#"{{"goals":[{{"id":"a","reach":"{atom}"}}]}}"#);
+            let report = Spec::parse(&goals, &story)?
+                .judge(&story, &commands(&route))?
+                .report;
+            assert_eq!(report["goals"][0]["met_at"], met, "{atom}: {report}");
+        }
+        let vm = boot(&story, 1);
+        let prompt = format!("prompt={:x}", vm.debug_pc());
+        assert!(Test::atom(&prompt, &story, &vm).is_ok());
+        for wrong in ["time=1:00", "property:sword:1=0", "state=at(nowhere land)"] {
+            assert!(Test::atom(wrong, &story, &vm).is_err(), "{wrong}");
+        }
+        story[1] |= 2;
+        for wrong in ["time=noon", "time=24:00"] {
+            assert!(Test::atom(wrong, &story, &vm).is_err(), "{wrong}");
+        }
+        Ok(())
     }
 
     #[test]

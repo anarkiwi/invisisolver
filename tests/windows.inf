@@ -1,0 +1,78 @@
+Release 1;
+Global ticks;
+Global key;
+Array line -> 24;
+Array tokens -> 34;
+Array coded --> 3;
+Array keys -> 133 0;
+Array grid -> "abcdef";
+
+[ Tick;
+    ticks++;
+    return ticks % 3 == 0;
+];
+
+[ Status;
+    @split_window 4;
+    @set_window 1;
+    @set_cursor 1 2;
+    print "Ticks ", ticks;
+    @set_window 0;
+];
+
+[ Main i zero;
+    line->0 = 12;
+    tokens->0 = 8;
+#Iftrue #version_number > 4;
+    @storew 0 $17 keys;
+#Endif;
+    while (true) {
+        Status();
+        print "> ";
+#Iftrue #version_number > 4;
+        line->1 = 1;
+        line->2 = ' ';
+        @aread line tokens 10 Tick -> key;
+        print key, ":";
+        for (i = 0: i < line->1: i++) print (char) line->(i + 2);
+#Ifnot;
+        @sread line tokens 10 Tick;
+        for (i = 1: line->i: i++) print (char) line->i;
+#Endif;
+        for (i = 0: i < tokens->1: i++)
+            print "|", tokens->(4 * i + 4), "@@64", tokens->(4 * i + 5);
+        new_line;
+        if (tokens->1 == 0) continue;
+        i = tokens->2 * 256 + tokens->3;
+        switch (i) {
+            'key':
+                @read_char 1 10 Tick -> key;
+                print key, "^";
+            'clear':
+                @erase_window 1;
+            'pop':
+                @pull i;
+                print i;
+            'divide':
+                @div 1 zero -> i;
+            'random':
+                print random(1000), "^";
+#Iftrue #version_number > 4;
+            'table':
+                @set_window 1;
+                @set_cursor 2 4;
+                @print_table grid 2 3;
+                @set_window 0;
+            'encode':
+                @encode_text grid 6 0 coded;
+                print coded-->0, " ", coded-->1, " ", coded-->2, "^";
+            'snapshot':
+                @save_undo -> i;
+                print "saved ", i, "^";
+            'undo':
+                @restore_undo -> i;
+                print "undone ", i, "^";
+#Endif;
+        }
+    }
+];
