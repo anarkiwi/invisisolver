@@ -8,11 +8,17 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 #[serde(rename_all = "snake_case")]
 enum Cell {
     Global(u8),
+    /// Any global, reached through a computed variable number.
+    Variables,
     Attribute(Atom, Atom),
     Property(Atom, Atom),
     PropertyLayout,
     Links,
-    Table { base: Atom, index: Atom, width: u16 },
+    Table {
+        base: Atom,
+        index: Atom,
+        width: u16,
+    },
     All,
 }
 
@@ -22,6 +28,7 @@ impl Cell {
         let a = &e.args;
         Some(match e.op {
             StoreGlobal(slot) => Self::Global(slot),
+            Variable | StoreVariable => Self::Variables,
             Attribute | SetAttribute | ClearAttribute => Self::Attribute(a[0], a[1]),
             Property | StoreProperty => Self::Property(a[0], a[1]),
             PropertyLength | PropertyAddress | NextProperty => Self::PropertyLayout,
@@ -63,6 +70,7 @@ impl Cell {
             }
             (All | Table { .. }, _) | (_, All | Table { .. }) => true,
             (Global(x), Global(y)) => x == y,
+            (Global(_), Variables) | (Variables, Global(_)) => true,
             (Attribute(a, i), Attribute(b, j)) => compatible(a, b) && compatible(i, j),
             // Objects can share a property table.
             (Property(_, i), Property(_, j)) => compatible(i, j),
@@ -363,6 +371,8 @@ mod tests {
         assert!(!word.aliases(table(100, Word(4), 1)));
         assert!(word.aliases(table(104, Atom::Input(0), 1)));
         assert!(word.aliases(Cell::Global(0)));
+        assert!(Cell::Global(3).aliases(Cell::Variables));
+        assert!(!Cell::Links.aliases(Cell::Variables));
         assert!(Cell::Property(Word(1), Word(2)).aliases(Cell::Property(Word(3), Word(2))));
     }
 }

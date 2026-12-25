@@ -50,7 +50,12 @@ pub(super) enum Op {
     ClearAttribute,
     Move,
     Remove,
+    /// A variable number followed by the current locals.
+    Variable,
+    /// A variable number, a local's number, the stored value and the old value.
+    Choose,
     StoreGlobal(u8),
+    StoreVariable,
     StoreWord,
     StoreByte,
     StoreProperty,
@@ -67,6 +72,18 @@ impl Op {
         let [Word(a), tail @ ..] = args else {
             return None;
         };
+        let number = usize::from(*a as u8);
+        match (self, tail) {
+            (Variable, locals) if number > 0 => return locals.get(number - 1).copied(),
+            (Choose, &[Word(local), value, old]) => {
+                return Some(if number == usize::from(local) {
+                    value
+                } else {
+                    old
+                });
+            }
+            _ => {}
+        }
         if *self == Not {
             return Some(Word(!a));
         }
@@ -165,6 +182,25 @@ impl Frame {
         }
         Ok(())
     }
+    // A computed number addresses a local or a global. Replay counts any that name the stack.
+    fn load(&self, number: Value, pc: usize, ir: &mut Function) -> Result<Value> {
+        if let Word(v) = number {
+            return self.read(v as u8, pc);
+        }
+        let mut args = vec![number];
+        args.extend(&self.values[..self.locals]);
+        Ok(ir.def(pc, Variable, args))
+    }
+    fn store(&mut self, number: Value, value: Value, pc: usize, ir: &mut Function) -> Result<()> {
+        if let Word(v) = number {
+            return self.write(v as u8, value, pc, ir);
+        }
+        for (local, old) in (1..).zip(&mut self.values[..self.locals]) {
+            *old = ir.def(pc, Choose, vec![number, Word(local), value, *old]);
+        }
+        ir.emit(pc, StoreVariable, vec![number, value]);
+        Ok(())
+    }
 }
 
 impl Function {
@@ -217,26 +253,26 @@ impl Function {
                 return Ok(Edge::Pc(i.next));
             }
             OP2_4 | OP2_5 | OP1_133 | OP1_134 | OP2_13 | OP1_142 | VAR_233 => {
-                let Word(var) = args[0] else {
-                    bail!("computed variable at {pc}")
-                };
-                let var = var as u8;
+                let var = args[0];
                 let updated = match i.opcode {
                     OP2_13 => args[1],
                     VAR_233 => f.pop()?,
-                    OP1_142 => f.read(var, pc)?,
-                    _ => self.def(
-                        pc,
-                        if matches!(i.opcode, OP2_4 | OP1_134) {
-                            Sub
-                        } else {
-                            Add
-                        },
-                        vec![f.read(var, pc)?, Word(1)],
-                    ),
+                    OP1_142 => f.load(var, pc, self)?,
+                    _ => {
+                        let before = f.load(var, pc, self)?;
+                        self.def(
+                            pc,
+                            if matches!(i.opcode, OP2_4 | OP1_134) {
+                                Sub
+                            } else {
+                                Add
+                            },
+                            vec![before, Word(1)],
+                        )
+                    }
                 };
                 if i.opcode != OP1_142 {
-                    f.write(var, updated, pc, self)?;
+                    f.store(var, updated, pc, self)?;
                 }
                 if matches!(i.opcode, OP2_4 | OP2_5) {
                     self.def(
@@ -333,6 +369,21 @@ impl Function {
     }
 }
 
+/// Stack words popped, and whether one more is addressed in place.
+fn consumption(i: &Instruction) -> (usize, bool) {
+    let pops = i
+        .operands
+        .iter()
+        .filter(|arg| matches!(arg, Operand::Variable(0)))
+        .count()
+        + usize::from(matches!(i.opcode, OP0_184 | OP0_185 | VAR_233));
+    let peek = matches!(
+        i.opcode,
+        OP2_4 | OP2_5 | OP1_133 | OP1_134 | OP2_13 | OP1_142 | VAR_233
+    ) && dis::literal(&i.operands[0]).is_some_and(|v| v as u8 == 0);
+    (pops, peek)
+}
+
 // Live stack slots form a suffix. Dead words below it can differ at joins.
 fn required_stack(code: &BTreeMap<usize, Instruction>) -> Result<BTreeMap<usize, usize>> {
     let mut pred = BTreeMap::<usize, Vec<usize>>::new();
@@ -347,16 +398,7 @@ fn required_stack(code: &BTreeMap<usize, Instruction>) -> Result<BTreeMap<usize,
     }
     while let Some(pc) = work.pop_front() {
         let i = &code[&pc];
-        let pops = i
-            .operands
-            .iter()
-            .filter(|arg| matches!(arg, Operand::Variable(0)))
-            .count()
-            + usize::from(matches!(i.opcode, OP0_184 | OP0_185 | VAR_233));
-        let peek = matches!(
-            i.opcode,
-            OP2_4 | OP2_5 | OP1_133 | OP1_134 | OP2_13 | OP1_142 | VAR_233
-        ) && dis::literal(&i.operands[0]).is_none_or(|v| v as u8 == 0);
+        let (pops, peek) = consumption(i);
         let pushes = usize::from(i.store == Some(0) || i.opcode == VAR_232);
         let live = dis::edges(i).map(|to| need[&to]).max().unwrap_or(0);
         let required = pops + live.saturating_sub(pushes).max(usize::from(peek));
@@ -404,11 +446,7 @@ impl Function {
         let mut joins = BTreeMap::<usize, Frame>::new();
         while let Some((from, mut pc, mut frame)) = queue.pop_front() {
             if inputs[&pc] > 1 {
-                let keep = live[&pc];
-                ensure!(
-                    frame.values.len() >= frame.locals + keep,
-                    "stack underflow at {pc}"
-                );
+                let keep = live[&pc].min(frame.values.len() - frame.locals);
                 frame.values.drain(frame.locals..frame.values.len() - keep);
                 let fresh = !joins.contains_key(&pc);
                 let join = joins.entry(pc).or_insert_with(|| Frame {
@@ -441,6 +479,12 @@ impl Function {
             loop {
                 ir.blocks.entry(first).or_default().push(pc);
                 let i = &routine.code[&pc];
+                let (pops, peek) = consumption(i);
+                if frame.values.len() - frame.locals < pops + usize::from(peek) {
+                    ir.emit(pc, Opaque("stack_underflow"), vec![]);
+                    ir.exits.insert(first, Edge::Stop);
+                    break;
+                }
                 let exit = ir
                     .lower(i, &mut frame)
                     .with_context(|| format!("instruction {pc}"))?;
@@ -507,7 +551,13 @@ impl Function {
                     let mut others = expr.args.iter().copied().filter(|&v| v != Ref(id));
                     others.next().filter(|&v| others.all(|x| x == v))
                 } else {
-                    expr.op.fold(&expr.args)
+                    match (&expr.op, expr.args.first()) {
+                        (Variable, Some(&Word(v))) if v as u8 >= 16 => Some(Global {
+                            slot: v as u8 - 16,
+                            at: expr.pc,
+                        }),
+                        _ => expr.op.fold(&expr.args),
+                    }
                 };
                 if let Some(value) = replaced {
                     aliases.insert(Ref(id), value);
@@ -524,7 +574,15 @@ impl Function {
         };
         for expr in &mut self.effects {
             expr.args.iter_mut().for_each(&mut root);
+            if let (StoreVariable, &[Word(v), value]) = (&expr.op, expr.args.as_slice())
+                && v as u8 >= 16
+            {
+                expr.op = StoreGlobal(v as u8 - 16);
+                expr.args = vec![value];
+            }
         }
+        self.effects
+            .retain(|e| !(e.op == StoreVariable && matches!(e.args[0], Word(_))));
         for test in self.tests.values_mut() {
             root(&mut test.value);
         }

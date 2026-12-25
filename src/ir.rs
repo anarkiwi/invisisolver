@@ -61,6 +61,9 @@ fn summary(f: &Function, observed: &BTreeMap<usize, BTreeSet<usize>>) -> Summary
                     Op::StoreGlobal(slot) => {
                         result.globals.insert(slot);
                     }
+                    Op::StoreVariable => {
+                        result.unknown.insert(expr.pc);
+                    }
                     _ => {}
                 }
             }
@@ -526,6 +529,84 @@ mod tests {
             report["summaries"][base.to_string()]["effects"],
             json!([helper + 5])
         );
+        Ok(())
+    }
+
+    #[test]
+    fn computed_variables() -> Result<()> {
+        let lift = |code: &[u8]| -> Result<Function> {
+            let mut story = fs::read("target/timed.z3")?;
+            let base = story.len();
+            story.extend([1, 0, 0]);
+            story.extend(code);
+            Function::lift(&machine(&story, 1), &story, base)
+        };
+        let returned = |f: &Function| match f.exits[&f.entry] {
+            Edge::Return(v) => v,
+            _ => unreachable!(),
+        };
+        let input = Atom::Input(0);
+        let f = lift(&[0xae, 16, 0, 0xb8])?;
+        let Atom::Ref(id) = returned(&f) else {
+            panic!("expected a computed load")
+        };
+        let number = Atom::Global {
+            slot: 0,
+            at: f.entry,
+        };
+        assert_eq!(f.defs[&id].op, Op::Variable);
+        assert_eq!(f.defs[&id].args, [number, input]);
+
+        let f = lift(&[0x0d, 1, 17, 0xae, 1, 0, 0xb8])?;
+        assert!(matches!(returned(&f), Atom::Global { slot: 1, .. }));
+
+        let f = lift(&[0x4d, 16, 5, 0xab, 1])?;
+        let Atom::Ref(id) = returned(&f) else {
+            panic!("expected a conditional local")
+        };
+        assert_eq!(f.defs[&id].op, Op::Choose);
+        assert_eq!(
+            f.defs[&id].args,
+            [number, Atom::Word(1), Atom::Word(5), input]
+        );
+        assert_eq!(f.effects[0].op, Op::StoreVariable);
+        assert_eq!(f.effects[0].args, [number, Atom::Word(5)]);
+        assert!(summary(&f, &Calls::new()).unknown.contains(&f.entry));
+
+        // An empty return stops one path. The other keeps its effect.
+        let f = lift(&[0xa0, 1, 0xc3, 0xb8, 0x0d, 16, 5, 0xb0])?;
+        let ops = f.effects.iter().map(|e| &e.op).collect::<Vec<_>>();
+        assert_eq!(ops, [&Op::Opaque("stack_underflow"), &Op::StoreGlobal(0)]);
+
+        let f = lift(&[0xa5, 16, 0xab, 1])?;
+        assert_eq!(f.effects[0].op, Op::StoreVariable);
+        let f = lift(&[0x0d, 16, 1, 0x4d, 16, 5, 0xab, 1])?;
+        assert_eq!(returned(&f), Atom::Word(5));
+        assert_eq!(f.effects.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn walking_handlers_lift() -> Result<()> {
+        for name in ["zork1", "zork2", "zork3", "planetfall", "suspended"] {
+            let story = fs::read(format!("target/{name}.z3"))?;
+            let vm = machine(&story, 1);
+            let tables = syntax::parse(&story, vm.entries())?;
+            let roots = tables
+                .actions
+                .iter()
+                .chain(&tables.before)
+                .copied()
+                .filter(|&r| r != 0)
+                .collect::<Vec<_>>();
+            let (functions, opaque) = program(&vm, &story, &roots, &Calls::new(), false)?;
+            assert!(opaque.is_empty(), "{name}: {opaque:?}");
+            assert!(
+                functions
+                    .values()
+                    .any(|f| { f.defs.values().any(|d| d.op == Op::Variable) })
+            );
+        }
         Ok(())
     }
 

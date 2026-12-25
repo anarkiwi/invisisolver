@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 
 from tools.dispatch import expand
-from tools.domains import solve, violations, domain, contains
+from tools.domains import solve, violations, domain, contains, possible, slots
 from tools.flow import ALL
 from tools.transitions import LINKS, enrich, accesses
 from tools.world import inventory
@@ -124,30 +124,30 @@ def specialize(row, flow):
     """Annotate guarded writes without discarding their original selectors."""
     routine = flow.routines[str(row["routine"])]
 
-    def possible(atom):
-        term = routine.transfer(atom, row["pc"])
-        if term.node and term.node not in flow.values:
-            return ALL
-        return term.apply(flow.values)
+    def reach(atom):
+        return possible(flow, routine, atom, row["pc"])
 
     if "word" not in row["value"]:
-        bits = possible(row["value"])
+        bits = reach(row["value"])
         if bits != ALL:
             row["value_domain"] = domain(bits)
     kind, *parts = row["target"].split(":")
     if "*" not in parts:
         return
     if kind == "table":
-        base, idx = (possible(arg) for arg in row["args"][:2])
+        base, idx = (reach(arg) for arg in row["args"][:2])
         if base.bit_count() == idx.bit_count() == 1:
             address = (
                 base.bit_length() - 1 + int(parts[1]) * (idx.bit_length() - 1)
             ) % 65536
             row["bounds"] = {"0": domain(1 << address)}
         return
+    if kind == "global":
+        row["bounds"] = {"0": domain(slots(reach(row["args"][0])))}
+        return
     for i, part in enumerate(parts):
         if part == "*":
-            bits = possible(row["args"][i])
+            bits = reach(row["args"][i])
             if bits != ALL:
                 row.setdefault("bounds", {})[str(i)] = domain(bits)
 

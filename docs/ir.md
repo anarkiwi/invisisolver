@@ -63,6 +63,27 @@ Inspect `opaque` for failed routines and `unknown` in each summary for incomplet
 effects. Indirect calls remain open even when a replay supplies known targets.
 The analysis does not reconstruct arbitrary memory aliases or computed jumps.
 
+## Computed variable numbers
+
+`load`, `store`, `pull` and the increment family can take the variable number
+from another value. Walking routines use this to test the global named by a
+conditional exit's property byte.
+
+* `variable` reads through a computed number. Its first argument is the number.
+  The rest are the current locals in order. Numbers from 16 name global slots
+  starting at zero. When the number folds, the read becomes that local or global.
+* `store_variable` takes the number and the new value. Each local also gets a
+  `choose` definition listing the number, that local's number, the new value
+  and the old value. The site appears under `unknown` in summaries.
+* A computed number of zero would name the stack. The lifter excludes this case.
+  Replay counts any occurrence by PC in `trace.checks.computed_stack`.
+
+A `stack_underflow` effect marks a path where the story pops an empty stack.
+That path stops. Other paths through the routine keep their effects.
+
+The [inventory](model.md) indexes these accesses as `global:*`, with `bounds`
+on the zero-based global slot when the number is restricted.
+
 ## Memory and control flow
 
 `memory` indexes routines by header. Version zero means memory on entry.

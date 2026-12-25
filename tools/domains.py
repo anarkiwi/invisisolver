@@ -133,6 +133,37 @@ def contains(rows, value):
     return False
 
 
+def possible(flow, routine, atom, pc):
+    """Evaluate an operand, leaving unmodeled sources unrestricted."""
+    term = routine.transfer(atom, pc)
+    if term.node and term.node not in flow.values:
+        return ALL
+    return term.apply(flow.values)
+
+
+def slots(bits):
+    """Map variable numbers, truncated to a byte, to global slots."""
+    if bits >> 256:
+        return (1 << 240) - 1
+    return bits >> 16
+
+
+def indirect(flow, stores):
+    """Add an edge to each global a computed number can name until none is new."""
+    known = [0] * len(stores)
+    while True:
+        propagate_flow(flow)
+        grew = False
+        for i, (routine, row, term) in enumerate(stores):
+            targets = slots(possible(flow, routine, row["args"][0], row.get("pc")))
+            for slot in members(targets & ~known[i]):
+                flow.add(f"global:{slot}", term)
+                grew = True
+            known[i] |= targets
+        if not grew:
+            return
+
+
 def solve(fields, writes, ir):
     """Return flow facts for queries after solving global and call constraints."""
     flow = Flow(ir)
@@ -144,14 +175,17 @@ def solve(fields, writes, ir):
                     None, mask=ALL if field.get("overlaps") else 1 << field["initial"]
                 ),
             )
+    stores = []
     for row in writes:
         routine = flow.routines[str(row["routine"])]
         term = routine.transfer(row["value"], row.get("pc"))
-        if row["target"].startswith("global:"):
+        if row["target"] == "global:*":
+            stores.append((routine, row, term))
+        elif row["target"].startswith("global:"):
             flow.add(row["target"], term)
             if term.node and term.node.startswith("global:"):
                 row["translation"] = {"from": term.node, "delta": term.delta}
-    propagate_flow(flow)
+    indirect(flow, stores)
     for key, field in fields.items():
         if key.startswith("global:"):
             field["domain"] = domain(flow.values[key])

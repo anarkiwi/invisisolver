@@ -50,6 +50,8 @@ struct Checks {
     verified: BTreeMap<&'static str, usize>,
     verified_at: BTreeMap<usize, usize>,
     unsupported: BTreeMap<&'static str, usize>,
+    /// Computed variable numbers naming the stack, which the lifter excludes.
+    computed_stack: BTreeMap<usize, usize>,
     mismatches: Vec<Value>,
 }
 
@@ -194,6 +196,14 @@ impl Turn {
         let load = self.load.take();
         let pc = i.addr;
         let op = Instruction::name(i.opcode, 3);
+        if matches!(
+            i.opcode,
+            OP2_4 | OP2_5 | OP1_133 | OP1_134 | OP2_13 | OP1_142 | VAR_233
+        ) && matches!(i.operands[0], Variable(_))
+            && operands(vm, &i)[0] as u8 == 0
+        {
+            *checks.computed_stack.entry(pc).or_default() += 1;
+        }
         match i.opcode {
             VAR_224 => {
                 let callback = if let Variable(var) = i.operands[0] {
@@ -466,6 +476,35 @@ mod tests {
         assert_eq!(checks["verified"]["inc_chk"], 8);
         assert_eq!(checks["mismatches"], json!([]));
         assert!(collect(&story, 1, &commands).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn computed_variable_numbers() -> Result<()> {
+        let mut story = std::fs::read("target/timed.z3")?;
+        let base = story.len();
+        story.extend([1, 0, 0, 0xae, 1, 0, 0xb8]);
+        let mut vm = machine(&story, 1);
+        let mut checks = Checks::default();
+        let mut load = vm.decode_instruction(base + 3);
+        assert!(matches!(load.operands[0], Variable(1)));
+        assert_eq!(vm.step()?, Step::ReadLine);
+        let zero = (16..=255)
+            .find(|&v| word(vm.debug_memory(), global(&vm, v)) == 0)
+            .unwrap();
+        load.operands[0] = Variable(zero);
+        Turn::default().observe(&vm, load, &mut checks);
+        assert_eq!(checks.computed_stack[&(base + 3)], 1);
+        Ok(())
+    }
+
+    #[test]
+    fn conditional_exits_never_name_the_stack() -> Result<()> {
+        let story = std::fs::read("target/zork1.z3")?;
+        let commands = ["north", "north", "up", "down", "west", "east"].map(String::from);
+        let checks = collect(&story, 1, &commands)?.report["checks"].clone();
+        assert_eq!(checks["computed_stack"], json!({}));
+        assert_eq!(checks["mismatches"], json!([]));
         Ok(())
     }
 }
