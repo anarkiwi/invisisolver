@@ -7,7 +7,7 @@ use encrusted_heart::instruction::{Instruction, Opcode::*, Operand};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum Value {
     Word(u16),
@@ -18,7 +18,7 @@ pub(super) enum Value {
 }
 use Value::*;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum Op {
     Phi(Vec<usize>),
@@ -68,6 +68,13 @@ pub(super) enum Op {
 use Op::*;
 
 impl Op {
+    /// Results are limited to zero and one.
+    pub(super) fn is_predicate(&self) -> bool {
+        matches!(
+            self,
+            Zero | EqAny | SignedLt | SignedGt | Inside | HasBits | Attribute
+        )
+    }
     fn fold(&self, args: &[Value]) -> Option<Value> {
         let [Word(a), tail @ ..] = args else {
             return None;
@@ -143,6 +150,8 @@ pub(super) struct Function {
     pub exits: BTreeMap<usize, Edge>,
     pub guards: BTreeMap<usize, Vec<(usize, bool)>>,
     pub blocks: BTreeMap<usize, Vec<usize>>,
+    pub control: super::control::Control,
+    pub retreats: BTreeSet<(usize, usize)>,
 }
 
 #[derive(Clone)]
@@ -204,6 +213,19 @@ impl Frame {
 }
 
 impl Function {
+    /// The surviving block holding an instruction.
+    pub(super) fn block(&self, pc: usize) -> usize {
+        let (&block, pcs) = self.blocks.range(..=pc).next_back().unwrap();
+        if pcs.contains(&pc) {
+            return block;
+        }
+        *self
+            .blocks
+            .iter()
+            .find(|(_, pcs)| pcs.contains(&pc))
+            .unwrap()
+            .0
+    }
     fn def(&mut self, pc: usize, op: Op, args: Vec<Value>) -> Value {
         if let Some(v) = op.fold(&args) {
             return v;
@@ -535,6 +557,7 @@ impl Function {
                 break;
             }
         }
+        (self.control, self.retreats) = super::control::analyze(self);
     }
 
     fn substitute(&mut self, mut aliases: BTreeMap<Value, Value>) {

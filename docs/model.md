@@ -50,6 +50,8 @@ and captures resolved. Turn zero is boot. A trace may add routines to the model.
 * `transitions` lists each explicit lifted state update. The target, new value,
   operands and guard values refer to the routine's SSA definitions. `depends`
   lists operand dependencies and `requires` lists guard dependencies.
+  `influences` covers every branch that can decide whether the update runs,
+  including [alternatives](ir.md#complete-conditions).
   Input and result tokens name formal parameters and producer instructions.
   Guard polarity is required nonzero truth. Alternative paths, callers and
   ordering can impose further constraints. `actions` lists grammar action IDs

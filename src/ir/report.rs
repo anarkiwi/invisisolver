@@ -21,7 +21,16 @@ pub(super) fn coverage(
         .iter()
         .filter(|pc| trace["indirect_calls"].get(pc.to_string()).is_some())
         .count();
+    let mut conditions = condition::Conditions::new(functions);
+    let mut alternatives = 0;
+    for (&base, f) in functions {
+        for e in &f.effects {
+            let id = conditions.local(base, e.pc);
+            alternatives += usize::from(conditions.alternatives(id));
+        }
+    }
     let mut stats = json!({
+        "effects_with_alternatives":alternatives,"condition_nodes":conditions.size(),
         "lifted":functions.len(),"opaque":opaque,
         "instructions":functions.values().flat_map(|f|f.blocks.values()).map(Vec::len).sum::<usize>(),
         "effects":functions.values().map(|f|f.effects.len()).sum::<usize>(),
@@ -48,6 +57,8 @@ pub(super) fn coverage(
 
 pub(super) fn explain(functions: &Program, pc: usize, trace: &Value) -> Result<Value> {
     let mut rows = BTreeMap::new();
+    let mut conditions = condition::Conditions::new(functions);
+    let mut formulas = Vec::new();
     for (&base, f) in functions {
         let effects = f.effects.iter().filter(|e| e.pc == pc).collect::<Vec<_>>();
         if effects.is_empty() {
@@ -87,16 +98,31 @@ pub(super) fn explain(functions: &Program, pc: usize, trace: &Value) -> Result<V
                 _ => {}
             }
         }
+        let local = conditions.local(base, pc);
+        formulas.push(local);
+        let mut callers = Vec::new();
+        for (&caller, g) in functions {
+            for call in g.effects.iter().filter(|e| {
+                e.op == Op::Call && matches!(e.args[0], Atom::Word(n) if 2 * usize::from(n) == base)
+            }) {
+                let condition = conditions.through(caller, call.pc, pc);
+                formulas.extend(condition);
+                callers.push(json!({"routine":caller,"pc":call.pc,"condition":condition}));
+            }
+        }
         rows.insert(
             base,
-            json!({"effects":effects,"guards":guards,"defs":defs,"producers":producers}),
+            json!({"effects":effects,"guards":guards,"defs":defs,"producers":producers,
+                "condition":local,"callers":callers}),
         );
     }
     ensure!(
         !rows.is_empty(),
         "no lifted effect at {pc:#x} among selected routines"
     );
-    Ok(json!({"pc":pc,"routines":rows,"verified":trace["checks"]["verified_at"][pc.to_string()]}))
+    Ok(
+        json!({"pc":pc,"routines":rows,"nodes":conditions.export(formulas),"verified":trace["checks"]["verified_at"][pc.to_string()]}),
+    )
 }
 
 pub(super) fn dot(functions: &Program, roots: &[usize]) -> Result<String> {

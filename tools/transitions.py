@@ -78,6 +78,19 @@ def update(effect):
     return effect["args"][-1]
 
 
+def controls(fn, pc):
+    """Collect every branch that can decide whether an instruction runs."""
+    blocks = {at: key for key, pcs in fn.get("blocks", {}).items() for at in pcs}
+    pending = [pc]
+    tests = set()
+    while pending:
+        for test, _ in fn.get("control", {}).get(blocks.get(pending.pop()), []):
+            if test not in tests:
+                tests.add(test)
+                pending.append(test)
+    return tests
+
+
 def transition(fn, effect):
     """Preserve operand expressions and dominating branch outcomes."""
     guards = []
@@ -92,6 +105,17 @@ def transition(fn, effect):
         "guards": guards,
         "depends": sorted(set(dependencies(fn, effect["args"]))),
         "requires": sorted(set(dependencies(fn, [g["value"] for g in guards]))),
+        "influences": sorted(
+            set(
+                dependencies(
+                    fn,
+                    [
+                        fn["tests"][str(test)]["value"]
+                        for test in controls(fn, effect["pc"])
+                    ],
+                )
+            )
+        ),
     }
 
 

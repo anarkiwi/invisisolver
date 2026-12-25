@@ -63,6 +63,34 @@ Inspect `opaque` for failed routines and `unknown` in each summary for incomplet
 effects. Indirect calls remain open even when a replay supplies known targets.
 The analysis does not reconstruct arbitrary memory aliases or computed jumps.
 
+## Complete conditions
+
+Guards list only the tests shared by every path. Each function also has
+`control`, which maps a block to the branch outcomes that can select it.
+Any one outcome suffices, together with the conditions of the block holding
+that branch. A block absent from the map runs whenever the routine does.
+`retreats` lists loop edges as the last PC of the source and the target block.
+They are treated as exits, so conditions describe the last pass through a loop.
+
+`--explain` adds a formula for the selected effect. `condition` leaves the
+routine's inputs free. Each entry of `callers` binds them at one direct call.
+Formulas are IDs into `nodes`.
+
+* `all` and `any` list formulas. Empty lists mean true and false.
+* `test` requires a zero or nonzero `value`.
+* `apply` is an operation or call on other nodes. `word`, `input` and `global`
+  are its leaves. `loop` stands for a value that changes between passes.
+
+Tests on joined values split into the paths supplying each value. Tests on
+call results split into the callee's returns with arguments bound. Recursive,
+indirect and unlifted calls remain `apply` nodes, and a null caller condition
+marks a recursive call. Each leaf keeps the PC of its load. The same field read
+at two PCs is two leaves, because a write can intervene.
+
+A trace checks each block entry against `control`. `trace.checks.paths` counts
+the entries. A block entered without a listed outcome is a mismatch.
+`--stats` reports `effects_with_alternatives` for the selected roots.
+
 ## Computed variable numbers
 
 `load`, `store`, `pull` and the increment family can take the variable number

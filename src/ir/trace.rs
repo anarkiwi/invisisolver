@@ -1,6 +1,7 @@
 //! Concrete V3 witnesses at instruction and input boundaries.
+use super::control;
 use super::ssa::{
-    self, Op,
+    self, Edge, Op,
     Value::{Global, Ref, Word},
 };
 use crate::{Step, Vm, delta, entry, frotz, machine};
@@ -13,6 +14,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
+    rc::Rc,
     time::Instant,
 };
 
@@ -52,6 +54,8 @@ struct Checks {
     unsupported: BTreeMap<&'static str, usize>,
     /// Computed variable numbers naming the stack, which the lifter excludes.
     computed_stack: BTreeMap<usize, usize>,
+    /// Block entries selected by the recorded control dependences.
+    paths: usize,
     mismatches: Vec<Value>,
 }
 
@@ -168,8 +172,31 @@ struct Counter {
     subsequent_writes: Vec<usize>,
 }
 
+/// Branch outcomes in one activation of a lifted routine.
+struct Path {
+    function: Rc<ssa::Function>,
+    outcomes: BTreeMap<usize, bool>,
+    test: Option<usize>,
+}
+
+impl Path {
+    fn step(&mut self, pc: usize) -> Option<bool> {
+        let f = &self.function;
+        if let Some(at) = self.test.take() {
+            let taken = matches!(f.tests[&at].taken, Edge::Pc(to) if to == pc);
+            self.outcomes.insert(at, taken == f.tests[&at].nonzero);
+        }
+        self.test = f.tests.contains_key(&pc).then_some(pc);
+        if f.blocks.contains_key(&pc) {
+            return Some(control::admits(f, pc, &self.outcomes));
+        }
+        (!f.blocks.values().any(|pcs| pcs.contains(&pc))).then_some(false)
+    }
+}
+
 #[derive(Default)]
 struct Frame {
+    path: Option<Path>,
     callback: Option<Dispatch>,
     updates: BTreeMap<u8, usize>,
 }
@@ -182,6 +209,7 @@ struct Turn {
     load: Option<(u8, usize)>,
     frames: Vec<Frame>,
     counters: Vec<Counter>,
+    lifted: BTreeMap<usize, Option<Rc<ssa::Function>>>,
 }
 
 impl Turn {
@@ -195,6 +223,13 @@ impl Turn {
         let frame = self.frames.last_mut().unwrap();
         let load = self.load.take();
         let pc = i.addr;
+        match frame.path.as_mut().and_then(|p| p.step(pc)) {
+            Some(true) => checks.paths += 1,
+            Some(false) => checks
+                .mismatches
+                .push(json!({"pc":pc,"path":frame.path.as_ref().unwrap().outcomes})),
+            None => {}
+        }
         let op = Instruction::name(i.opcode, 3);
         if matches!(
             i.opcode,
@@ -206,6 +241,20 @@ impl Turn {
         }
         match i.opcode {
             VAR_224 => {
+                let base = 2 * usize::from(operands(vm, &i)[0]);
+                let path = (base != 0)
+                    .then(|| {
+                        self.lifted
+                            .entry(base)
+                            .or_insert_with(|| ssa::Function::lift(vm, mem, base).ok().map(Rc::new))
+                            .clone()
+                    })
+                    .flatten()
+                    .map(|function| Path {
+                        function,
+                        outcomes: BTreeMap::new(),
+                        test: None,
+                    });
                 let callback = if let Variable(var) = i.operands[0] {
                     let routine = 2 * usize::from(operands(vm, &i)[0]);
                     (routine != 0).then(|| Dispatch {
@@ -217,6 +266,7 @@ impl Turn {
                     None
                 };
                 self.frames.push(Frame {
+                    path,
                     callback,
                     ..Frame::default()
                 });
@@ -306,6 +356,7 @@ pub(super) fn collect(story: &[u8], seed: u32, commands: &[String]) -> Result<Tr
     let mut turns = Vec::new();
     let mut checks = Checks::default();
     let mut instructions = 0usize;
+    let mut lifted = BTreeMap::new();
     let start = Instant::now();
     let dynamic = usize::from(word(story, 14));
     for (turn, command) in std::iter::once(None)
@@ -320,7 +371,10 @@ pub(super) fn collect(story: &[u8], seed: u32, commands: &[String]) -> Result<Tr
         if let Some(cmd) = command {
             vm.handle_input(cmd.clone());
         }
-        let mut events = Turn::default();
+        let mut events = Turn {
+            lifted: std::mem::take(&mut lifted),
+            ..Turn::default()
+        };
         let mut count = 0;
         let stop = vm.run_observed(
             |cpu| {
@@ -363,6 +417,7 @@ pub(super) fn collect(story: &[u8], seed: u32, commands: &[String]) -> Result<Tr
                     .insert(turn);
             }
         }
+        lifted = std::mem::take(&mut events.lifted);
         let after = &vm.debug_memory()[..dynamic];
         let globals = (0..240)
             .filter_map(|slot| {
@@ -504,6 +559,7 @@ mod tests {
         let commands = ["north", "north", "up", "down", "west", "east"].map(String::from);
         let checks = collect(&story, 1, &commands)?.report["checks"].clone();
         assert_eq!(checks["computed_stack"], json!({}));
+        assert!(checks["paths"].as_u64().unwrap() > 1000);
         assert_eq!(checks["mismatches"], json!([]));
         Ok(())
     }
