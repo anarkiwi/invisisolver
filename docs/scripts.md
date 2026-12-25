@@ -48,11 +48,15 @@ fight("troll");
 | `walk(place)`, `walk(place, [avoid, ...])` | walks the shortest way over the exits in the [map](dependencies.md#world) that doors and flags allow now. An object stands for the room that holds it. It replans if something moves the player and skips an exit that did not lead anywhere |
 | `at(room, [step, ...])` | runs commands or closures, walking back to the room before each one |
 | `fetch(object)`, `fetch(object, word)` | goes to an object and takes it until the player carries it |
+| `fetch_all([[object, word], ...])` | fetches each object |
 | `bring(object, word, room)` | fetches an object and drops it in a room |
-| `wait_until(condition)` | waits until the condition holds |
+| `hand_over([[object, word], ...], room, phrase)` | goes to a room and types a command for each object the player carries. The closure `phrase` makes the command from the word |
+| `wait_until(condition)`, `wait_until(condition, step)` | waits, or takes the step again, until the condition holds |
+| `wait_until(condition, step, prompt)` | the same in a story that asks whether to go on. At the goal `prompt`, such as `prompt=6ba2`, it says yes until the condition holds and then no |
+| `answer_yes(prompt)` | from now on, says yes wherever the story waits at the goal `prompt`. `off("answer")` ends it |
 | `must(step, condition)` | takes a step and fails unless the condition then holds, which catches a refused command where it happens |
 
-`cmds`, `act`, `must`, `at`, `fetch`, `bring`, `wait_until`, `would` and `choose` are themselves written in Rhai, in [`src/prelude.rhai`](../src/prelude.rhai).
+A step is a list of commands separated by semicolons, or a closure. `act(step)` takes one. The functions that take steps are written in Rhai, in [`src/prelude.rhai`](../src/prelude.rhai). A script that defines a function with the same name and number of parameters replaces them.
 
 ## Predictions
 
@@ -60,17 +64,18 @@ A prediction runs on a copy of the game, with its random numbers, so it tells ex
 
 | Function | Effect |
 | --- | --- |
-| `predict(closure)` | runs the closure, returns its value and puts the game back. Returns `()` if the game cannot go on. Script variables keep changes the closure makes |
+| `predict(closure)` | runs the closure, returns its value and puts the game back, with the handlers, `lose`, `avoid` and `player`. Returns `()` if the game cannot go on. Script variables keep changes the closure makes |
 | `would(step, condition)` | whether the condition would hold after a command list or closure |
 | `choose([step, ...], condition)` | takes the first step after which the condition holds. Returns false if there is none |
+| `when_lucky(step, condition, pass)` | takes the step once the condition would hold after it. Until then takes the step `pass`, which has to draw a random number or change the state |
+| `when_lucky(step, condition, pass, prepare)` | the same, with a step that prepares each try |
 | `avoid(condition, [command, ...])` | from now on, checks each command before typing it. While it would lead to the condition, types the first of the listed commands that does not |
 
 A turn can be lost whatever the player types, because every command draws the same random number. Then predict further ahead, from where there is still a choice:
 
 ```rust
 let visit = || { cmd("press button"); wait_until(|| peek(50) == 0); };
-while !would(visit, || !ended()) { cmd("look"); }
-visit.call();
+when_lucky(visit, || !ended(), "look");
 ```
 
 ## V4 and V5
@@ -114,7 +119,7 @@ A script that types 3000 commands, or computes for too long without typing one, 
 
 ## Solutions
 
-[tests/scripts](../tests/scripts) has a solution for each V3 story in the [catalog](infocom.md). CI plays each one on a range of seeds and fails if any seed does not win. Run the check with the release solver and the [Python dependencies](stoneburner.md):
+[tests/scripts](../tests/scripts) has a solution for Zork I and for each V3, V4 and V5 story in the [catalog](infocom.md). CI plays each one on a range of seeds and fails if any seed does not win. Run the check with the release solver and the [Python dependencies](stoneburner.md):
 
 ```sh
 tests/fixtures.sh

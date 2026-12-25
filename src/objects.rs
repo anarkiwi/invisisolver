@@ -2,7 +2,7 @@
 use crate::Vm;
 use anyhow::{Context, Result, ensure};
 
-fn word(mem: &[u8], at: usize) -> u16 {
+pub(crate) fn word(mem: &[u8], at: usize) -> u16 {
     u16::from_be_bytes([mem[at], mem[at + 1]])
 }
 

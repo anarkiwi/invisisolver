@@ -1,11 +1,12 @@
 //! Rhai scripts that read typed game state, predict commands and play a game.
+mod walk;
 use crate::{
     Vm,
     goal::{self, Test, View},
-    ir::{Exit, Model},
+    ir::Model,
     objects, syntax,
 };
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use encrusted_heart::{instruction::Opcode, zscii::ZChar};
 use rayon::prelude::*;
 use rhai::{AST, Array, Dynamic, Engine, EvalAltResult, FnPtr, INT, NativeCallContext, Scope};
@@ -13,11 +14,12 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
     cell::RefCell,
-    collections::{BTreeMap, BTreeSet, HashMap, VecDeque},
+    collections::{BTreeMap, BTreeSet, HashMap},
     fs,
     rc::Rc,
     sync::Arc,
 };
+use walk::walk;
 
 const PRELUDE: &str = include_str!("prelude.rhai");
 /// Bounds that end a script which waits for something that cannot happen.
@@ -113,20 +115,26 @@ impl Game {
     }
 }
 
-struct Player {
-    game: Arc<Game>,
-    vm: Vm,
-    tests: HashMap<String, Rc<Test>>,
-    ids: HashMap<String, u16>,
+/// What a script has declared about the turns to come. Predictions put it back.
+#[derive(Clone, Default)]
+struct Rules {
     /// The player's object, which V3 stories name themselves.
     actor: Option<u16>,
-    watch: BTreeSet<usize>,
-    goal: Vec<Rc<Test>>,
     lose: Option<FnPtr>,
     handlers: Vec<(String, FnPtr, FnPtr)>,
     handling: bool,
     /// A condition to keep out of, and commands that pass a turn instead.
     avoid: Option<(FnPtr, Array)>,
+}
+
+struct Player {
+    game: Arc<Game>,
+    vm: Vm,
+    tests: HashMap<String, Rc<Test>>,
+    ids: HashMap<String, u16>,
+    watch: BTreeSet<usize>,
+    goal: Vec<Rc<Test>>,
+    rules: Rules,
     /// Nesting of predictions, which leave no record.
     depth: usize,
     /// The game refused to go on, as opposed to an error in the script.
@@ -147,13 +155,9 @@ impl Player {
             game,
             tests: HashMap::new(),
             ids: HashMap::new(),
-            actor: None,
             watch: BTreeSet::new(),
             goal: vec![],
-            lose: None,
-            handlers: vec![],
-            handling: false,
-            avoid: None,
+            rules: Rules::default(),
             depth: 0,
             stuck: false,
             acts: 0,
@@ -183,6 +187,11 @@ impl Player {
         })
     }
 
+    /// Whether every goal holds after the last command.
+    fn won(&self) -> bool {
+        self.goal.iter().all(|test| self.check(test))
+    }
+
     fn holds(&mut self, atom: &str) -> Result<bool> {
         let test = self.test(atom)?;
         let mut needs = BTreeSet::new();
@@ -209,19 +218,6 @@ impl Player {
         Ok(id)
     }
 
-    /// Find where to walk. A room comes before scenery with the same name.
-    fn spot(&mut self, name: &str) -> Result<u16> {
-        self.id(name).or_else(|error| {
-            let mem = self.vm.debug_memory();
-            let rooms = objects::parent(mem, self.here());
-            let mut found = (1..=self.game.objects).filter(|&id| {
-                rooms != 0 && objects::parent(mem, id) == rooms && self.name(id) == name
-            });
-            let room = found.next().filter(|_| found.next().is_none());
-            room.ok_or(error)
-        })
-    }
-
     fn name(&self, id: u16) -> String {
         match id {
             0 => String::new(),
@@ -234,7 +230,8 @@ impl Player {
             let slot = self.game.map.as_ref()?.model.player?;
             Some(goal::global(self.vm.debug_memory(), slot) as u16)
         };
-        self.actor
+        self.rules
+            .actor
             .or_else(recovered)
             .context("declare the player's object with player")
     }
@@ -344,64 +341,8 @@ impl Player {
         let mem = self.vm.debug_memory();
         match self.game.map {
             Some(_) => goal::global(mem, 0) as u16,
-            None => self.actor.map_or(0, |id| objects::room(mem, id)),
+            None => self.rules.actor.map_or(0, |id| objects::room(mem, id)),
         }
-    }
-
-    /// The first exit of a shortest walk whose doors and flags allow passage now.
-    fn next(
-        &self,
-        model: &Model,
-        to: u16,
-        avoid: &BTreeSet<u16>,
-        blocked: &BTreeSet<(u16, String)>,
-    ) -> Option<String> {
-        let mem = self.vm.debug_memory();
-        let usable = |e: &&Exit| {
-            !blocked.contains(&(e.room.into(), e.word.clone()))
-                && e.global.is_none_or(|slot| goal::global(mem, slot) != 0)
-                && e.door.is_none_or(|id| match model.open[..] {
-                    [mask] => objects::flag(mem, id.into(), mask.leading_zeros() as u8),
-                    _ => true,
-                })
-        };
-        // Exits computed by a routine only help when the fixed ones do not connect.
-        [1, usize::MAX].into_iter().find_map(|limit| {
-            let mut first = BTreeMap::from([(self.here(), None)]);
-            let mut queue = VecDeque::from([self.here()]);
-            while let Some(room) = queue.pop_front() {
-                if room == to {
-                    return first[&room].map(str::to_owned);
-                }
-                let exits = model.exits.iter().filter(|e| u16::from(e.room) == room);
-                for e in exits.filter(usable).filter(|e| !e.computed || limit > 1) {
-                    for dest in e.to.iter().map(|&id| id.into()) {
-                        if avoid.contains(&dest) {
-                            continue;
-                        }
-                        if !first.contains_key(&dest) {
-                            first.insert(dest, first[&room].or(Some(e.word.as_str())));
-                            queue.push_back(dest);
-                        }
-                    }
-                }
-            }
-            None
-        })
-    }
-
-    /// The room that holds an object now, or the room itself.
-    fn place(&self, id: u16) -> Result<u16> {
-        let mem = self.vm.debug_memory();
-        let found = match &self.game.map {
-            Some(map) => std::iter::successors(Some(id), |&id| {
-                Some(objects::parent(mem, id)).filter(|&p| p != 0)
-            })
-            .take(self.game.objects.into())
-            .find(|id| map.rooms.contains(id)),
-            None => Some(objects::room(mem, id)).filter(|&r| r != 0),
-        };
-        found.with_context(|| format!("{} is nowhere", self.vm.get_object_name(id)))
     }
 }
 
@@ -415,20 +356,18 @@ fn halt<T>(player: &Shared, result: Result<T>) -> Outcome<T> {
 
 /// Run script code on a copy of the game. No borrow is held while script code runs.
 fn predict(player: &Shared, run: impl FnOnce() -> Outcome<Dynamic>) -> Outcome<Dynamic> {
-    let (state, text, visited, handlers, lose, avoid, handling, goals) = {
+    let (state, text, visited, rules, goals) = {
         let mut now = player.borrow_mut();
         if now.ended {
             return Ok(Dynamic::UNIT);
         }
         now.depth += 1;
+        now.stuck = false;
         (
             now.vm.prompt(),
             now.text.clone(),
             now.visited.clone(),
-            now.handlers.clone(),
-            now.lose.clone(),
-            now.avoid.clone(),
-            now.handling,
+            now.rules.clone(),
             now.goal.len(),
         )
     };
@@ -436,7 +375,7 @@ fn predict(player: &Shared, run: impl FnOnce() -> Outcome<Dynamic>) -> Outcome<D
     let mut now = player.borrow_mut();
     now.vm.resume_prompt(&state);
     (now.text, now.visited, now.ended) = (text, visited, false);
-    (now.handlers, now.lose, now.avoid, now.handling) = (handlers, lose, avoid, handling);
+    now.rules = rules;
     now.goal.truncate(goals);
     now.depth -= 1;
     // Running out of predictions ends the script instead.
@@ -467,6 +406,7 @@ fn leads(
 fn turn(player: &Shared, context: &NativeCallContext, input: &Input) -> Outcome<()> {
     let avoid = player
         .borrow()
+        .rules
         .avoid
         .clone()
         .filter(|_| !player.borrow().ended);
@@ -497,119 +437,25 @@ fn settle(player: &Shared, context: &NativeCallContext, input: &Input) -> Outcom
     let result = player.borrow_mut().advance(Some(input));
     halt(player, result)?;
     player.borrow_mut().acts += 1;
-    let lose = player.borrow().lose.clone();
+    let lose = player.borrow().rules.lose.clone();
     if let Some(lose) = lose
         && lose.call_within_context::<bool>(context, ())?
     {
-        return halt(player, Err(anyhow::anyhow!("lost")));
+        return halt(player, Err(anyhow!("lost")));
     }
-    if player.borrow().handling {
+    if player.borrow().rules.handling {
         return Ok(());
     }
-    player.borrow_mut().handling = true;
-    let handlers = player.borrow().handlers.clone();
+    player.borrow_mut().rules.handling = true;
+    let handlers = player.borrow().rules.handlers.clone();
     let result = handlers.iter().try_for_each(|(_, when, body)| {
         if !player.borrow().ended && when.call_within_context::<bool>(context, ())? {
             let _ = body.call_within_context::<Dynamic>(context, ())?;
         }
         Ok(())
     });
-    player.borrow_mut().handling = false;
+    player.borrow_mut().rules.handling = false;
     result
-}
-
-/// Find a walk by trying every direction on copies of the game. It holds as long as nothing
-/// else is typed on the way.
-fn explore(
-    player: &Shared,
-    context: &NativeCallContext,
-    to: u16,
-    avoid: &BTreeSet<u16>,
-) -> Outcome<Option<Vec<String>>> {
-    let (game, lose) = {
-        let now = player.borrow();
-        (now.game.clone(), now.lose.clone())
-    };
-    let mut seen = avoid.clone();
-    seen.insert(player.borrow().here());
-    let mut queue = VecDeque::from([(player.borrow().vm.prompt(), Vec::new())]);
-    let mut found = None;
-    let _ = predict(player, || {
-        while let Some((state, path)) = queue.pop_front() {
-            for word in &game.directions {
-                let mut now = player.borrow_mut();
-                now.vm.resume_prompt(&state);
-                now.ended = false;
-                let refused = now.advance(Some(&Input::Line(word.clone()))).is_err();
-                if refused && now.steps > PREDICTIONS {
-                    return raise(Err(anyhow::anyhow!("found no walk in {PREDICTIONS} moves")));
-                }
-                let room = now.here();
-                if refused || now.ended || now.asks_key() || seen.contains(&room) {
-                    continue;
-                }
-                let state = now.vm.prompt();
-                drop(now);
-                if let Some(lose) = &lose
-                    && lose.call_within_context::<bool>(context, ())?
-                {
-                    continue;
-                }
-                seen.insert(room);
-                let path: Vec<_> = path.iter().chain([word]).cloned().collect();
-                if room == to {
-                    found = Some(path);
-                    return Ok(Dynamic::UNIT);
-                }
-                queue.push_back((state, path));
-            }
-        }
-        Ok(Dynamic::UNIT)
-    })?;
-    Ok(found)
-}
-
-fn walk(player: &Shared, context: &NativeCallContext, to: &str, avoid: &Array) -> Outcome<()> {
-    let target = raise(player.borrow_mut().spot(to))?;
-    let avoid = avoid
-        .iter()
-        .map(|name| raise(player.borrow_mut().spot(&name.to_string())))
-        .collect::<Outcome<BTreeSet<_>>>()?;
-    raise(player.borrow().actor())?;
-    let mut blocked = BTreeSet::new();
-    let mut plan = VecDeque::new();
-    loop {
-        let to = player.borrow().place(target);
-        let to = halt(player, to)?;
-        let (room, acts) = (player.borrow().here(), player.borrow().acts);
-        if room == to {
-            return Ok(());
-        }
-        let game = player.borrow().game.clone();
-        let word = if let Some(map) = &game.map {
-            player.borrow().next(&map.model, to, &avoid, &blocked)
-        } else {
-            if plan.is_empty() {
-                plan = explore(player, context, to, &avoid)?
-                    .unwrap_or_default()
-                    .into();
-            }
-            plan.pop_front()
-        };
-        let word = word.with_context(|| {
-            let now = player.borrow();
-            format!("no open way from {} to {}", now.name(room), now.name(to))
-        });
-        let word = halt(player, word)?;
-        turn(player, context, &Input::Line(word.clone()))?;
-        let now = player.borrow();
-        if now.acts > acts + 1 {
-            blocked.clear();
-            plan.clear();
-        } else if now.here() == room {
-            blocked.insert((room, word));
-        }
-    }
 }
 
 /// The language a script sees: Rhai plus typed state and commands, without files, modules or eval.
@@ -636,7 +482,7 @@ fn engine(player: &Shared) -> Engine {
         |p, sha: &str| if sha == crate::hex(Sha256::digest(&p.game.story)) {
             Ok(())
         } else {
-            Err(anyhow::anyhow!("script is for another story"))
+            Err(anyhow!("script is for another story"))
         }
     );
     host!("win", |p, atom: &str| p
@@ -646,7 +492,7 @@ fn engine(player: &Shared) -> Engine {
     host!("holds", |p, atom: &str| p.holds(atom));
     host!("player", |p, object: &str| p
         .id(object)
-        .map(|id| p.actor = Some(id)));
+        .map(|id| p.rules.actor = Some(id)));
     host!("carry", |p, object: &str| p
         .actor()
         .and_then(|actor| p.within(object, actor)));
@@ -695,62 +541,62 @@ fn engine(player: &Shared) -> Engine {
                 .with_context(|| format!("{object} has no numeric property {number}"))
         }));
     host!("clock", |p| p.clock());
-    host!("asks_key", |p| Ok::<_, anyhow::Error>(p.asks_key()));
-    host!("ended", |p| Ok::<_, anyhow::Error>(p.ended));
+    host!("asks_key", |p| anyhow::Ok(p.asks_key()));
+    host!("ended", |p| anyhow::Ok(p.ended));
     host!("lose", |p, when: FnPtr| {
-        p.lose = Some(when);
-        Ok::<_, anyhow::Error>(())
+        p.rules.lose = Some(when);
+        anyhow::Ok(())
     });
     host!("on", |p, name: &str, when: FnPtr, body: FnPtr| {
-        p.handlers.retain(|h| h.0 != name);
-        p.handlers.push((name.to_owned(), when, body));
-        Ok::<_, anyhow::Error>(())
+        p.rules.handlers.retain(|h| h.0 != name);
+        p.rules.handlers.push((name.to_owned(), when, body));
+        anyhow::Ok(())
     });
     host!("off", |p, name: &str| {
-        p.handlers.retain(|h| h.0 != name);
-        Ok::<_, anyhow::Error>(())
+        p.rules.handlers.retain(|h| h.0 != name);
+        anyhow::Ok(())
     });
     host!("avoid", |p, condition: FnPtr, options: Array| {
-        p.avoid = Some((condition, options));
-        Ok::<_, anyhow::Error>(())
+        p.rules.avoid = Some((condition, options));
+        anyhow::Ok(())
     });
-    host!("won", |p| Ok::<_, anyhow::Error>(
-        p.goal.iter().all(|test| p.check(test))
+    host!("won", |p| anyhow::Ok(p.won()));
+    // These call back into the script, so they borrow the player only while no script code runs.
+    macro_rules! act {
+        ($name:literal, |$p:ident, $context:ident $(, $arg:ident: $kind:ty)*| $body:expr) => {{
+            let shared = player.clone();
+            engine.register_fn($name, move |$context: NativeCallContext $(, $arg: $kind)*| {
+                let $p = &shared;
+                $body
+            });
+        }};
+    }
+    act!("predict", |p, context, body: FnPtr| predict(p, || {
+        body.call_within_context::<Dynamic>(&context, ())
+    }));
+    act!("cmd", |p, context, text: &str| turn(
+        p,
+        &context,
+        &Input::Line(text.to_owned())
     ));
-    let shared = player.clone();
-    engine.register_fn("predict", move |context: NativeCallContext, body: FnPtr| {
-        predict(&shared, || {
-            body.call_within_context::<Dynamic>(&context, ())
-        })
-    });
-    let shared = player.clone();
-    engine.register_fn("cmd", move |context: NativeCallContext, text: &str| {
-        turn(&shared, &context, &Input::Line(text.to_owned()))
-    });
-    let shared = player.clone();
-    engine.register_fn("cmd", move |context: NativeCallContext, list: Array| {
-        list.iter()
-            .try_for_each(|text| turn(&shared, &context, &Input::Line(text.to_string())))
-    });
-    let shared = player.clone();
-    engine.register_fn("key", move |context: NativeCallContext, name: &str| {
-        turn(&shared, &context, &raise(Input::key(name))?)
-    });
-    let shared = player.clone();
-    engine.register_fn("tick", move |context: NativeCallContext| {
-        turn(&shared, &context, &Input::Tick)
-    });
-    let shared = player.clone();
-    engine.register_fn("walk", move |context: NativeCallContext, to: &str| {
-        walk(&shared, &context, to, &Array::new())
-    });
-    let shared = player.clone();
-    engine.register_fn(
-        "walk",
-        move |context: NativeCallContext, to: &str, avoid: Array| {
-            walk(&shared, &context, to, &avoid)
-        },
-    );
+    act!("cmd", |p, context, list: Array| list.iter().try_for_each(
+        |text| turn(p, &context, &Input::Line(text.to_string()))
+    ));
+    act!("key", |p, context, name: &str| turn(
+        p,
+        &context,
+        &raise(Input::key(name))?
+    ));
+    act!("tick", |p, context| turn(p, &context, &Input::Tick));
+    act!("walk", |p, context, to: &str| walk(
+        p,
+        &context,
+        to,
+        &Array::new()
+    ));
+    act!("walk", |p, context, to: &str, avoid: Array| walk(
+        p, &context, to, &avoid
+    ));
     engine
 }
 
@@ -769,7 +615,7 @@ fn play(game: &Arc<Game>, source: &str, seed: u32, trace: bool) -> (bool, Value)
         Ok(()) if player.goal.is_empty() => Some("the script never called win".to_owned()),
         Ok(()) => None,
     };
-    let passed = error.is_none() && player.goal.iter().all(|test| player.check(test));
+    let passed = error.is_none() && player.won();
     let mut row = json!({
         "seed": seed,
         "passed": passed,
@@ -884,7 +730,11 @@ mod tests {
         let plain = check(&game, &format!("{plan}{moves}"));
         assert_eq!(check(&game, &format!("{plan}{look}{moves}")), plain);
         assert_eq!(plain["commands"], 2);
-        let thrown = error(&game, r#"predict(|| { throw "mistake" });"#);
+        let caught = r#"try { walk("Living Room"); } catch {}"#;
+        let thrown = error(
+            &game,
+            &format!(r#"{caught} predict(|| {{ throw "mistake" }});"#),
+        );
         assert!(thrown.contains("mistake"), "{thrown}");
     }
 
@@ -957,6 +807,38 @@ mod tests {
 
     #[test]
     #[ignore = "requires fixtures"]
+    fn helpers_wait_and_carry() {
+        let row = check(
+            &load("zork1"),
+            r#"
+            win("in=sword:Kitchen");
+            win("in=brass lantern:Kitchen");
+            wait_until(|| peek(2) == 3, "look");
+            let quitting = "prompt=98e0";
+            let leaves = predict(|| { wait_until(|| ended(), "quit", quitting); ended() });
+            if leaves != true { throw "never said yes"; }
+            cmd("quit");
+            wait_until(|| true, "look", quitting);
+            let answered = predict(|| { answer_yes(quitting); cmd("quit"); ended() });
+            if answered != true { throw "nobody answered"; }
+            when_lucky("n", || peek(2) >= 7, "examine house", "look");
+            if room() != "North of House" { throw room(); }
+            walk("Behind House");
+            cmd("open window");
+            let items = [["sword", "sword"], ["brass lantern", "lamp"]];
+            fetch_all(items);
+            let phrase = |word| `drop ${word}`;
+            hand_over(items + [["leaflet", "leaflet"]], "Kitchen", phrase);
+        "#,
+        );
+        let turns = row["turns"].as_array().unwrap();
+        let count = |text: &str| turns.iter().filter(|t| t["command"] == text).count();
+        assert_eq!((count("look"), count("examine house")), (5, 1));
+        assert_eq!((count("no"), count("drop leaflet")), (1, 0));
+    }
+
+    #[test]
+    #[ignore = "requires fixtures"]
     fn walks_are_found_without_a_map() {
         let mut game = Game::read(&fs::read("target/zork1.z3").unwrap()).unwrap();
         game.map = None;
@@ -969,6 +851,7 @@ mod tests {
             walk("Behind House", ["North of House"]);
             if predict(|| walk("Kitchen")) != () { throw "walked through a window"; }
             cmd("open window");
+            predict(|| player("brown sack"));
             walk("Living Room");
             walk("brown sack");
         "#,

@@ -115,8 +115,8 @@ pub(crate) struct View<'a> {
 }
 
 pub(crate) fn global(mem: &[u8], slot: u8) -> i16 {
-    let at = usize::from(u16::from_be_bytes([mem[12], mem[13]])) + 2 * usize::from(slot);
-    i16::from_be_bytes([mem[at], mem[at + 1]])
+    let table = usize::from(objects::word(mem, 12));
+    objects::word(mem, table + 2 * usize::from(slot)) as i16
 }
 
 /// Whether the status line shows the time.
