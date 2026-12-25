@@ -99,6 +99,8 @@ fn wanted(item, word, adventurer) {
         walk(item);
     }
     cmd("get " + word);
+    // Sleep restores the strength to carry it.
+    if !carry(item) && peek(19) >= 0 { cmd("sleep"); }
 }
 while !(carry("#6") && carry("badly worn pencil")) {
     wanted("badly worn pencil", "pencil", "#44");

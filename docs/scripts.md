@@ -104,8 +104,9 @@ fixturecache fetch tests/infocom.toml
 RAYON_NUM_THREADS=1 pytest -n auto --dist=worksteal tools/test_scripts.py
 ```
 
-Three goals need explaining:
+Some goals need explaining:
 
 - Hypochondriac is unfinished and has no winning ending. Its script collects every point that can be scored and plays to the last scripted event.
+- Mini-Zork II release 2 cannot be won. A bug keeps the balloon's receptacle shut, which puts three of the ten treasures the ending needs out of reach. Its script pays the other seven and plays to that refusal.
 - The sampler holds four excerpts. Its script completes all of them with full scores.
 - Moonmist has four variations. CI plays all of them from one script.

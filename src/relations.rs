@@ -23,33 +23,15 @@ pub struct Relations {
 
 /// Find the object with a name, or with the number after #.
 pub(crate) fn resolve(name: &str, story: &[u8], vm: &Vm, robots: bool) -> Result<u8> {
-    let count = (World::read(story)?.objects.len() / 9) as u8;
-    let name = name.trim();
-    ensure!(!name.is_empty(), "missing object name");
-    if let Some(id) = name.strip_prefix('#') {
-        let id = id.parse().context("expected an object number")?;
-        ensure!((1..=count).contains(&id), "unknown object {name}");
-        return Ok(id);
+    if !robots || name.starts_with('#') {
+        return Ok(crate::objects::resolve(name, vm)?.try_into()?);
     }
-    let mut ids = (1..=count).filter(|&id| {
-        if robots {
-            actors::matches(story, vm, id, name)
-        } else {
-            vm.get_object_name(id.into()).eq_ignore_ascii_case(name)
-        }
-    });
+    let count = (World::read(story)?.objects.len() / 9) as u8;
+    let mut ids = (1..=count).filter(|&id| actors::matches(story, vm, id, name.trim()));
     let id = ids
         .next()
         .with_context(|| format!("unknown object {name}"))?;
-    if ids.next().is_none() {
-        return Ok(id);
-    }
-    ensure!(!robots, "ambiguous object {name}");
-    let mut exact = (1..=count).filter(|&id| vm.get_object_name(id.into()) == name);
-    let id = exact
-        .next()
-        .with_context(|| format!("ambiguous object {name}"))?;
-    ensure!(exact.next().is_none(), "ambiguous object {name}");
+    ensure!(ids.next().is_none(), "ambiguous object {name}");
     Ok(id)
 }
 

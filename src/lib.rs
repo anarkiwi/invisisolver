@@ -13,6 +13,7 @@ mod index;
 mod ir;
 mod lift;
 mod novelty;
+mod objects;
 mod oracle;
 mod policy;
 pub mod probe;

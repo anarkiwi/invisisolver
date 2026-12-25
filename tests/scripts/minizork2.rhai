@@ -1,10 +1,17 @@
 // Mini-Zork II
 //
+// Release 2 cannot be won. The balloon's fire needs an open receptacle, but the bag's handler (b8d1)
+// also answers for the receptacle and refuses to open it. The crown, stamp and zorkmid lie beyond
+// the balloon, and without them the demon's fee of ten treasures cannot be paid. The goal is as far
+// as it goes: every other treasure paid, and the refusal.
+//
 // Once the demon stands in his pentagram the Wizard casts no more spells, so most treasures
 // come after him. Earlier stages that a spell would ruin start only when none will come.
 
 story("29fb04d8c2cc76ff43a137258c691a59b6e9c01cf593e5f0818d24222c79eeae");
-win("pc=995b");
+// Global 134 counts the treasures paid.
+win("global:134=7");
+win("pc=b917");
 // Global 92 counts deaths, and each costs ten points.
 lose(|| peek(92) > 0);
 
@@ -155,10 +162,7 @@ pay([["golden dragon statuette", "statuette"], ["pearl necklace", "necklace"], [
 
 pay([portrait, ["stack of zorkmid bills", "bills"], ["ruby", "ruby"]]);
 
-// The crown, stamp and zorkmid lie beyond the balloon, whose fire needs an open receptacle. In
-// release 2 the bag's handler (b8d1) also answers for the receptacle and refuses to open it.
 fetch("newspaper");
 fetch("matchbook");
 walk("Volcano Bottom");
 cmds("get in basket; open receptacle");
-if !opened("receptacle") { throw "the receptacle cannot be opened"; }

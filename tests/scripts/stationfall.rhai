@@ -258,6 +258,8 @@ for item in ["jammer", "fusor-beam zapgun", "reflective foil"] {
     fetch(item, words[item]);
     kept.push(item);
 }
+// The welder may have knocked the jammer away before its frequency was set.
+if peek(83) != 710 { cmd("set jammer to 710"); }
 walk("Dome");
 cmds("unlock bin; open bin; get all; open grating; enter air shaft");
 cmds("d; d; d; d; d; d; d; open grating; turn on jammer; turn off jammer; u");

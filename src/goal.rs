@@ -1,8 +1,5 @@
 //! Declared goals, the replay that judges commands against them, and their use in search.
-use crate::{
-    Goal, Outcome, State, Vm, advance,
-    relations::{Attribute, Relations},
-};
+use crate::{Goal, Outcome, State, Vm, advance, objects, relations::Relations};
 use anyhow::{Context, Result, bail, ensure};
 use encrusted_heart::zmachine::Step;
 use serde::Deserialize;
@@ -84,14 +81,14 @@ impl Compare {
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Leaf {
-    Parent(u8, u8),
-    Flag(Attribute),
+    Parent(u16, u16),
+    Flag(u16, u8, bool),
     Global(u8, Compare, i16),
-    Property(u8, u8, Compare, i16),
+    Property(u16, u8, Compare, i16),
     /// An object directly inside whatever a global holds.
-    Within(u8, u8),
+    Within(u16, u8),
     /// The acting object directly inside another.
-    Actor(u8, u8),
+    Actor(u8, u16),
     Clock(Compare, i16),
     Prompt(usize),
     Room(String),
@@ -122,15 +119,9 @@ pub(crate) fn global(mem: &[u8], slot: u8) -> i16 {
     i16::from_be_bytes([mem[at], mem[at + 1]])
 }
 
-/// A property of an object now, as a signed word.
-pub(crate) fn property(mem: &[u8], id: u8, number: u8) -> Option<i16> {
-    crate::grammar::properties(mem, crate::entry(mem, id))
-        .find(|&(n, _)| n == number)
-        .and_then(|(_, data)| match *data {
-            [byte] => Some(byte.into()),
-            [high, low] => Some(i16::from_be_bytes([high, low])),
-            _ => None,
-        })
+/// Whether the status line shows the time.
+pub(crate) fn timed(story: &[u8]) -> bool {
+    story[0] == 3 && story[1] & 2 != 0
 }
 
 /// Minutes since midnight in stories whose status line shows the time.
@@ -144,7 +135,7 @@ fn modeled(part: &str, story: &[u8], vm: &Vm) -> Result<Leaf> {
         .strip_suffix(')')
         .and_then(|p| p.split_once('('))
         .with_context(|| format!("unknown state {part:?}"))?;
-    let id = crate::relations::resolve(name, story, vm, false)?;
+    let id = objects::resolve(name, vm)?;
     if kind == "here" {
         return Ok(Leaf::Within(id, 0));
     }
@@ -156,7 +147,7 @@ fn modeled(part: &str, story: &[u8], vm: &Vm) -> Result<Leaf> {
                 masks.len()
             )
         };
-        Ok(Leaf::Flag(Attribute { id, mask, set }))
+        Ok(Leaf::Flag(id, mask.leading_zeros() as u8, set))
     };
     let actor = model.player.context("no player object");
     match kind {
@@ -174,20 +165,17 @@ impl Leaf {
     fn holds(&self, view: &View) -> bool {
         let mem = view.vm.debug_memory();
         match self {
-            Self::Parent(child, dest) => crate::parent(mem, *child) == *dest,
-            Self::Flag(attribute) => attribute.holds(mem),
+            Self::Parent(child, dest) => objects::parent(mem, *child) == *dest,
+            Self::Flag(id, bit, set) => objects::flag(mem, *id, *bit) == *set,
             Self::Global(slot, op, n) => op.holds(global(mem, *slot), *n),
             Self::Property(id, number, op, n) => {
-                property(mem, *id, *number).is_some_and(|value| op.holds(value, *n))
+                objects::property(mem, *id, *number).is_some_and(|value| op.holds(value, *n))
             }
             Self::Within(child, slot) => {
-                let holder = global(mem, *slot);
-                holder != 0 && i16::from(crate::parent(mem, *child)) == holder
+                let holder = global(mem, *slot) as u16;
+                holder != 0 && objects::parent(mem, *child) == holder
             }
-            Self::Actor(slot, dest) => {
-                let actor = u8::try_from(global(mem, *slot)).unwrap_or(0);
-                actor != 0 && crate::parent(mem, actor) == *dest
-            }
+            Self::Actor(slot, dest) => objects::parent(mem, global(mem, *slot) as u16) == *dest,
             Self::Clock(op, minutes) => op.holds(clock(mem), *minutes),
             Self::Prompt(pc) => !view.ended && view.vm.debug_pc() == *pc,
             Self::Room(name) => !view.ended && view.vm.get_current_room().1 == *name,
@@ -202,12 +190,14 @@ impl Leaf {
         let mem = view.vm.debug_memory();
         match self {
             Self::Parent(child, _) | Self::Within(child, _) => {
-                Some(match crate::parent(mem, *child) {
+                Some(match objects::parent(mem, *child) {
                     0 => "nowhere".into(),
-                    p => view.vm.get_object_name(p.into()),
+                    p => view.vm.get_object_name(p),
                 })
             }
-            Self::Property(id, number, ..) => property(mem, *id, *number).map(|v| v.to_string()),
+            Self::Property(id, number, ..) => {
+                objects::property(mem, *id, *number).map(|v| v.to_string())
+            }
             Self::Clock(..) => Some(format!("{}:{:02}", clock(mem) / 60, clock(mem) % 60)),
             Self::Prompt(_) => Some(format!("{:x}", view.vm.debug_pc())),
             Self::Global(slot, ..) => Some(global(mem, *slot).to_string()),
@@ -246,16 +236,16 @@ impl Test {
                 let (object, number) = field
                     .rsplit_once(':')
                     .context("expected property:OBJECT:NUMBER")?;
-                let id = crate::relations::resolve(object, story, vm, false)?;
+                let id = objects::resolve(object, vm)?;
                 let number = number.parse()?;
                 ensure!(
-                    property(vm.debug_memory(), id, number).is_some(),
+                    objects::property(vm.debug_memory(), id, number).is_some(),
                     "{object} has no numeric property {number}"
                 );
                 return leaf(Leaf::Property(id, number, op, value.trim().parse()?));
             }
             if name == "time" {
-                ensure!(story[1] & 2 != 0, "this story shows score, not time");
+                ensure!(timed(story), "this story shows score, not time");
                 let (hour, minute) = value.split_once(':').context("expected HOUR:MINUTE")?;
                 let (hour, minute): (i16, i16) = (hour.trim().parse()?, minute.trim().parse()?);
                 ensure!(
@@ -269,7 +259,10 @@ impl Test {
                 ensure!(slot < 240, "expected a global below 240");
                 slot
             } else {
-                ensure!(story[1] & 2 == 0, "this story shows time, not score");
+                ensure!(
+                    story[0] == 3 && !timed(story),
+                    "this story has no score on its status line"
+                );
                 1 + u8::from(name == "turns")
             };
             return leaf(Leaf::Global(slot, op, value.trim().parse()?));
@@ -283,9 +276,9 @@ impl Test {
             "prompt" => leaf(Leaf::Prompt(usize::from_str_radix(value, 16)?)),
             "pc" => leaf(Leaf::Pc(usize::from_str_radix(value, 16)?)),
             "room" => {
-                let count = crate::World::read(story)?.objects.len() / 9;
+                ensure!(story[0] == 3, "only V3 stories have a status room");
                 ensure!(
-                    (1..=count).any(|id| vm.get_object_name(id as u16) == value),
+                    (1..=objects::count(story)).any(|id| vm.get_object_name(id) == value),
                     "unknown room {value:?}"
                 );
                 leaf(Leaf::Room(value.into()))
@@ -294,15 +287,21 @@ impl Test {
                 let (name, bit) = value
                     .rsplit_once(',')
                     .context("expected OBJECT,ATTRIBUTE")?;
-                let bit: u32 = bit.trim().parse()?;
-                ensure!(bit < 32, "expected an attribute below 32");
-                leaf(Leaf::Flag(Attribute {
-                    id: crate::relations::resolve(name, story, vm, false)
-                        .or_else(|_| crate::relations::resolve(name, story, vm, true))?,
-                    mask: 1 << (31 - bit),
-                    set: kind == "set",
-                }))
+                let bit: u8 = bit.trim().parse()?;
+                let limit = objects::attributes(story);
+                ensure!(bit < limit, "expected an attribute below {limit}");
+                let id = objects::resolve(name, vm).or_else(|e| {
+                    let robot = crate::relations::resolve(name, story, vm, true);
+                    robot.map(u16::from).map_err(|_| e)
+                })?;
+                leaf(Leaf::Flag(id, bit, kind == "set"))
             }
+            "in" if story[0] > 3 => {
+                let (object, holder) = value.split_once(':').context("expected OBJECT:PARENT")?;
+                let holder = objects::resolve(holder, vm)?;
+                leaf(Leaf::Parent(objects::resolve(object, vm)?, holder))
+            }
+            "state" if story[0] > 3 => bail!("state= needs a V3 story, use in= or set="),
             "in" | "state" => {
                 let mut parts = Vec::new();
                 for part in value.split(';') {
@@ -324,8 +323,12 @@ impl Test {
                             continue;
                         }
                     };
-                    let leaves = (found.targets.iter().map(|&(a, b)| Leaf::Parent(a, b)))
-                        .chain(found.attributes.iter().copied().map(Leaf::Flag));
+                    let leaves =
+                        (found.targets.iter())
+                            .map(|&(a, b)| Leaf::Parent(a.into(), b.into()))
+                            .chain(found.attributes.iter().map(|a| {
+                                Leaf::Flag(a.id.into(), a.mask.leading_zeros() as u8, a.set)
+                            }));
                     parts.extend(leaves.map(|l| Self::Leaf(l, format!("{kind}={part}"))));
                 }
                 Ok(if parts.len() == 1 {
@@ -406,7 +409,7 @@ impl Test {
     /// The containment and state form that guided searches understand, if this is one.
     fn relations(&self) -> Option<String> {
         match self {
-            Self::Leaf(Leaf::Parent(..) | Leaf::Flag(_), label) => label
+            Self::Leaf(Leaf::Parent(..) | Leaf::Flag(..), label) => label
                 .strip_prefix("in=")
                 .or_else(|| label.strip_prefix("state="))
                 .map(String::from),

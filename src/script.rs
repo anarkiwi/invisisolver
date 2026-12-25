@@ -3,7 +3,7 @@ use crate::{
     Vm,
     goal::{self, Test, View},
     ir::{Exit, Model},
-    parent, relations,
+    objects, syntax,
 };
 use anyhow::{Context, Result, bail, ensure};
 use rayon::prelude::*;
@@ -35,23 +35,37 @@ fn raise<T>(result: Result<T>) -> Outcome<T> {
 /// What every seed shares.
 struct Game {
     story: Vec<u8>,
+    objects: u16,
+    /// What the code of a V3 story tells about its map and roles.
+    map: Option<Map>,
+    /// Words for each direction, for stories without a map.
+    directions: Vec<String>,
+}
+
+struct Map {
     model: Arc<Model>,
-    objects: u8,
-    rooms: BTreeSet<u8>,
+    rooms: BTreeSet<u16>,
 }
 
 impl Game {
     fn read(story: &[u8]) -> Result<Self> {
-        let model = Model::of(&goal::boot(story, 1), story)?;
+        let vm = goal::boot(story, 1);
+        let map = if story[0] == 3 {
+            let model = Model::of(&vm, story)?;
+            let exits = model.exits.iter();
+            let rooms = exits.flat_map(|e| e.to.iter().chain([&e.room]).map(|&id| id.into()));
+            Some(Map {
+                rooms: rooms.collect(),
+                model,
+            })
+        } else {
+            None
+        };
         Ok(Self {
             story: story.to_vec(),
-            objects: (crate::World::read(story)?.objects.len() / 9) as u8,
-            rooms: model
-                .exits
-                .iter()
-                .flat_map(|e| e.to.iter().copied().chain([e.room]))
-                .collect(),
-            model,
+            objects: objects::count(story),
+            map,
+            directions: syntax::directions(story, vm.entries()),
         })
     }
 }
@@ -60,7 +74,9 @@ struct Player {
     game: Arc<Game>,
     vm: Vm,
     tests: HashMap<String, Rc<Test>>,
-    ids: HashMap<String, u8>,
+    ids: HashMap<String, u16>,
+    /// The player's object, which V3 stories name themselves.
+    actor: Option<u16>,
     watch: BTreeSet<usize>,
     goal: Vec<Rc<Test>>,
     lose: Option<FnPtr>,
@@ -88,6 +104,7 @@ impl Player {
             game,
             tests: HashMap::new(),
             ids: HashMap::new(),
+            actor: None,
             watch: BTreeSet::new(),
             goal: vec![],
             lose: None,
@@ -140,20 +157,36 @@ impl Player {
         Ok(test)
     }
 
-    fn id(&mut self, name: &str) -> Result<u8> {
+    fn id(&mut self, name: &str) -> Result<u16> {
         if let Some(&id) = self.ids.get(name) {
             return Ok(id);
         }
-        let id = relations::resolve(name, &self.game.story, &self.vm, false)?;
+        let id = objects::resolve(name, &self.vm)?;
         self.ids.insert(name.to_owned(), id);
         Ok(id)
     }
 
-    fn name(&self, id: u8) -> String {
+    fn name(&self, id: u16) -> String {
         match id {
             0 => String::new(),
-            _ => self.vm.get_object_name(id.into()),
+            _ => self.vm.get_object_name(id),
         }
+    }
+
+    fn actor(&self) -> Result<u16> {
+        let recovered = || {
+            let slot = self.game.map.as_ref()?.model.player?;
+            Some(goal::global(self.vm.debug_memory(), slot) as u16)
+        };
+        self.actor
+            .or_else(recovered)
+            .context("declare the player's object with player")
+    }
+
+    /// Whether an object is directly inside another.
+    fn within(&mut self, object: &str, holder: u16) -> Result<bool> {
+        let id = self.id(object)?;
+        Ok(holder != 0 && objects::parent(self.vm.debug_memory(), id) == holder)
     }
 
     fn global(&self, slot: INT) -> Result<INT> {
@@ -163,10 +196,7 @@ impl Player {
 
     /// Minutes since midnight.
     fn clock(&self) -> Result<INT> {
-        ensure!(
-            self.game.story[1] & 2 != 0,
-            "this story shows score, not time"
-        );
+        ensure!(goal::timed(&self.game.story), "this story shows no time");
         Ok(60 * self.global(1)? + self.global(2)?)
     }
 
@@ -196,18 +226,12 @@ impl Player {
         let after = self.vm.debug_memory();
         let (mut moved, mut flags) = (Vec::new(), Vec::new());
         for id in 1..=self.game.objects {
-            let (old, new) = (parent(&before, id), parent(after, id));
+            let (old, new) = (objects::parent(&before, id), objects::parent(after, id));
             if old != new {
                 moved.push(json!([self.name(id), self.name(old), self.name(new)]));
             }
-            let at = crate::entry(after, id);
-            let bits = |mem: &[u8]| u32::from_be_bytes(mem[at..at + 4].try_into().unwrap());
-            let (old, new) = (bits(&before), bits(after));
-            flags.extend(
-                (0..32)
-                    .filter(|bit| (old ^ new) << bit >> 31 != 0)
-                    .map(|bit| json!([self.name(id), bit, new << bit >> 31])),
-            );
+            let changes = objects::flipped(&before, after, id);
+            flags.extend(changes.map(|(bit, set)| json!([self.name(id), bit, u8::from(set)])));
         }
         let globals: BTreeMap<_, _> = (0..240u8)
             .map(|slot| {
@@ -220,7 +244,7 @@ impl Player {
             .collect();
         self.turns.push(json!({
             "command": command,
-            "room": (!self.ended).then(|| self.vm.get_current_room().1),
+            "room": (!self.ended).then(|| self.name(self.here())),
             "moved": moved,
             "flags": flags,
             "globals": globals,
@@ -232,29 +256,30 @@ impl Player {
         Ok(())
     }
 
-    fn here(&self) -> u8 {
-        goal::global(self.vm.debug_memory(), 0) as u8
+    /// The current room, or 0 while the player's object is not known.
+    fn here(&self) -> u16 {
+        let mem = self.vm.debug_memory();
+        match self.game.map {
+            Some(_) => goal::global(mem, 0) as u16,
+            None => self.actor.map_or(0, |id| objects::room(mem, id)),
+        }
     }
 
     /// The first exit of a shortest walk whose doors and flags allow passage now.
     fn next(
         &self,
-        to: u8,
-        avoid: &BTreeSet<u8>,
-        blocked: &BTreeSet<(u8, String)>,
+        model: &Model,
+        to: u16,
+        avoid: &BTreeSet<u16>,
+        blocked: &BTreeSet<(u16, String)>,
     ) -> Option<String> {
         let mem = self.vm.debug_memory();
         let usable = |e: &&Exit| {
-            !blocked.contains(&(e.room, e.word.clone()))
+            !blocked.contains(&(e.room.into(), e.word.clone()))
                 && e.global.is_none_or(|slot| goal::global(mem, slot) != 0)
-                && e.door.is_none_or(|id| {
-                    self.game.model.open.len() != 1
-                        || relations::Attribute {
-                            id,
-                            mask: self.game.model.open[0],
-                            set: true,
-                        }
-                        .holds(mem)
+                && e.door.is_none_or(|id| match model.open[..] {
+                    [mask] => objects::flag(mem, id.into(), mask.leading_zeros() as u8),
+                    _ => true,
                 })
         };
         // Exits computed by a routine only help when the fixed ones do not connect.
@@ -265,9 +290,12 @@ impl Player {
                 if room == to {
                     return first[&room].map(str::to_owned);
                 }
-                let exits = self.game.model.exits.iter().filter(|e| e.room == room);
+                let exits = model.exits.iter().filter(|e| u16::from(e.room) == room);
                 for e in exits.filter(usable).filter(|e| !e.computed || limit > 1) {
-                    for &dest in e.to.iter().filter(|d| !avoid.contains(d)) {
+                    for dest in e.to.iter().map(|&id| id.into()) {
+                        if avoid.contains(&dest) {
+                            continue;
+                        }
                         if !first.contains_key(&dest) {
                             first.insert(dest, first[&room].or(Some(e.word.as_str())));
                             queue.push_back(dest);
@@ -280,29 +308,17 @@ impl Player {
     }
 
     /// The room that holds an object now, or the room itself.
-    fn place(&self, id: u8) -> Result<u8> {
+    fn place(&self, id: u16) -> Result<u16> {
         let mem = self.vm.debug_memory();
-        std::iter::successors(Some(id), |&id| Some(parent(mem, id)).filter(|&p| p != 0))
+        let found = match &self.game.map {
+            Some(map) => std::iter::successors(Some(id), |&id| {
+                Some(objects::parent(mem, id)).filter(|&p| p != 0)
+            })
             .take(self.game.objects.into())
-            .find(|id| self.game.rooms.contains(id))
-            .with_context(|| format!("{} is nowhere", self.vm.get_object_name(id.into())))
-    }
-
-    /// The next exit towards a target, or nothing on arrival.
-    fn toward(
-        &self,
-        target: u8,
-        avoid: &BTreeSet<u8>,
-        blocked: &BTreeSet<(u8, String)>,
-    ) -> Result<Option<String>> {
-        let (room, to) = (self.here(), self.place(target)?);
-        if room == to {
-            return Ok(None);
-        }
-        let word = self.next(to, avoid, blocked).with_context(|| {
-            format!("no open way from {} to {}", self.name(room), self.name(to))
-        })?;
-        Ok(Some(word))
+            .find(|id| map.rooms.contains(id)),
+            None => Some(objects::room(mem, id)).filter(|&r| r != 0),
+        };
+        found.with_context(|| format!("{} is nowhere", self.vm.get_object_name(id)))
     }
 }
 
@@ -419,24 +435,88 @@ fn settle(player: &Shared, context: &NativeCallContext, command: &str) -> Outcom
     result
 }
 
+/// Find a walk by trying every direction on copies of the game. It holds as long as nothing
+/// else is typed on the way.
+fn explore(
+    player: &Shared,
+    context: &NativeCallContext,
+    to: u16,
+    avoid: &BTreeSet<u16>,
+) -> Outcome<Option<Vec<String>>> {
+    let lose = player.borrow().lose.clone();
+    let mut seen = avoid.clone();
+    seen.insert(player.borrow().here());
+    let mut queue = VecDeque::from([(player.borrow().vm.prompt(), Vec::new())]);
+    let mut found = None;
+    let _ = predict(player, || {
+        while let Some((state, path)) = queue.pop_front() {
+            for word in &player.borrow().game.directions.clone() {
+                let mut now = player.borrow_mut();
+                now.vm.resume_prompt(&state);
+                now.ended = false;
+                raise(now.advance(Some(word)))?;
+                let room = now.here();
+                if now.ended || seen.contains(&room) {
+                    continue;
+                }
+                let state = now.vm.prompt();
+                drop(now);
+                if let Some(lose) = &lose
+                    && lose.call_within_context::<bool>(context, ())?
+                {
+                    continue;
+                }
+                seen.insert(room);
+                let path: Vec<_> = path.iter().chain([word]).cloned().collect();
+                if room == to {
+                    found = Some(path);
+                    return Ok(Dynamic::UNIT);
+                }
+                queue.push_back((state, path));
+            }
+        }
+        Ok(Dynamic::UNIT)
+    })?;
+    Ok(found)
+}
+
 fn walk(player: &Shared, context: &NativeCallContext, to: &str, avoid: &Array) -> Outcome<()> {
     let target = raise(player.borrow_mut().id(to))?;
     let avoid = avoid
         .iter()
         .map(|name| raise(player.borrow_mut().id(&name.to_string())))
         .collect::<Outcome<BTreeSet<_>>>()?;
+    raise(player.borrow().actor())?;
     let mut blocked = BTreeSet::new();
+    let mut plan = VecDeque::new();
     loop {
-        let next = player.borrow().toward(target, &avoid, &blocked);
-        let next = halt(player, next)?;
-        let Some(word) = next else {
-            return Ok(());
-        };
+        let to = player.borrow().place(target);
+        let to = halt(player, to)?;
         let (room, acts) = (player.borrow().here(), player.borrow().acts);
+        if room == to {
+            return Ok(());
+        }
+        let game = player.borrow().game.clone();
+        let word = if let Some(map) = &game.map {
+            player.borrow().next(&map.model, to, &avoid, &blocked)
+        } else {
+            if plan.is_empty() {
+                plan = explore(player, context, to, &avoid)?
+                    .unwrap_or_default()
+                    .into();
+            }
+            plan.pop_front()
+        };
+        let word = word.with_context(|| {
+            let now = player.borrow();
+            format!("no open way from {} to {}", now.name(room), now.name(to))
+        });
+        let word = halt(player, word)?;
         turn(player, context, &word)?;
         let now = player.borrow();
         if now.acts > acts + 1 {
             blocked.clear();
+            plan.clear();
         } else if now.here() == room {
             blocked.insert((room, word));
         }
@@ -475,34 +555,51 @@ fn engine(player: &Shared) -> Engine {
         .map(|test| p.goal.push(test)));
     host!("watch", |p, atom: &str| p.watch(atom).map(drop));
     host!("holds", |p, atom: &str| p.holds(atom));
+    host!("player", |p, object: &str| p
+        .id(object)
+        .map(|id| p.actor = Some(id)));
     host!("carry", |p, object: &str| p
-        .holds(&format!("state=carry({object})")));
-    host!("here", |p, object: &str| p
-        .holds(&format!("state=here({object})")));
+        .actor()
+        .and_then(|actor| p.within(object, actor)));
+    host!("here", |p, object: &str| {
+        let room = p.here();
+        p.actor().and_then(|_| p.within(object, room))
+    });
+    host!("flag", |p, object: &str, bit: INT| p.id(object).and_then(
+        |id| {
+            let mem = p.vm.debug_memory();
+            let limit = objects::attributes(mem);
+            ensure!(
+                (0..limit.into()).contains(&bit),
+                "expected an attribute below {limit}"
+            );
+            Ok(objects::flag(mem, id, bit as u8))
+        }
+    ));
     host!("lit", |p, object: &str| p
         .holds(&format!("state=on({object})")));
     host!("opened", |p, object: &str| p
         .holds(&format!("state=open({object})")));
     host!("within", |p, object: &str, holder: &str| p
-        .id(object)
-        .and_then(|object| {
-            let holder = p.id(holder)?;
-            Ok(parent(p.vm.debug_memory(), object) == holder)
-        }));
+        .id(holder)
+        .and_then(|holder| p.within(object, holder)));
     host!("holder", |p, object: &str| p
         .id(object)
-        .map(|id| { p.name(parent(p.vm.debug_memory(), id)) }));
-    host!("room", |p| Ok::<_, anyhow::Error>(p.name(p.here())));
-    host!("in_room", |p, room: &str| if room.starts_with('#') {
-        p.id(room).map(|id| id == p.here())
-    } else {
-        p.holds(&format!("room={room}"))
-    });
+        .map(|id| p.name(objects::parent(p.vm.debug_memory(), id))));
+    host!("room", |p| p.actor().map(|_| p.name(p.here())));
+    host!("in_room", |p, room: &str| p.actor().and_then(|_| {
+        if room.starts_with('#') {
+            return p.id(room).map(|id| id == p.here());
+        }
+        let known = (1..=p.game.objects).any(|id| p.vm.get_object_name(id) == room);
+        ensure!(known, "unknown room {room:?}");
+        Ok(!p.ended && p.name(p.here()) == room)
+    }));
     host!("peek", |p, slot: INT| p.global(slot));
     host!("prop", |p, object: &str, number: INT| p
         .id(object)
         .and_then(|id| {
-            goal::property(p.vm.debug_memory(), id, number.try_into()?)
+            objects::property(p.vm.debug_memory(), id, number.try_into()?)
                 .map(INT::from)
                 .with_context(|| format!("{object} has no numeric property {number}"))
         }));
@@ -769,7 +866,7 @@ mod tests {
             (r#"story("0");"#, "another story"),
             (r#"carry("unicorn horn");"#, "unicorn horn"),
             (r#"holds("pc=1234");"#, "win or watch"),
-            ("clock();", "score, not time"),
+            ("clock();", "shows no time"),
             ("peek(240);", "below 240"),
             (r#"prop("sword", 1);"#, "no numeric property"),
             (r#"walk("Living Room");"#, "no open way"),
