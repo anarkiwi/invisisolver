@@ -45,7 +45,7 @@ fight("troll");
 | --- | --- |
 | `cmd(text)`, `cmd([text, ...])` | types commands |
 | `cmds("a; b; c")` | types commands separated by semicolons |
-| `walk(place)`, `walk(place, [avoid, ...])` | walks the shortest way over the exits in the [map](dependencies.md#world) that doors and flags allow now. An object stands for the room that holds it. It replans if something moves the player and skips an exit that did not lead anywhere |
+| `walk(place)`, `walk(place, [avoid, ...])` | walks the shortest way over the exits in the [map](dependencies.md#world) that doors and flags allow now. An object stands for the room that holds it. It replans if something moves the player and skips an exit that did not lead anywhere. Where an exit leads to another room than the map says, it can go back and forth until the limit on commands. Type the direction there |
 | `at(room, [step, ...])` | runs commands or closures, walking back to the room before each one |
 | `fetch(object)`, `fetch(object, word)` | goes to an object and takes it until the player carries it |
 | `fetch_all([[object, word], ...])` | fetches each object |

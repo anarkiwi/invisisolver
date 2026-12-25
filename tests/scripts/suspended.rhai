@@ -1,8 +1,8 @@
 // Suspended
 //
 // Six robots work at the same time, and a robot told to go somewhere keeps walking while others
-// take orders. The best ending is ranking 1, global 187. Global 166
-// counts casualties in thousands, and they stop growing once the weather is calm.
+// take orders. The best ending is ranking 1, global 187. Global 166 counts casualties in thousands.
+// They stop growing once the weather is calm, until the tremor at cycle 75.
 // Acid leaks into the Cavernous Room from the tremor at cycle 15. It kills a robot some cycles
 // after it walks through, so each has time for one job on the other side.
 
@@ -12,9 +12,9 @@ win("global:187=1");
 win("global:166=8");
 lose(|| ended() && !won());
 
-/// Wait until a robot is in a room.
+/// Wait until a robot is in a room. A look takes one cycle and a wait three.
 fn arrive(robot, place) {
-    wait_until(|| within(robot, place));
+    wait_until(|| within(robot, place), "look");
 }
 
 // Each robot's name also belongs to a second object, so these are numbers.
@@ -23,55 +23,96 @@ let iris = "#158";
 let poet = "#146";
 let sensa = "#152";
 let waldo = "#155";
-let whiz = "#144";
 
-// Poet calms the weather. Sensa fetches the ramp and the parts that Waldo needs.
-cmds("poet, go to weather control; sensa, go to sub supply room; whiz, go to secondary channel");
-arrive(sensa, "Sub Supply Room");
-cmds("sensa, take ramp; sensa, go west; sensa, take container and grasper");
-cmds("sensa, go to hallway junction; waldo, go to hallway junction; auda, go to gamma repair");
-arrive(poet, "Weather Control Area");
-cmds("poet, turn second dial to 100; poet, go to hallway end; iris, go to main supply room");
-arrive(sensa, "Hallway Junction");
-cmds("sensa, put ramp at dropoff");
-arrive(waldo, "Hallway Junction");
-cmds("waldo, take container and grasper; waldo, go to main supply; waldo, install grasper");
-cmds("waldo, take red ic and yellow ic; sensa, go north; sensa, take ramp; sensa, go to small supply");
+// Poet and Sensa have by far the longest ways, so they get each order as soon as they can follow it,
+// whatever the others do. Poet calms the weather and shows Iris a sign with a camera. Sensa cuts a
+// cable for one channel with a tool from a high shelf. Only the ramp leads up to the north and down
+// again, and Poet has to get there before Sensa takes it along.
 
-// Waldo repairs Iris and then the machine, while Poet rides to the camera and Sensa gets the cutter.
-arrive(waldo, "Main Supply Room");
-cmds("waldo, open panel; waldo, replace rough device with rough object; waldo, close panel");
-arrive(poet, "Hallway End");
-cmds("poet, get in car; poet, get out of car; poet, go to biology lab; waldo, take burned and fried chip");
-arrive(poet, "Biological Laboratory");
-cmds("poet, take camera");
-arrive(sensa, "Small Supply Room");
-cmds("sensa, put ramp at holder; sensa, get on ramp; sensa, take cutter; sensa, get off ramp");
-cmds("sensa, take ramp; sensa, go to sloping corridor; poet, go to vehicle debarkation");
-cmds("waldo, put red ic in red socket; waldo, put yellow ic in yellow socket");
-arrive(poet, "Vehicle Debarkation Area");
-cmds("poet, get in car; poet, get out of car; poet, go to primary channel");
-arrive(sensa, "Sloping Corridor");
-cmds("sensa, put ramp at dropoff; sensa, go to gamma repair");
+/// List orders with the robot and the room each has to wait for.
+fn errands(ways) {
+    let list = [];
+    for way in ways {
+        for order in way[2].split("; ") { list.push([way[0], way[1], order]); }
+    }
+    list
+}
 
-// The open machine gives up a cable for one channel. Its fuse and a spare cable go back in.
-cmds("waldo, push button; iris, take fuse; waldo, take cable; waldo, go to secondary channel");
-cmds("iris, go to middle supply; iris, take cable; iris, go to main supply");
+fn ready(list) { !list.is_empty() && within(list[0][0], list[0][1]) }
 
-// Sensa and Auda uncover the cable for the other channel. Poet shows Iris the sign with the code.
-arrive(sensa, "Gamma Repair");
-arrive(auda, "Gamma Repair");
-cmds("sensa, examine object; sensa, turn flowswitch; both sensa and auda, move fred");
-cmds("sensa, cut cable with cutter");
-arrive(poet, "Primary Channel");
-cmds("poet, plug tv1 in; poet, aim tv1 at sign; sensa, take cable; sensa, go to primary channel");
-cmds("iris, put cable in machine; iris, put fuse in machine");
-arrive(waldo, "Secondary Channel");
-cmds("whiz, take fourteen-inch cable");
-cmds("whiz, replace nine-inch cable with fourteen-inch cable");
-arrive(sensa, "Primary Channel");
-cmds("sensa, replace four-inch cable with twelve-inch cable");
+let poet_errands = errands([
+    [poet, "Central Chamber", "whiz, go to secondary channel; poet, go to weather control"],
+    [poet, "Weather Control Area", "poet, turn second dial to 100; poet, go to sloping corridor"],
+    [poet, "Hallway End", "poet, get in car"],
+    [poet, "vehicle", "poet, get out of car"],
+    [poet, "Vehicle Debarkation Area", "poet, go to biology lab"],
+    [poet, "Biological Laboratory", "poet, take camera; poet, go to vehicle debarkation"],
+    [poet, "Vehicle Debarkation Area", "poet, get in car"],
+    [poet, "vehicle", "poet, get out of car"],
+    [poet, "Primary Channel", "poet, plug tv1 in; poet, aim tv1 at sign"],
+]);
+let sensa_errands = errands([
+    [sensa, "Central Chamber", "auda, go to sloping corridor; sensa, go to sub supply room"],
+    [sensa, "Sub Supply Room", "sensa, take ramp; sensa, go to hallway junction"],
+    [sensa, "Hallway Junction", "sensa, put ramp at dropoff"],
+    [poet, "Sloping Corridor", "poet, go to hallway end"],
+    [sensa, "Hallway Junction", "sensa, go north"],
+    [sensa, "Sloping Corridor", "sensa, take ramp; sensa, go to small supply"],
+    [sensa, "Small Supply Room", "sensa, put ramp at holder; sensa, get on ramp; sensa, take cutter"],
+    [sensa, "Small Supply Room", "sensa, get off ramp; sensa, take ramp; sensa, go to sloping corridor"],
+    [sensa, "Sloping Corridor", "sensa, put ramp at dropoff; auda, go to gamma repair; sensa, go to gamma repair"],
+    [poet, "Hallway End", "poet, go to primary channel"],
+    [sensa, "Gamma Repair", "sensa, examine object; sensa, turn flowswitch"],
+    [auda, "Gamma Repair", "both sensa and auda, move fred"],
+    [sensa, "Gamma Repair", "sensa, cut cable with cutter; sensa, take cable; sensa, go to primary channel"],
+    [sensa, "Primary Channel", "sensa, replace four-inch cable with twelve-inch cable"],
+]);
+on("errands", || ready(poet_errands) || ready(sensa_errands), || {
+    while ready(poet_errands) || ready(sensa_errands) {
+        cmd(if ready(poet_errands) { poet_errands.shift()[2] } else { sensa_errands.shift()[2] });
+    }
+});
+
+// Waldo is too clumsy for small parts without the grasper.
+task("grasper", [], || {
+    cmd("waldo, go to middle supply");
+    arrive(waldo, "Middle Supply Room");
+    cmds("waldo, take container and grasper; waldo, install grasper; waldo, go to main supply");
+});
+
+task("iris", ["grasper"], || {
+    cmd("iris, go to main supply");
+    arrive(waldo, "Main Supply Room");
+    arrive(iris, "Main Supply Room");
+    cmds("waldo, open smooth metal panel; waldo, replace rough device with rough object; waldo, close smooth metal panel");
+});
+
+task("machine", ["grasper"], || {
+    arrive(waldo, "Main Supply Room");
+    cmds("waldo, take red ic and yellow ic; waldo, take burned and fried chip");
+    cmds("waldo, put red ic in red socket; waldo, put yellow ic in yellow socket; waldo, push button");
+});
+
+// The open machine gives up a cable for the other channel, safely without its fuse.
+task("secondary channel", ["iris", "machine"], || {
+    cmds("iris, take fuse; waldo, take cable; waldo, go to secondary channel");
+    arrive(waldo, "Secondary Channel");
+    cmds("whiz, take fourteen-inch cable; whiz, replace nine-inch cable with fourteen-inch cable");
+});
+
+task("spare cable", ["secondary channel"], || {
+    cmd("iris, go to middle supply");
+    arrive(iris, "Middle Supply Room");
+    cmds("iris, take cable; iris, go to main supply");
+    arrive(iris, "Main Supply Room");
+    cmds("iris, put cable in machine; iris, put fuse in machine");
+});
 
 // The code is new in each game. Globals 154 and 153 hold its two circles, objects 1 to 8.
-let circles = ["mum", "ble", "bar", "kla", "con", "boz", "tra", "foo"];
-for half in [154, 153] { cmd(`iris, press ${circles[peek(half) - 1]} circle`); }
+task("code", ["spare cable"], || {
+    wait_until(|| poet_errands.is_empty() && sensa_errands.is_empty(), "look");
+    let circles = ["mum", "ble", "bar", "kla", "con", "boz", "tra", "foo"];
+    for half in [154, 153] { cmd(`iris, press ${circles[peek(half) - 1]} circle`); }
+});
+
+solve();

@@ -1,23 +1,25 @@
 // Infocom Sampler
 //
 // The menu offers four excerpts and comes back after each. The full ending finishes all four,
-// each with every point: 35 for Zork I and 15 for the others. Trinity leaves a pocket on the player
-// that fills the chimney in Zork I, so Zork I comes first.
+// each with every point: 35 for Zork I and 15 for the others. The last ends at the restart prompt.
 
 story("7ab731bcba8dc5b3e28f825a45a6aa09097dcd79b4dd8077da7f155ce724faa1");
-win("pc=1c421");
+win("prompt=9275");
 win("global:1=15");
 watch("pc=f426");
 watch("pc=184c5");
 watch("pc=14091");
+watch("pc=1c421");
 
 // The death routine ends an excerpt.
 watch("pc=bf95");
 let died = || holds("pc=bf95");
 lose(died);
 
-/// Play an excerpt to its ending with every point. Global 1 holds the score.
-fn finish(play, ending, points) {
+/// Play an excerpt from the menu to its ending with every point. Global 1 holds the score.
+fn finish(key, play, ending, points) {
+    if !in_room("The Menu") { cmd("quit"); }
+    cmd(key);
     must(play, || holds(ending) && peek(1) == points);
 }
 
@@ -58,11 +60,10 @@ let phobos = || {
     cmds("get flashlight; turn on flashlight; open door; s; open south door; s; n; u; n; enter circle");
 };
 
-cmds("look; i");
-finish(tutorial, "pc=f426", 15);
-cmds("quit; z");
-finish(zork, "pc=184c5", 35);
-cmds("quit; t");
-finish(trinity, "pc=14091", 15);
-cmds("quit; l");
-finish(phobos, "pc=1c421", 15);
+cmd("look");
+task("tutorial", [], || finish("i", tutorial, "pc=f426", 15));
+task("zork", [], || finish("z", zork, "pc=184c5", 35));
+// Trinity leaves a pocket on the player that fills the chimney in Zork I.
+task("trinity", ["zork"], || finish("t", trinity, "pc=14091", 15));
+task("phobos", [], || finish("l", phobos, "pc=1c421", 15));
+solve();
