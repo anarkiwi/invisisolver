@@ -851,6 +851,10 @@ fn attempt(
 /// A run in another order is lost once it takes this many times the commands of the declared one.
 const DETOUR: usize = 5;
 
+/// How many orders a need is left out of for each seed. It limits tasks wherever they stand, and one
+/// order may never come near the limit.
+const ORDERS: usize = 16;
+
 /// What a run changes, the order that does, and the seeds to play with their limits.
 type Trial = (Value, Order, Vec<(u32, usize)>);
 
@@ -878,6 +882,13 @@ fn explain(game: &Arc<Game>, source: &str, seeds: RangeInclusive<u32>) -> Result
                 Some(trial) => trial.2.push(run),
                 None => trials.push((row, order, vec![run])),
             }
+        }
+    }
+    for (_, order, seeds) in &mut trials {
+        if let (Order::Neglected(_), Some(&(last, _))) = (&*order, seeds.last()) {
+            let limit = seeds.iter().map(|run| run.1).max().unwrap_or_default();
+            let more = seeds.len() * (ORDERS - 1);
+            seeds.extend((last + 1..).take(more).map(|seed| (seed, limit)));
         }
     }
     let rows: Vec<_> = trials

@@ -20,7 +20,7 @@ pub(super) enum Order {
     Shuffled,
     /// The same with one constraint turned round. The task then waits for what the other waited for.
     Reversed(Edge),
-    /// As declared, without one upkeep.
+    /// Any allowed order, without one upkeep.
     Neglected(String),
 }
 
@@ -93,8 +93,10 @@ pub(super) fn schedule(
                 .join(", ")
         );
         let pick = match order {
-            Order::Declared | Order::Neglected(_) => 0,
-            Order::Shuffled | Order::Reversed(_) => draw(&mut state) % ready.len(),
+            Order::Declared => 0,
+            Order::Shuffled | Order::Reversed(_) | Order::Neglected(_) => {
+                draw(&mut state) % ready.len()
+            }
         };
         found.push(left.remove(ready[pick]));
     }
