@@ -93,6 +93,27 @@ class Memory:
         length = self.length_table[address]
         return length, [z3.Or(address == 0, length != 0)]
 
+    def _variable(self, number, count=15):
+        """Locate a global, excluding the stack and locals beyond the frame."""
+        address = self.fields["global:0"]["address"] + 2 * (number - 16)
+        checks = [number != 0, z3.Or(z3.UGE(number, 16), z3.ULE(number, count))]
+        return address, checks
+
+    def _load_variable(self, mem, number, *local):
+        """Select a local or global by its number."""
+        number = number & 255
+        address, checks = self._variable(number, len(local))
+        value = _word(mem, address)
+        for i, item in enumerate(local, 1):
+            value = z3.If(number == i, item, value)
+        return value, checks
+
+    def _store_variable(self, mem, number, value):
+        """Update a global. The routine's locals follow separate definitions."""
+        number = number & 255
+        address, checks = self._variable(number)
+        return z3.If(z3.UGE(number, 16), _write(mem, address, value), mem), checks
+
     def _flag(self, obj, bit):
         address = self.base + (obj - 1) * 9 - 4 + z3.LShR(bit, 3)
         mask = z3.LShR(z3.BitVecVal(128, 8), z3.Extract(7, 0, bit) & 7)
@@ -112,8 +133,12 @@ class Memory:
         if op == "attribute":
             address, mask, checks = self._flag(*args)
             return _predicate(mem[address] & mask != 0), checks
-        if op == "property_length":
-            return self._length(args[0])
+        if op in ("property_length", "variable"):
+            return (
+                self._length(args[0])
+                if op == "property_length"
+                else self._load_variable(mem, *args)
+            )
         if op in ("property", "property_address"):
             address, short, checks = self._property(*args)
             if op == "property_address":
@@ -130,9 +155,14 @@ class Memory:
             return _write(mem, field["address"], args[0]), []
         if op == "store_byte":
             return z3.Store(mem, args[0] + args[1], z3.Extract(7, 0, args[2])), []
-        if op == "store_word":
-            address = args[0] + 2 * args[1]
-            return _write(mem, address, args[2]), [address != 65535]
+        if op in ("store_word", "store_variable"):
+            if op == "store_word":
+                address = args[0] + 2 * args[1]
+                checks = [address != 65535]
+                mem = _write(mem, address, args[2])
+            else:
+                mem, checks = self._store_variable(mem, *args)
+            return mem, checks
         if op in ("move", "remove"):
             address = self.base + (args[0] - 1) * 9
             checks = [_range(args[0], self.count)]

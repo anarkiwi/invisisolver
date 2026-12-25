@@ -2,6 +2,7 @@
 
 import pytest
 import z3
+from tools.symbolic import calculate
 from tools.symbolic_memory import Memory
 from tools.world import inventory
 
@@ -116,3 +117,18 @@ def test_unsupported(model):
         model.load(MEM, "sibling", [bv(1)])
     with pytest.raises(NotImplementedError):
         model.store(MEM, "call", [])
+
+
+def test_computed_variable(model):
+    """Variable numbers select a local or global and never the stack."""
+    number, local, val = z3.BitVecs("number local val", 16)
+    mem, stored = model.store(MEM, "store_variable", [number, val])
+    value, checks = model.load(mem, "variable", [number, local])
+    chosen, _ = calculate(model, mem, "choose", [number, bv(1), val, local])
+    prove(
+        z3.Implies(number == 17, model.read(mem, "global:1") == val),
+        z3.Implies(z3.And(number >= 16, number < 256), value == val),
+        z3.Implies(number == 1, z3.And(mem == MEM, value == local, chosen == val)),
+        z3.Implies(number == 2, z3.And(z3.Not(z3.And(*checks)), chosen == local)),
+        z3.Implies(number == 0, z3.Not(z3.And(*stored))),
+    )

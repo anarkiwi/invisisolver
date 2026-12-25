@@ -12,6 +12,9 @@ WORD = z3.BitVecSort(16)
 ENTRY = z3.Array("entry", WORD, z3.BitVecSort(8))
 PARAMS = tuple(z3.BitVec(f"arg{i}", 16) for i in range(3))
 ARITHMETIC = {"add": add, "sub": sub, "mul": mul, "and": and_, "or": or_, "not": invert}
+ARITHMETIC["choose"] = lambda number, local, value, old: z3.If(
+    number & 255 == local, value, old
+)
 TESTS = {
     "zero": lambda a: a == 0,
     "eq_any": lambda a, *others: z3.Or(*[a == b for b in others]),

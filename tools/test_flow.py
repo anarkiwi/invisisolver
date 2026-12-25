@@ -134,3 +134,37 @@ def test_loop_join():
     model.specialize(row, flow)
     assert model.affects(row, {"array:0:9:2"})
     assert not model.affects(row, {"array:0:10:2"})
+
+
+def test_computed_store():
+    """A computed number reaches the globals its operand can name, transitively."""
+    fields = {
+        f"global:{slot}": {"initial": initial, "width": 2, "address": 64 + 2 * slot}
+        for slot, initial in enumerate([18, 0, 19, 0, 7])
+    }
+
+    def store(pc, slot, value):
+        number = {"global": {"slot": slot, "at": pc}}
+        return {
+            "routine": 1,
+            "pc": pc,
+            "target": "global:*",
+            "args": [number, {"word": value}],
+            "value": {"word": value},
+        }
+
+    first, second = store(10, 0, 19), store(11, 2, 5)
+    ir = {"functions": {"1": {"defs": {}}}, "operators": {"1": []}}
+    flow = domains.solve(fields, [first, second], ir)
+    reached = {k: list(domains.members(flow.values[k])) for k in fields}
+    assert reached == {
+        "global:0": [18],
+        "global:1": [0],
+        "global:2": [19],
+        "global:3": [0, 5],
+        "global:4": [7],
+    }
+    model.specialize(first, flow)
+    assert model.affects(first, ["global:2"])
+    assert not model.affects(first, ["global:3"])
+    assert domains.slots(1 << 300) == (1 << 240) - 1

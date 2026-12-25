@@ -20,9 +20,9 @@ def location(expr):
     """Return a concrete field or a pattern with unresolved operand positions."""
     op, args = expr["op"], expr["args"]
     if isinstance(op, dict):
-        if "store_global" in op:
-            return f"global:{op['store_global']}"
-        return None
+        return f"global:{op['store_global']}" if "store_global" in op else None
+    if op in ("variable", "store_variable"):
+        return "global:*"
     if op in TABLES:
         width = TABLES[op]
         base, index = args[:2]
@@ -135,7 +135,7 @@ def patterns(key):
     kind, *parts = key.split(":")
     if kind == "array":
         yield f"array:{parts[0]}:*:{parts[2]}"
-    if kind in LINKS:
+    if kind in LINKS or kind == "global":
         yield kind + ":*"
     if kind in ("attribute", "property", "table"):
         yield f"{kind}:*:{parts[1]}"
