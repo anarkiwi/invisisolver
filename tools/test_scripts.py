@@ -5,30 +5,27 @@ from pathlib import Path
 import subprocess
 
 import pytest
-from fixturecache import Cache, Manifest
+from fixturecache import Manifest
+
+from tools.stories import pinned
 
 SCRIPTS = Path("tests/scripts")
-SEEDS = "0-99"
+SEEDS = 100
 COLOURS = ["red", "blue", "green"]
 
 
 def play(name, script):
     """Play a script on its pinned story and return the seeds that fail."""
-    if name == "zork1":
-        story = Path("target/zork1.z3")
-    else:
-        entry = Manifest.load("tests/infocom.toml")[name]
-        story = Cache().get(entry.sha256)
-    if story is None:
-        pytest.skip("run fixturecache fetch tests/infocom.toml")
+    story = Path("target/zork1.z3") if name == "zork1" else pinned(name)
     run = subprocess.run(
-        ["target/release/invisisolver", story, "--play", script, f"--seeds={SEEDS}"],
+        ["target/release/invisisolver", story, "--play", script]
+        + [f"--seeds=0-{SEEDS - 1}"],
         capture_output=True,
         text=True,
         check=False,
     )
     rows = [json.loads(line) for line in run.stdout.splitlines()]
-    assert len(rows) == 100, run.stderr
+    assert len(rows) == SEEDS, run.stderr
     return [row for row in rows if not row["passed"]]
 
 

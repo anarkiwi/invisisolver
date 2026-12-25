@@ -36,7 +36,7 @@ RUN fixturecache fetch tests/infocom.toml
 COPY --from=binary /solver/target/release/invisisolver target/release/
 COPY --from=binary /solver/target/zork1.z3 target/
 COPY pyproject.toml ./
-COPY tools/__init__.py tools/frotz.py tools/test_frotz.py tools/test_scripts.py tools/
+COPY tools/__init__.py tools/stories.py tools/frotz.py tools/test_frotz.py tools/test_scripts.py tools/
 COPY tests/replays/ tests/replays/
 COPY tests/scripts/ tests/scripts/
 RUN RAYON_NUM_THREADS=1 pytest -n auto --dist=worksteal --durations=5 -rs tools/test_scripts.py tools/test_frotz.py

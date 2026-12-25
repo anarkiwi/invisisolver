@@ -3,9 +3,9 @@
 from pathlib import Path
 
 import pytest
-from fixturecache import Cache, Manifest
 
 from tools import frotz
+from tools.stories import pinned
 
 REPLAYS = sorted(Path("tests/replays").glob("*.txt"))
 
@@ -57,7 +57,4 @@ def test_files():
 @pytest.mark.parametrize("inputs", REPLAYS, ids=lambda path: path.stem)
 def test_replay(inputs):
     """Every transcript matches, whatever the story prints."""
-    story = Cache().get(Manifest.load("tests/infocom.toml")[inputs.stem].sha256)
-    if story is None:
-        pytest.skip("run fixturecache fetch tests/infocom.toml")
-    assert not frotz.compare(story, inputs, 1)
+    assert not frotz.compare(pinned(inputs.stem), inputs, 1)
