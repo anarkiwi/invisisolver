@@ -501,16 +501,24 @@ pub(crate) fn step(
     watch: &BTreeSet<usize>,
 ) -> Result<(String, BTreeSet<usize>, bool)> {
     let (mut count, mut visited) = (0, BTreeSet::new());
-    let step = vm.run_until(|i| {
-        if watch.contains(&i.addr) {
-            visited.insert(i.addr);
+    loop {
+        let step = vm.run_until(|i| {
+            if watch.contains(&i.addr) {
+                visited.insert(i.addr);
+            }
+            count += 1;
+            count > INSTRUCTIONS
+        })?;
+        match step.context("instruction budget exceeded")? {
+            Step::Save(_) if vm.debug_memory()[0] > 3 => vm.handle_save_result(false),
+            Step::Restore if vm.debug_memory()[0] > 3 => vm.handle_restore_result(),
+            Step::Timer(true) => {}
+            step => {
+                let waits = matches!(step, Step::ReadLine | Step::ReadChar | Step::Timer(_));
+                return Ok((std::mem::take(&mut vm.ui.0), visited, !waits));
+            }
         }
-        count += 1;
-        count > INSTRUCTIONS
-    })?;
-    ensure!(step.is_some(), "instruction budget exceeded");
-    let text = std::mem::take(&mut vm.ui.0);
-    Ok((text, visited, step != Some(Step::ReadLine)))
+    }
 }
 
 #[derive(Clone, Default)]

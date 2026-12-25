@@ -6,6 +6,7 @@ use crate::{
     objects, syntax,
 };
 use anyhow::{Context, Result, bail, ensure};
+use encrusted_heart::{instruction::Opcode, zscii::ZChar};
 use rayon::prelude::*;
 use rhai::{AST, Array, Dynamic, Engine, EvalAltResult, FnPtr, INT, NativeCallContext, Scope};
 use serde_json::{Value, json};
@@ -30,6 +31,48 @@ type Outcome<T> = std::result::Result<T, Box<EvalAltResult>>;
 
 fn raise<T>(result: Result<T>) -> Outcome<T> {
     result.map_err(|e| format!("{e:#}").into())
+}
+
+/// What a script gives the story when it stops.
+#[derive(Clone)]
+enum Input {
+    Line(String),
+    Key(String, ZChar),
+    /// Time that passes until the timer of the prompt runs.
+    Tick,
+}
+
+impl Input {
+    fn key(name: &str) -> Result<Self> {
+        let named = match name {
+            "enter" => Some(ZChar::RETURN),
+            "escape" => Some(ZChar::ESC),
+            "delete" => Some(ZChar::DELETE),
+            "up" => Some(ZChar::UP),
+            "down" => Some(ZChar::DOWN),
+            "left" => Some(ZChar::LEFT),
+            "right" => Some(ZChar::RIGHT),
+            "space" => Some(ZChar(b' ')),
+            _ => match name.as_bytes() {
+                [byte @ b'!'..=b'~'] => Some(ZChar(*byte)),
+                [b'f', number @ ..] => std::str::from_utf8(number)?
+                    .parse()
+                    .ok()
+                    .and_then(ZChar::function),
+                _ => None,
+            },
+        };
+        let key = named.with_context(|| format!("unknown key {name:?}"))?;
+        Ok(Self::Key(name.to_owned(), key))
+    }
+
+    fn label(&self) -> String {
+        match self {
+            Self::Line(text) => text.clone(),
+            Self::Key(name, _) => format!("<{name}>"),
+            Self::Tick => "<time>".into(),
+        }
+    }
 }
 
 /// What every seed shares.
@@ -166,6 +209,19 @@ impl Player {
         Ok(id)
     }
 
+    /// Find where to walk. A room comes before scenery with the same name.
+    fn spot(&mut self, name: &str) -> Result<u16> {
+        self.id(name).or_else(|error| {
+            let mem = self.vm.debug_memory();
+            let rooms = objects::parent(mem, self.here());
+            let mut found = (1..=self.game.objects).filter(|&id| {
+                rooms != 0 && objects::parent(mem, id) == rooms && self.name(id) == name
+            });
+            let room = found.next().filter(|_| found.next().is_none());
+            room.ok_or(error)
+        })
+    }
+
     fn name(&self, id: u16) -> String {
         match id {
             0 => String::new(),
@@ -201,7 +257,7 @@ impl Player {
     }
 
     /// Run to the next prompt and record what the turn changed.
-    fn advance(&mut self, command: Option<&str>) -> Result<()> {
+    fn advance(&mut self, input: Option<&Input>) -> Result<()> {
         let before = (self.depth == 0).then(|| self.vm.debug_memory().to_vec());
         let rng = self.vm.options.rand_seed;
         self.steps += 1;
@@ -209,15 +265,25 @@ impl Player {
             self.steps <= PREDICTIONS,
             "gave up after {PREDICTIONS} predicted commands"
         );
-        if let Some(text) = command {
-            ensure!(!self.ended, "story ended before {text:?}");
+        if let Some(input) = input {
+            ensure!(!self.ended, "story ended before {:?}", input.label());
             ensure!(
                 self.turns.len() <= COMMANDS,
                 "gave up after {COMMANDS} commands"
             );
+            let keyed = self.asks_key();
             let state = self.vm.prompt();
             self.vm.resume_prompt(&state);
-            self.vm.handle_input(text.to_owned());
+            match input {
+                Input::Line(text) if keyed => bail!("the story wants a key, not {text:?}"),
+                Input::Line(text) => self.vm.handle_input(text.clone()),
+                Input::Key(_, key) if keyed => self.vm.handle_read_char(*key),
+                Input::Key(name, key) => ensure!(
+                    self.vm.handle_input_key(String::new(), *key),
+                    "the story wants a command, not the key {name}"
+                ),
+                Input::Tick => ensure!(self.vm.run_timer(), "the prompt has no timer"),
+            }
         }
         (self.text, self.visited, self.ended) = goal::step(&mut self.vm, &self.watch)?;
         let Some(before) = before else {
@@ -243,7 +309,7 @@ impl Player {
             .filter(|(_, (old, new))| old != new)
             .collect();
         self.turns.push(json!({
-            "command": command,
+            "command": input.map(Input::label),
             "room": (!self.ended).then(|| self.name(self.here())),
             "moved": moved,
             "flags": flags,
@@ -252,8 +318,15 @@ impl Player {
             "prompt": format!("{:x}", self.vm.debug_pc()),
             "ended": self.ended,
             "text": self.text,
+            "status": self.vm.upper_window(),
         }));
         Ok(())
+    }
+
+    /// Whether the story waits for a single key.
+    fn asks_key(&self) -> bool {
+        let at = self.vm.debug_pc();
+        !self.ended && self.vm.decode_instruction(at).opcode == Opcode::VAR_246
     }
 
     /// The current room, or 0 while the player's object is not known.
@@ -367,11 +440,11 @@ fn predict(player: &Shared, run: impl FnOnce() -> Outcome<Dynamic>) -> Outcome<D
 fn leads(
     player: &Shared,
     context: &NativeCallContext,
-    command: &str,
+    input: &Input,
     condition: &FnPtr,
 ) -> Outcome<bool> {
     let answer = predict(player, || {
-        let result = player.borrow_mut().advance(Some(command));
+        let result = player.borrow_mut().advance(Some(input));
         halt(player, result)?;
         condition
             .call_within_context::<bool>(context, ())
@@ -381,7 +454,7 @@ fn leads(
 }
 
 /// Type a command, passing turns first while it would lead somewhere to avoid.
-fn turn(player: &Shared, context: &NativeCallContext, command: &str) -> Outcome<()> {
+fn turn(player: &Shared, context: &NativeCallContext, input: &Input) -> Outcome<()> {
     let avoid = player
         .borrow()
         .avoid
@@ -389,12 +462,12 @@ fn turn(player: &Shared, context: &NativeCallContext, command: &str) -> Outcome<
         .filter(|_| !player.borrow().ended);
     if let Some((condition, options)) = avoid {
         for _ in 0..DODGES {
-            if !leads(player, context, command, &condition)? {
+            if !leads(player, context, input, &condition)? {
                 break;
             }
             let mut safe = None;
             for option in &options {
-                let option = option.to_string();
+                let option = Input::Line(option.to_string());
                 if !leads(player, context, &option, &condition)? {
                     safe = Some(option);
                     break;
@@ -406,12 +479,12 @@ fn turn(player: &Shared, context: &NativeCallContext, command: &str) -> Outcome<
             }
         }
     }
-    settle(player, context, command)
+    settle(player, context, input)
 }
 
 /// Type one command, then let the script react.
-fn settle(player: &Shared, context: &NativeCallContext, command: &str) -> Outcome<()> {
-    let result = player.borrow_mut().advance(Some(command));
+fn settle(player: &Shared, context: &NativeCallContext, input: &Input) -> Outcome<()> {
+    let result = player.borrow_mut().advance(Some(input));
     halt(player, result)?;
     player.borrow_mut().acts += 1;
     let lose = player.borrow().lose.clone();
@@ -443,20 +516,26 @@ fn explore(
     to: u16,
     avoid: &BTreeSet<u16>,
 ) -> Outcome<Option<Vec<String>>> {
-    let lose = player.borrow().lose.clone();
+    let (game, lose) = {
+        let now = player.borrow();
+        (now.game.clone(), now.lose.clone())
+    };
     let mut seen = avoid.clone();
     seen.insert(player.borrow().here());
     let mut queue = VecDeque::from([(player.borrow().vm.prompt(), Vec::new())]);
     let mut found = None;
     let _ = predict(player, || {
         while let Some((state, path)) = queue.pop_front() {
-            for word in &player.borrow().game.directions.clone() {
+            for word in &game.directions {
                 let mut now = player.borrow_mut();
                 now.vm.resume_prompt(&state);
                 now.ended = false;
-                raise(now.advance(Some(word)))?;
+                let refused = now.advance(Some(&Input::Line(word.clone()))).is_err();
+                if refused && now.steps > PREDICTIONS {
+                    return raise(Err(anyhow::anyhow!("found no walk in {PREDICTIONS} moves")));
+                }
                 let room = now.here();
-                if now.ended || seen.contains(&room) {
+                if refused || now.ended || now.asks_key() || seen.contains(&room) {
                     continue;
                 }
                 let state = now.vm.prompt();
@@ -481,10 +560,10 @@ fn explore(
 }
 
 fn walk(player: &Shared, context: &NativeCallContext, to: &str, avoid: &Array) -> Outcome<()> {
-    let target = raise(player.borrow_mut().id(to))?;
+    let target = raise(player.borrow_mut().spot(to))?;
     let avoid = avoid
         .iter()
-        .map(|name| raise(player.borrow_mut().id(&name.to_string())))
+        .map(|name| raise(player.borrow_mut().spot(&name.to_string())))
         .collect::<Outcome<BTreeSet<_>>>()?;
     raise(player.borrow().actor())?;
     let mut blocked = BTreeSet::new();
@@ -512,7 +591,7 @@ fn walk(player: &Shared, context: &NativeCallContext, to: &str, avoid: &Array) -
             format!("no open way from {} to {}", now.name(room), now.name(to))
         });
         let word = halt(player, word)?;
-        turn(player, context, &word)?;
+        turn(player, context, &Input::Line(word.clone()))?;
         let now = player.borrow();
         if now.acts > acts + 1 {
             blocked.clear();
@@ -604,6 +683,7 @@ fn engine(player: &Shared) -> Engine {
                 .with_context(|| format!("{object} has no numeric property {number}"))
         }));
     host!("clock", |p| p.clock());
+    host!("asks_key", |p| Ok::<_, anyhow::Error>(p.asks_key()));
     host!("ended", |p| Ok::<_, anyhow::Error>(p.ended));
     host!("lose", |p, when: FnPtr| {
         p.lose = Some(when);
@@ -633,12 +713,20 @@ fn engine(player: &Shared) -> Engine {
     });
     let shared = player.clone();
     engine.register_fn("cmd", move |context: NativeCallContext, text: &str| {
-        turn(&shared, &context, text)
+        turn(&shared, &context, &Input::Line(text.to_owned()))
     });
     let shared = player.clone();
     engine.register_fn("cmd", move |context: NativeCallContext, list: Array| {
         list.iter()
-            .try_for_each(|text| turn(&shared, &context, &text.to_string()))
+            .try_for_each(|text| turn(&shared, &context, &Input::Line(text.to_string())))
+    });
+    let shared = player.clone();
+    engine.register_fn("key", move |context: NativeCallContext, name: &str| {
+        turn(&shared, &context, &raise(Input::key(name))?)
+    });
+    let shared = player.clone();
+    engine.register_fn("tick", move |context: NativeCallContext| {
+        turn(&shared, &context, &Input::Tick)
     });
     let shared = player.clone();
     engine.register_fn("walk", move |context: NativeCallContext, to: &str| {
@@ -852,6 +940,68 @@ mod tests {
         "#,
         );
         assert_eq!(row["commands"], 2 + DODGES);
+    }
+
+    #[test]
+    #[ignore = "requires fixtures"]
+    fn walks_are_found_without_a_map() {
+        let mut game = Game::read(&fs::read("target/zork1.z3").unwrap()).unwrap();
+        game.map = None;
+        let game = Arc::new(game);
+        let row = check(
+            &game,
+            r#"
+            win("in=cretin:Kitchen");
+            player("cretin");
+            walk("Behind House", ["North of House"]);
+            if predict(|| walk("Kitchen")) != () { throw "walked through a window"; }
+            cmd("open window");
+            walk("Living Room");
+            walk("brown sack");
+        "#,
+        );
+        let turns = row["turns"].as_array().unwrap();
+        let rooms: Vec<_> = turns.iter().filter_map(|t| t["room"].as_str()).collect();
+        assert!(rooms.contains(&"South of House") && !rooms.contains(&"North of House"));
+        let lost = error(&game, r#"room();"#);
+        assert!(lost.contains("declare the player's object"), "{lost}");
+    }
+
+    #[test]
+    #[ignore = "requires fixtures"]
+    fn keys_and_timers_reach_the_story() {
+        let load = |version| {
+            let story = fs::read(format!("target/windows.z{version}")).unwrap();
+            Arc::new(Game::read(&story).unwrap())
+        };
+        let row = check(
+            &load(5),
+            r#"
+            win("global:0=5");
+            if asks_key() { throw "a line is wanted"; }
+            idle(2);
+            if predict(|| { tick(); peek(0) }) != 3 || peek(0) != 2 { throw "time ran on"; }
+            key("f1");
+            cmd("key");
+            if !asks_key() { throw "a key is wanted"; }
+            keys("x");
+            if peek(1) != 120 || asks_key() { throw peek(1); }
+            idle(3);
+        "#,
+        );
+        let turns = row["turns"].as_array().unwrap();
+        assert!(turns[1]["status"].as_str().unwrap().contains("Ticks"));
+        assert_eq!(turns[3]["command"], "<f1>");
+        for (version, source, reason) in [
+            (4, r#"key("up");"#, "wants a command"),
+            (4, r#"cmds("key; look");"#, "wants a key"),
+            (4, r#"key("hyper");"#, "unknown key"),
+        ] {
+            let error = error(&load(version), source);
+            assert!(error.contains(reason), "{source}: {error}");
+        }
+        let untimed = error(&super::tests::load("zork1"), "tick();");
+        assert!(untimed.contains("no timer"), "{untimed}");
     }
 
     #[test]

@@ -63,3 +63,13 @@ fn bring(object, word, room) {
         cmd("drop " + word);
     }
 }
+
+/// Press keys separated by spaces.
+fn keys(list) {
+    for name in list.split(" ") { key(name); }
+}
+
+/// Let the timer of the prompt run a number of times.
+fn idle(times) {
+    for turn in 0..times { tick(); }
+}

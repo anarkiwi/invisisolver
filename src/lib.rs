@@ -942,8 +942,8 @@ pub fn cli() -> Result<()> {
         };
         let story = fs::read(file)?;
         ensure!(
-            story.len() >= 64 && story[0] == 3,
-            "expected trusted V3 story"
+            story.len() >= 64 && (story[0] == 3 || flag == "--play" && matches!(story[0], 4 | 5)),
+            "expected a trusted V3 story, or up to V5 for --play"
         );
         return tool(&story, rest);
     }

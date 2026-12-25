@@ -73,6 +73,21 @@ while !would(visit, || !ended()) { cmd("look"); }
 visit.call();
 ```
 
+## V4 and V5
+
+Playback also runs stories of versions 4 and 5, with a few differences:
+
+- The script declares the player's object with `player(object)`, again if the game changes it. The room is the outermost holder of that object below the one that has all rooms.
+- `walk` tries directions on copies of the game until it finds a way. It keeps out of states where `lose` holds.
+- `lit`, `opened` and the goals that read the status line or `state=` need V3. Use `flag`, `peek`, `in=` and `global:`.
+
+| Function | Effect |
+| --- | --- |
+| `player(object)` | declares the player's object |
+| `asks_key()` | whether the story waits for a single key |
+| `key(name)`, `keys("a b enter")` | presses keys: a character, `enter`, `escape`, `delete`, `space`, `up`, `down`, `left`, `right`, or `f1` to `f12` |
+| `tick()`, `idle(n)` | lets the timer of the prompt run once or `n` times. No time passes otherwise |
+
 ## State
 
 | Function | Value |
@@ -94,7 +109,7 @@ Name objects and rooms by their text. Numbers change between releases. Use `#ID`
 
 Each seed prints one JSON row with `passed`, `commands` and `error`, which gives the script line and calls. A failed row has the `last` turn, and `--trace` lists every turn. A turn gives the command, room, output, waiting input instruction (`prompt`), the objects that `moved` with their old and new parents, the changed `flags` as object, attribute and new value, the changed `globals` with their old and new values, and whether the game drew a `random` number. The process fails unless every seed passes. Seeds follow dfrotz.
 
-A script that types 3000 commands, or computes for too long without typing one, fails.
+A script that types 3000 commands, or computes for too long without typing one, fails. In V4 and V5 a turn also has the text of the `status` window.
 
 ## Solutions
 
