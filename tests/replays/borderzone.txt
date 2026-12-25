@@ -1,0 +1,39 @@
+2
+script
+look
+inventory
+wait
+\t
+\t
+look
+examine tracks
+\t
+east
+\t
+\t
+\t
+look
+wait
+north
+examine chronograph
+\t
+take pen
+remove shoes
+wear shoes
+\t
+\t
+save
+restore
+wait 1 minute
+\t
+say "hello"
+score
+version
+again
+undo
+look
+xyzzy
+northeast
+wait
+hint
+quit

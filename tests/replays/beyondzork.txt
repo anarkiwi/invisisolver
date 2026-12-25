@@ -1,0 +1,45 @@
+no
+begin
+
+
+
+\.
+\.
+\^
+\^
+
+
+script
+look
+inventory
+examine tree
+east
+examine sea
+undo
+look
+north. south
+save
+restore
+look
+take all
+west
+wait
+score
+examine me
+attack tree
+again
+priority
+monitor
+look
+name me fred
+restart
+no
+version
+$verify
+say "hello"
+undo
+undo
+quit
+no
+quit
+yes

@@ -19,6 +19,7 @@ invisisolver STORY --audit-transition SOLUTION FROM_ID TO_ID GENERATOR SEED STAT
 invisisolver STORY --check-goals FIXTURE_JSON COMMAND_FILE
 invisisolver STORY --check GOALS COMMAND_FILE
 invisisolver STORY --play SCRIPT [--seeds=A-B] [--trace]
+invisisolver STORY --replay INPUTS SEED
 invisisolver STORY --oracle GOAL COMMAND_FILE [SEED]
 invisisolver STORY --refine=PROBE GOAL COMMAND_FILE [SEED]
 invisisolver STORY --victory ENDING [STATE_BUDGET]

@@ -1,6 +1,6 @@
 # V3 solver tools
 
-Run the [build and fixture setup](../README.md) including `./prepare.sh` after updates to `vm.patch`. Use trusted V3 images, instruction boundaries and routine headers. The VM can panic on invalid code. All addresses are byte offsets. Disassembler and probe PCs are hexadecimal, JSON addresses are decimal, and debugger numbers are decimal unless prefixed with `0x`.
+Run the [build and fixture setup](../README.md) including `./prepare.sh` after updates to `vm.patch`. Use trusted V3 images, instruction boundaries and routine headers. Story errors such as an empty stack or an invalid opcode end a run with the address of the instruction. Analysis of an address without code can panic. All addresses are byte offsets. Disassembler and probe PCs are hexadecimal, JSON addresses are decimal, and debugger numbers are decimal unless prefixed with `0x`.
 
 ## Find a command, then inspect it
 
@@ -96,6 +96,20 @@ printf 'blue\n' >target/blue.txt
 Both commands accept `--seed=N` and `--frotz`. Comparison aligns executed PCs and input events from boot, reports the first differing writes and traces dependencies of the last common instruction before control flow diverges. With identical paths the slice starts at the first differing write. A slice targets the last execution of `pc:HEX` or the last writers of a region.
 
 Event IDs index the complete execution. Turn zero is startup. Reads pair a slot with its last writer ID or null. Writes pair a slot with its final byte or null for frame slots. Frame slots start at `0x100000 + depth * 65536`, with locals at offsets 0–14 and stack entries from 16. The control link uses observed calls and branch postdominators. Slices explain recorded dependencies on one path. They can overapproximate dependencies within an instruction and omit untracked effects such as RNG state and external I/O. Full traces consume memory proportional to execution length.
+
+## Compare the interpreter with dfrotz
+
+```sh
+python tools/frotz.py target/trinity.z4 tests/replays/trinity.txt --seeds 5
+```
+
+The tool plays the same inputs with `--replay` and in dfrotz 2.54, and compares the transcripts of V3, V4 and V5 stories. `--replay INPUTS SEED` prints each stop as a line of JSON with the text, the upper window, its cursor, the timer and any error. Its random numbers follow dfrotz.
+
+An input file has one line for each prompt. A key prompt takes one character, and an empty line is the return key. Escapes follow dfrotz: `\1` to `\0` for F1 to F10, `\^`, `\.`, `\<` and `\>` for the cursor keys, `\[` for escape and `\t` to run the timer of a timed prompt once. The file has to turn the transcript on with the story's own command. Do not use a question mark, which dfrotz drops in some stories.
+
+Debian's dfrotz leaves out text in bold or italics on the screen, and does not end a line at a function key. To compare those, and the upper window, build dfrotz with `USE_UTF8=no` and a `default` case in `show_cell_normal` that prints the character, then pass it with `--screen`.
+
+`tools/test_frotz.py` checks every file in `tests/replays` after `fixturecache fetch tests/infocom.toml`.
 
 ## Rust integration
 

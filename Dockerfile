@@ -30,14 +30,16 @@ COPY requirements*.txt ./
 RUN pip install --no-cache-dir --only-binary=pystoneburner -r requirements-dev.txt && stoneburner --help
 
 FROM study-dependencies AS playback
+RUN apt-get update && apt-get install -y --no-install-recommends frotz && rm -rf /var/lib/apt/lists/*
 COPY tests/infocom.toml tests/
 RUN fixturecache fetch tests/infocom.toml
 COPY --from=binary /solver/target/release/invisisolver target/release/
 COPY --from=binary /solver/target/zork1.z3 target/
 COPY pyproject.toml ./
-COPY tools/__init__.py tools/test_scripts.py tools/
+COPY tools/__init__.py tools/frotz.py tools/test_frotz.py tools/test_scripts.py tools/
+COPY tests/replays/ tests/replays/
 COPY tests/scripts/ tests/scripts/
-RUN RAYON_NUM_THREADS=1 pytest -n auto --dist=worksteal --durations=5 -rs tools/test_scripts.py
+RUN RAYON_NUM_THREADS=1 pytest -n auto --dist=worksteal --durations=5 -rs tools/test_scripts.py tools/test_frotz.py
 
 FROM study-dependencies AS test
 ENV OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2
@@ -49,4 +51,4 @@ COPY --from=binary /solver/target/*.z3 target/
 COPY tests/study*.json tests/infocom.* tests/zil.toml tests/
 COPY tests/oracles/ tests/oracles/
 COPY tests/relations/ tests/relations/
-RUN pytest -n auto --dist=worksteal --ignore=tools/test_scripts.py --cov=tools.study --cov=tools.inventory --cov=tools.zil --cov=tools.zil_ablation --cov=tools.model --cov=tools.world --cov=tools.transitions --cov=tools.domains --cov=tools.flow --cov=tools.dispatch --cov=tools.why --cov=tools.symbolic --cov=tools.symbolic_memory --cov=tools.relations --cov=tools.suspended --cov=tools.exchange --cov=tools.ablation --cov=tools.repair_study --cov=tools.panel --cov=tools.routes --cov=tools.endings --cov-fail-under=86
+RUN pytest -n auto --dist=worksteal --ignore=tools/test_scripts.py --ignore=tools/test_frotz.py --cov=tools.study --cov=tools.inventory --cov=tools.zil --cov=tools.zil_ablation --cov=tools.model --cov=tools.world --cov=tools.transitions --cov=tools.domains --cov=tools.flow --cov=tools.dispatch --cov=tools.why --cov=tools.symbolic --cov=tools.symbolic_memory --cov=tools.relations --cov=tools.suspended --cov=tools.exchange --cov=tools.ablation --cov=tools.repair_study --cov=tools.panel --cov=tools.routes --cov=tools.endings --cov-fail-under=86

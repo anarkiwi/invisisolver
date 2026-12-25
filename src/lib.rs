@@ -51,6 +51,7 @@ impl UI for Output {
     fn print(&mut self, text: &str, _: TextStyle) {
         self.0.push_str(text);
     }
+    fn print_upper(&mut self, _: &str, _: TextStyle, _: u16, _: u16) {}
     fn print_object(&mut self, text: &str) {
         self.0.push_str(text);
     }
@@ -918,6 +919,12 @@ pub fn cli() -> Result<()> {
         && flag == "--evaluate"
     {
         return study::run(manifest, policy);
+    }
+    if let [file, flag, inputs, seed] = args.as_slice()
+        && flag == "--replay"
+    {
+        let inputs = fs::read_to_string(inputs)?;
+        return frotz::replay(&fs::read(file)?, &inputs, seed.parse()?);
     }
     if let [file, flag, rest @ ..] = args.as_slice() {
         let tool: fn(&[u8], &[String]) -> Result<()> = match flag.as_str() {
