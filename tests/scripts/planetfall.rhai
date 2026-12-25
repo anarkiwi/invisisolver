@@ -216,7 +216,7 @@ task("course", ["shuttle"], || {
     cmd("insert good bedistor in cube");
 });
 
-// The booths wait only a moment for the button, too short for a drink. Global 186 is the level of
+// Every booth waits only a moment for its button, too short for a drink. Global 186 is the level of
 // the illness. From the third on the laser is too heavy without medicine.
 task("laser", ["shuttle"], || {
     off("thirst");
@@ -250,9 +250,9 @@ task("computer", ["defense", "course", "laser"], || {
     cmds("get miniaturization card; W; open door; W");
     keep_fed();
     cmds("SW; examine output; S");
+    off("thirst");
     cmds("slide miniaturization card through slot; type 384; E; N; N; turn dial to 1");
     cmd("look into relay");
-    off("thirst");
     wait_until(|| !within("speck", "micro-relay"), "burn speck");
     wait_until(|| peek(12) >= 10, "fire laser");
     cmds("S; throw laser into void; S; W; N; open desk; get mask; wear mask");

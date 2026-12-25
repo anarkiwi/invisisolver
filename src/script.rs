@@ -160,6 +160,8 @@ struct Player {
     /// The nesting of predictions in which tasks are tried out for the needs in `open`.
     trying: usize,
     open: Vec<Upkeep>,
+    /// Commands typed since the player began to try them out.
+    tried: usize,
     /// The need that became due while a task was tried out.
     due: Option<Upkeep>,
     /// The task that runs now.
@@ -191,6 +193,7 @@ impl Player {
             upkeep: vec![],
             trying: 0,
             open: vec![],
+            tried: 0,
             due: None,
             task: None,
             seed,
@@ -504,10 +507,15 @@ fn settle(player: &Shared, context: &NativeCallContext, input: &Input) -> Outcom
     result?;
     // Only the course of the task counts, not what the task predicts itself.
     let open = {
-        let now = player.borrow();
+        let mut now = player.borrow_mut();
         let counts = now.depth > 0 && now.trying == now.depth && !now.ended;
+        now.tried += usize::from(counts);
         if counts { now.open.clone() } else { vec![] }
     };
+    if player.borrow().tried > COMMANDS {
+        let error = anyhow!("gave up after {COMMANDS} commands of the tasks ahead");
+        return halt(player, Err(error));
+    }
     if let Some(need) = due(&open, context)? {
         let error = anyhow!("{} is due", need.name);
         player.borrow_mut().due = Some(need);
@@ -541,6 +549,7 @@ fn foresee(
     let before = {
         let mut now = player.borrow_mut();
         let depth = now.depth + 1;
+        now.tried = 0;
         (
             std::mem::replace(&mut now.trying, depth),
             std::mem::replace(&mut now.open, needs.to_vec()),
@@ -568,6 +577,7 @@ fn foresee(
     });
     let mut now = player.borrow_mut();
     (now.trying, now.open, now.task) = before;
+    now.tried = 0;
     let need = now.due.take();
     // Trouble in a later task is reported when its turn comes.
     if first && need.is_none() {
@@ -1378,6 +1388,10 @@ mod tests {
         );
         let run = ahead(r#"throw "no egg";"#);
         assert_eq!(run.row["task"], "egg", "trouble belongs to its own task");
+        let run = ahead(r#"while true { cmd("wait"); }"#);
+        assert_eq!(run.row["task"], "egg", "an endless task ends where it is");
+        let reason = run.row["error"].as_str().unwrap();
+        assert!(reason.contains("after 3000 commands"), "{reason}");
         let hopeless = error(&game, &plan(r#"in_room("Forest Path")"#));
         assert!(
             hopeless.contains("post cannot wait until egg is done"),
