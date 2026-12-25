@@ -1,4 +1,9 @@
 // Beyond Zork
+//
+// The land that can be walked comes first. The mountains and the castle can only be reached on the
+// pterodactyl, which answers its whistle three times. Every task starts anywhere, with most things in the
+// pack, and leaves what is too bulky where the next task finds it. Monsters and thieves decide what works
+// on a turn, so excursions wait in a safe place until a prediction succeeds.
 
 // The story comes to this address after the earthquake, and only with the coconut in hand.
 win("pc=3ce61");
@@ -16,15 +21,17 @@ key("enter");
 cmds("yes; male; frank; yes; yes; no");
 key("space");
 
+/// The parser knows a thing by the last word of its name.
+fn noun(name) { name.split(" ").pop() }
+
 fn monsters() {
-    [["giant spider", "spider"], ["slug", "slug"], ["eldritch vapor", "vapor"], ["guttersnipe", "guttersnipe"],
-     ["hellhound", "hellhound"], ["cruel puppet", "puppet"], ["crocodile", "crocodile"], ["bloodworm", "bloodworm"],
-     ["rat-ant", "rat-ant"], ["discipline crab", "crab"]].filter(|monster| here(monster[0]))
+    ["giant spider", "slug", "eldritch vapor", "guttersnipe", "hellhound", "cruel puppet", "crocodile", "bloodworm",
+     "rat-ant", "discipline crab"].filter(|monster| here(monster))
 }
 
 /// Ways to spend a turn. A kick at a monster draws other random numbers than waiting does.
 fn moves() {
-    ["wait", "n", "ne", "e", "se", "s", "sw", "w", "nw", "u", "d"] + monsters().map(|monster| "kick " + monster[1])
+    ["wait", "n", "ne", "e", "se", "s", "sw", "w", "nw", "u", "d"] + monsters().map(|monster| "kick " + noun(monster))
 }
 
 /// Whether a condition would hold after a plan. A plan that finds no way out throws.
@@ -32,7 +39,13 @@ fn works(plan, condition) {
     try { return would(plan, condition); } catch { return false; }
 }
 
-fn passable(place) { works(|| walk(place), || survives(3)) }
+/// Whether a plan leaves the player well for some turns and still with every wand found so far that has a use.
+fn safe(plan, turns) {
+    let mine = finds().filter(|find| !["bubble gum card", wand("eversion")].contains(find) && owned(find));
+    works(plan, || mine.all(|find| owned(find)) && survives(turns))
+}
+
+fn passable(place) { safe(|| walk(place), 3) }
 
 /// Take a turn after which a condition holds. Global 124 counts turns, and a refused move takes none.
 fn turn(condition) {
@@ -45,8 +58,6 @@ fn survives(turns) {
     let now = peek(124);
     turns == 0 || moves().some(|step| would(step, || peek(124) > now && survives(turns - 1)))
 }
-
-fn endurance() { word(peek(166)) }
 
 /// The most endurance some moves leave after a number of turns.
 fn outlook(turns) {
@@ -74,9 +85,19 @@ fn reach(place) {
     walk(place);
 }
 
-fn get(object, word) {
-    reach(object);
-    must("take " + word, || carry(object));
+fn take(object) { must("take " + noun(object), || carry(object)); }
+
+/// Take a thing from the pack or from wherever it is.
+fn get(object) {
+    if carry(object) { return; }
+    if !within(object, "pack") { reach(object); }
+    take(object);
+}
+
+/// Pass turns until a plan is going to work, then carry it out.
+fn lucky(plan, condition) {
+    while !works(plan, condition) { cmd("wait"); }
+    act(plan);
 }
 
 /// Walk through the moor, where the vapor bars every way on some turns.
@@ -88,130 +109,80 @@ fn grope(place) {
     walk(place);
 }
 
-fn owned(id) { carry(id) || within(id, "pack") }
-
-/// Whether nothing found so far was stolen or left behind. One wand is sold for a charm.
-fn complete() {
-    finds().all(|find| find[1] == "card" || holder(find[0]) == "" || holder(find[0]) == "display case" || owned(find[0]))
-}
-
-/// Carry out a plan among monsters from a safe place, waiting there until it is going to work.
+/// Wait in a safe place until an excursion among monsters is going to work, then go.
 fn raid(plan) {
-    for turn in 0..100 {
-        if works(plan, || complete() && survives(1)) {
-            plan.call();
-            return;
-        }
-        cmd("wait");
-    }
+    while !safe(plan, 1) { cmd("wait"); }
     plan.call();
-    throw `the raid never works: ${finds().map(|find| [find[1], holder(find[0])])}`;
 }
 
 /// Look into the rooms of a floor until the stairs to the next one turn up.
-fn explore(rooms) {
-    for room in rooms {
+fn explore(table) {
+    for room in rooms(table) {
         if !flag(room, 21) { walk(room); }
     }
     cmd("u");
 }
 
 /// Climb a floor once its monster is where it lets the whole climb succeed.
-fn climb(rooms, above) {
-    while !works(|| explore(rooms), || in_room(above) && survives(3)) { evade(); }
-    explore(rooms);
+fn climb(table, above) {
+    while !works(|| explore(table), || in_room(above) && survives(3)) { evade(); }
+    explore(table);
 }
 
-/// Things whose kind changes from game to game. Property 50 of a wand is the routine that gives its power.
-fn finds() {
-    [["#157", "wand"], ["#432", "staff"], ["#346", "stave"], ["#146", "stick"], ["#419", "rod"], ["#203", "cane"],
-     ["#220", "card"]]
-}
+/// The wands, whose kinds change from game to game, and a card of some value.
+fn finds() { ["wand", "staff", "stave", "stick", "rod", "cane", "bubble gum card"] }
 
-fn power(kind) {
-    switch kind {
-        "annihilation" => -17771,
-        "sayonara" => -18604,
-        "anesthesia" => -18472,
-        "eversion" => -18265,
-        "levitation" => -18118,
-        "dispel" => -17667,
-    }
-}
+fn owned(object) { carry(object) || within(object, "pack") }
 
+/// The first find that meets a condition, or an empty string.
 fn first_find(condition) {
     for find in finds() {
-        if condition.call(find[0]) { return find[1]; }
+        if condition.call(find) { return find; }
     }
     ""
 }
 
-on("find", || first_find(|id| here(id)) != "", || cmd("take " + first_find(|id| here(id))));
+/// The rooms of a region that gets its map on the first visit, from the table at an address.
+fn rooms(table) {
+    let list = [];
+    for i in 1..=byte(table) { list.push(`#${byte(table + i)}`); }
+    list
+}
+
+/// Take what lies in a region entered now.
+fn collect(table) {
+    for place in rooms(table) {
+        for find in finds() {
+            if within(find, place) { walk(place); }
+        }
+    }
+    if rooms(table).some(|place| finds().some(|find| within(find, place))) { throw "stolen"; }
+}
+
+on("find", || first_find(|find| here(find)) != "", || cmd("take " + noun(first_find(|find| here(find)))));
 fn stow() {
-    on("pack", || monsters().is_empty() && first_find(|id| carry(id)) != "", || cmd(`put ${first_find(|id| carry(id))} in pack`));
+    on("pack", || monsters().is_empty() && first_find(|find| carry(find)) != "", || pack([first_find(|find| carry(find))]));
 }
-
-/// Put everything away that is not in use.
-fn tidy() {
-    for item in ["palimpsest", "phase blade", "whistle", "lantern", "arrow"] {
-        if carry(item) { cmd(`put ${item} in pack`); }
-    }
-    for find in finds() {
-        if carry(find[0]) { cmd(`put ${find[1]} in pack`); }
-    }
-}
-
 stow();
-on("salt", || here("slug") && carry("bit of salt"), || cmd("put salt on slug"));
 
-cmds("nw; take limp weed; put weed in pack; se; e; s; take lantern; open door; w; take rug; e; e");
-
-/// Take every find that lies in the regions entered so far. Making the map of a region puts its finds in place.
-fn collect() {
-    for find in finds() {
-        if holder(find[0]) != "" && !owned(find[0]) { walk(find[0]); }
-    }
+/// Put small things away.
+fn pack(words) {
+    for word in words { cmd(`put ${noun(word)} in pack`); }
 }
 
-// Global 121 is the position of the skyway car: 0 to 3 at the dock, 6, 9 and 12 at the towers.
-fn to_jungle() {
-    reach("Skyway Entrance");
-    wait_until(|| peek(121) == 2);
-    cmd("enter gondola");
-    wait_until(|| peek(121) == 6);
-    cmd("exit gondola");
-}
-
-fn from_jungle() {
-    reach("#73");
-    while !within("#197", "#285") {
-        if peek(121) == 6 { cmd("enter gondola"); } else { cmd("wait"); }
-    }
-    wait_until(|| peek(121) == 0);
-    cmd("exit gondola");
-}
-
-reach("Moor's Edge");
-raid(|| { cmd("s"); collect(); walk("Moor's Edge"); });
-reach("Babbling Brook");
-raid(|| { cmd("w"); collect(); walk("Babbling Brook"); });
-to_jungle();
-raid(|| { cmd("d"); walk("#47"); collect(); walk("#73"); });
-from_jungle();
-
-/// The name of the wand with a power, or an empty string while it is still in the cellar.
+/// The name of the wand with a power, or an empty string while the player lacks it.
 fn wand(kind) {
-    for find in finds() {
-        if prop(find[0], 50) == power(kind) && owned(find[0]) { return find[1]; }
-    }
-    ""
+    let power = #{ annihilation: -17771, sayonara: -18604, anesthesia: -18472, levitation: -18118, eversion: -18265,
+        dispel: -17667 }[kind];
+    first_find(|find| find != "bubble gum card" && prop(find, 50) == power && owned(find))
 }
 
 /// Take a wand in hand until the next call of stow().
 fn draw(kind) {
     let name = wand(kind);
+    if name == "" { throw `no ${kind}`; }
     off("pack");
-    if !carry(finds().find(|find| find[1] == name)[0]) { cmd("take " + name); }
+    if !carry(name) { take(name); }
     name
 }
 
@@ -219,54 +190,27 @@ fn draw(kind) {
 fn wield(kind, commands, condition) {
     let name = draw(kind);
     commands.replace("WAND", name);
-    while !works(commands, condition) { cmd("wait"); }
-    cmds(commands);
+    lucky(commands, condition);
     stow();
 }
 
-fn strength() { word(peek(166) + 2) }
-
-reach("Tidal Flats");
-cmd("take salt");
-reach("Ledge");
-cmd("say lightning");
-reach("Lighthouse");
-climb(["#94", "#27", "#98", "#19"], "#72");
-climb(["#14", "#76", "#7"], "#55");
-climb(["#4", "#58", "#117"], "#124");
-let banisher = if wand("annihilation") != "" { "annihilation" } else { "sayonara" };
-cmd("examine plate");
-wield(banisher, "open chest; point WAND at dorn; open chest", || in_room("#16"));
-wait_until(|| in_room("Lamp Room"));
-cmds("take palimpsest; take outline; put outline in pack; read palimpsest; put palimpsest in pack");
-raid(|| {
-    reach("Dusty Corner");
-    cmds("drop rug; rub feet on rug; touch bunnies; take ring; wear ring");
-    reach("Lamp Room");
-});
+/// Endurance, strength, dexterity, intelligence, compassion and luck are numbered from 0.
+fn trait_of(n) { word(peek(166) + 2 * n) }
+fn endurance() { trait_of(0) }
+fn strength() { trait_of(1) }
+fn compassion() { trait_of(4) }
 
 /// The Magick word that belongs to an object, by the text in its property 41.
 fn magick(object) {
-    switch prop(object, 41) {
-        -9423 => "smee",
-        -9418 => "yabba",
-        -9412 => "bok",
-        -9408 => "squirp",
-        -9401 => "stella",
-        -9394 => "blarn",
-        -9388 => "prosser",
-        -9380 => "yquem",
-        -9374 => "watkin",
-        -9367 => "jukes",
-        -9361 => "macuga",
-        _ => throw `no word on ${object}`
-    }
+    let words = [[-9423, "smee"], [-9418, "yabba"], [-9412, "bok"], [-9408, "squirp"], [-9401, "stella"], [-9394, "blarn"],
+        [-9388, "prosser"], [-9380, "yquem"], [-9374, "watkin"], [-9367, "jukes"], [-9361, "macuga"]];
+    words.find(|word| word[0] == prop(object, 41))[1]
 }
 
-/// Pass between the world and the Ethereal Plane.
+/// Pass between the world and the Ethereal Plane. The palimpsest takes the player there and back four times.
 fn gate() {
     if !carry("palimpsest") { cmd("take palimpsest"); }
-    cmd("say " + magick("palimpsest"));
+    cmds(`say ${magick("palimpsest")}; put palimpsest in pack`);
 }
 
 /// Cross the Ethereal Plane by directions and leave it again.
@@ -276,220 +220,333 @@ fn cross(directions) {
     gate();
 }
 
-/// Fetch the wand from the cellar under the pub. The door slams on the way back, so leave by the Ethereal Plane.
-fn cellar(directions) {
-    reach("Kitchen");
+/// Global 121 is the position of the skyway car: 0 to 3 at the dock, 6, 9 and 12 at the towers. The jungle is laid
+/// out on the first visit. The crocodile or the bloodworm bars some ways to the quicksand and back for good, so the
+/// first visit has to go there and to the wand as well.
+fn jungle(plan) {
+    reach("Skyway Entrance");
+    wait_until(|| peek(121) == 2);
+    cmd("enter gondola");
+    wait_until(|| peek(121) == 6);
+    cmd("exit gondola");
+    raid(|| {
+        cmd("d");
+        walk("Quicksand");
+        collect(0xd949);
+        walk("Quicksand");
+        plan.call();
+        walk("#73");
+    });
+    while !within("#197", "#285") { cmd(if peek(121) == 6 { "enter gondola" } else { "wait" }); }
+    wait_until(|| peek(121) == 0);
+    cmd("exit gondola");
+}
+
+/// Bring the wand out of a region beyond one of its neighbours. The region is laid out on the first visit, and a
+/// monster bars the way out of some dead ends for good, so nobody may cross it before.
+fn search(table, border, direction) {
+    if visited(table) { return; }
+    reach(border);
+    raid(|| { cmd(direction); collect(table); walk(border); });
+}
+
+fn visited(table) { rooms(table).some(|place| flag(place, 21)) }
+
+fn search_moor() { search(0xd921, "Moor's Edge", "s"); }
+fn search_forest() { search(0xd963, "Babbling Brook", "w"); }
+
+fn enter_pub() {
+    reach("Outside Pub");
+    cmds("open door; w");
+}
+
+/// Search the regions that hide a wand until one of some kinds is found. The tower hides one as well. The door of
+/// the cellar slams on the way back, so only the palimpsest leads out.
+fn seek(kinds) {
+    let searches = [search_moor, search_forest,
+        || if !visited(0xd949) { jungle(|| ()); },
+        || if owned("palimpsest") && !visited(0xd928) { search_cellar(); }];
+    for search in searches {
+        if kinds.some(|kind| wand(kind) != "") { return; }
+        search.call();
+    }
+}
+
+fn search_cellar() {
+    get("lantern");
+    enter_pub();
     // The cook opens up after mentioning the wine bottle.
+    reach("Kitchen");
     cmd("ask cook about onion");
     wait_until(|| flag("wine bottle", 4));
-    if !carry("lantern") { cmd("take lantern"); }
-    cmds("open door; light lantern");
-    raid(|| { cmd("d"); collect(); cross(directions); });
+    cmd("open door");
+    // The lantern burns for a few turns only.
+    raid(|| { cmds("light lantern; d"); collect(0xd928); cross([]); });
+    cmd("drop lantern");
 }
 
-// The dorn lets nobody touch the chest while it is about, and only annihilation keeps it away.
-if banisher == "sayonara" {
-    cross(["s"]);
-    cellar(["n"]);
-    reach("Lamp Room");
-    wield("annihilation", "close chest; point WAND at dorn", || !here("dorn") && survives(1));
-}
-cmds("close chest; take chest");
-gate();
-cmds("take blade; sw; cut outline with blade; sw");
-wait_until(|| !in_room("#125"));
-tidy();
-
-reach("Accardi-by-the-Sea");
-// Trying the door calls the grinder, who does away with the nymph. Without her warning he takes the chest.
-raid(|| {
-    walk("Outside Guild Hall");
-    cmd("n");
-    wait_until(|| !flag("warning nymph", 39));
-    cmds("give chest to grinder; take hurdy-gurdy");
-    if !carry("hurdy-gurdy") { throw "no hurdy-gurdy"; }
-});
-walk("Lobby");
-
-for kind in ["anesthesia", "levitation"] {
-    if wand(kind) == "" { cellar([]); }
-}
-
-let moor = ["Gasses", "Eyes", "Deep Mist", "Noises", "Mud Flats", "Odors"];
-reach("Moor's Edge");
-// The vapor steals from the hands, not from the pack. It bars the only way out of a dead end until it has stolen
-// something, so carry things that are of no more use.
-cmd("drop hurdy-gurdy");
-for bait in ["palimpsest", "lantern"] {
-    if !carry(bait) { cmd("take " + bait); }
-}
-// Seeing the whole moor brings the pterodactyl.
-raid(|| {
-    for place in moor {
-        if !flag(place, 21) { grope(place); }
+/// Go down the tower when the spider leaves the way free, or else cross to the Hilltop.
+fn leave_tower() {
+    for turn in 0..30 {
+        if passable("Hilltop") {
+            walk("Hilltop");
+            return;
+        }
+        cmd("wait");
     }
-    grope("Moor's Edge");
-});
-let name = draw("anesthesia");
-cmd("take weed");
-raid(|| {
-    grope("pterodactyl");
-    cmds(`point ${name} at pterodactyl; take arrow; put weed on wound; take whistle`);
-    grope("Moor's Edge");
-    // Flag 13 of the pterodactyl is its wound.
-    if !carry("whistle") || flag("pterodactyl", 13) { throw "robbed"; }
-});
-stow();
-tidy();
-cmd("take hurdy-gurdy");
+    cross(["s"]);
+}
 
-reach("Edge of Storms");
-cmd("take goblet");
-cmd("w");
+on("salt", || here("slug") && carry("bit of salt"), || cmd("put salt on slug"));
+// The market crowd shakes a fish cake loose, which feeds the mind.
+on("cake", || here("fish cake"), || cmds("take cake; eat cake"));
+
+// A dorn guards the chest. One of the wands destroys it and another sends it away for a while.
+task("lighthouse", [], || {
+    seek(["annihilation", "sayonara"]);
+    reach("Tidal Flats");
+    cmd("take salt");
+    reach("Ledge");
+    cmd("say lightning");
+    reach("Lighthouse");
+    climb(0xd92f, "#72");
+    climb(0xd934, "#55");
+    climb(0xd939, "#124");
+    cmd("examine plate");
+    let banisher = if wand("annihilation") != "" { "annihilation" } else { "sayonara" };
+    wield(banisher, "open chest; point WAND at dorn; open chest", || in_room("#16"));
+    wait_until(|| in_room("Lamp Room"));
+    cmds("take palimpsest; take outline; read palimpsest");
+    pack(["palimpsest", "outline"]);
+    leave_tower();
+});
+
+task("ring", ["lighthouse"], || {
+    enter_pub();
+    get("bearskin rug");
+    cmd("e");
+    reach("Dusty Corner");
+    cmds("drop rug; rub feet on rug; touch bunnies; take ring; wear ring");
+    leave_tower();
+});
+
+// The dorn that was only sent away is back, and lets nobody touch the chest until it is destroyed.
+// Trying the door calls the grinder, who does away with the nymph. Without her warning he takes the chest.
+task("hurdy-gurdy", ["lighthouse"], || {
+    // Flag 39 of the dorn is its life.
+    let alive = flag("dorn", 39);
+    if alive { seek(["annihilation"]); }
+    reach("Lamp Room");
+    if alive { wield("annihilation", "close chest; point WAND at dorn", || !here("dorn") && survives(1)); }
+    must("close chest; take chest", || carry("sea chest"));
+    leave_tower();
+    reach("Accardi-by-the-Sea");
+    raid(|| {
+        walk("Outside Guild Hall");
+        cmd("n");
+        wait_until(|| !flag("warning nymph", 39));
+        cmds("give chest to grinder; take hurdy-gurdy");
+        if !carry("hurdy-gurdy") { throw "no hurdy-gurdy"; }
+    });
+    walk("Lobby");
+    bring("hurdy-gurdy", "hurdy-gurdy", "Edge of Storms");
+});
+
+// The Implementors dine above the fields. They part with the goblet once the coconut is stolen.
+task("goblet", ["lighthouse"], || {
+    reach("Hilltop");
+    gate();
+    cmds("take blade; w; cut outline with blade; w");
+    wait_until(|| !in_room("#125"));
+    pack(["outline"]);
+});
+
+task("whistle", ["lighthouse"], || {
+    seek(["anesthesia"]);
+    seek(["eversion"]);
+    get("limp weed");
+    pack(["weed"]);
+    reach("Moor's Edge");
+    // The vapor steals from the hands, not from the pack, and the latest thing first. It bars the only way out
+    // of a dead end until it has stolen something. The wand of eversion will do, and then the arrow.
+    let name = draw("anesthesia");
+    cmds(`take weed; take ${wand("eversion")}`);
+    raid(|| {
+        // The pterodactyl lands once the whole moor has been seen.
+        for place in rooms(0xd921) {
+            if !flag(place, 21) { grope(place); }
+        }
+        grope("pterodactyl");
+        cmds(`point ${name} at pterodactyl; take arrow; put weed on wound; take whistle`);
+        grope("Moor's Edge");
+        // Flag 13 of the pterodactyl is its wound.
+        if !carry("whistle") || flag("pterodactyl", 13) { throw "robbed"; }
+    });
+    stow();
+    pack(["whistle"]);
+    cmd("drop arrow");
+});
+
+/// Go into the fields, where the goblet keeps the lightning off, do something, and leave the tools at the edge.
+fn fields(plan) {
+    let tools = ["goblet", "hurdy-gurdy", "key"];
+    reach("Edge of Storms");
+    for tool in tools { cmd("take " + tool); }
+    cmd("w");
+    for field in rooms(0xd93e) {
+        if !flag(field, 21) { walk(field); }
+    }
+    plan.call();
+    walk("Edge of Storms");
+    for tool in tools { cmd("drop " + tool); }
+}
 
 // The compass rose steers the wind. Color shows which key the corbies fear, and the farm house brings it.
-for field in ["#10", "#63", "#84", "#104", "#110", "#123"] {
-    if !flag(field, 21) { walk(field); }
-}
-walk("#394");
-cmds("close hurdy-gurdy; turn dial to eye; turn crank right; examine scarecrow");
-wait_until(|| !flag("#387", 29));
-// Global 7 is the field where the house came down.
-walk(`#${peek(7)}`);
-cmd("in");
-wait_until(|| holder("#197") == "Farm House" && peek(10) == 0);
-cmds("open door; out; examine flowers");
-wait_until(|| flag("jewel box", 45));
-// Global 24 is the key with the color of that scarecrow.
-let color = #{ "#133": "mauve", "#165": "puce", "#431": "lavender" }[`#${peek(24)}`];
-must(`take ${color} key`, || carry(`#${peek(24)}`));
-walk("#81");
-must("take rose", || carry("#280"));
-cmd("put rose in pack");
+task("rose", ["goblet", "hurdy-gurdy"], || fields(|| {
+    walk("#394");
+    cmds("close hurdy-gurdy; turn dial to eye; turn crank right; examine scarecrow");
+    wait_until(|| !flag("#387", 29));
+    // Global 7 is the field where the house came down.
+    walk(`#${peek(7)}`);
+    cmd("in");
+    wait_until(|| holder("#197") == "Farm House" && peek(10) == 0);
+    cmds("open door; out; examine flowers");
+    wait_until(|| flag("jewel box", 45));
+    // Global 24 is the key with the color of that scarecrow.
+    let color = #{ "#133": "mauve", "#165": "puce", "#431": "lavender" }[`#${peek(24)}`];
+    must(`take ${color} key`, || carry(`#${peek(24)}`));
+    walk("#81");
+    take("rose");
+    pack(["rose"]);
+}));
 
 // Charms against the lucksuckers of the caverns.
-walk("four-leaf clover");
-must("take clover", || carry("four-leaf clover"));
-cmd("put clover in pack");
-walk("butterfly");
-wait_until(|| within("butterfly", "goblet"));
-cmds("open hurdy-gurdy; put goblet in hurdy-gurdy; close hurdy-gurdy; turn dial to clock; turn crank left; open hurdy-gurdy");
-must("take caterpillar", || carry("#388"));
-cmds("drop hurdy-gurdy; drop key");
+task("clover", ["goblet"], || fields(|| {
+    walk("four-leaf clover");
+    take("four-leaf clover");
+    pack(["clover"]);
+}));
 
-// Every use of the levitation wand takes most of the strength. The unicorn thanks with compassion.
-fn levitate(target, condition) { wield("levitation", `point WAND at ${target}`, condition); }
-
-fn compassion() { word(peek(166) + 8) }
-
-// Leaving the busy market shakes a fish cake loose, which feeds the mind.
-fn wits() { word(peek(166) + 6) }
-
-reach("South Market");
-cmd("n");
-must("take cake", || carry("fish cake"));
-cmd("eat cake");
-// The spent wand pays for the third charm.
-cmds("n; open door; w");
-let name = draw("anesthesia");
-cmd(`buy rabbit's foot with ${name}`);
-must("take foot", || carry("rabbit's foot"));
-cmd("put foot in pack");
-stow();
-cmds("open door; e");
-
-reach("Stablehouse");
-tidy();
-let before = compassion();
-levitate("unicorn", || compassion() > before);
-wait_until(|| strength() > 5);
-levitate("saddle", || here("saddle"));
-tidy();
-get("saddle", "saddle");
-must("take horseshoe", || carry("old horseshoe"));
-cmd("put horseshoe in pack");
-
-to_jungle();
-raid(|| {
-    cmd("d");
-    walk("Quicksand");
-    let thanks = compassion();
-    let name = draw("levitation");
-    cmds(`point ${name} at baby hungus`);
-    if compassion() == thanks { throw "no thanks"; }
-    walk("#73");
-    stow();
+task("horseshoe", [], || {
+    search_moor();
+    get("old horseshoe");
+    pack(["horseshoe"]);
 });
-from_jungle();
-reach("Mizniaport");
 
-// Global 171 is the region below while flying.
-fn fly(legs) {
+task("market", ["lighthouse"], || {
+    search_forest();
+    reach("South Market");
+    cmd("n");
+    walk("North Market");
+    cmds("open door; w; take card; buy rabbit's foot with card");
+    take("rabbit's foot");
+    pack(["foot"]);
+    cmds("open door; e");
+});
+
+task("caterpillar", ["goblet", "hurdy-gurdy"], || fields(|| {
+    // It may have left the fields for a while.
+    wait_until(|| works(|| walk("butterfly"), || true));
+    walk("butterfly");
+    // It perches on the goblet, which ages it in the hurdy-gurdy.
+    lucky("open hurdy-gurdy; put goblet in hurdy-gurdy; close hurdy-gurdy; turn dial to clock; turn crank left; "
+        + "open hurdy-gurdy; take caterpillar", || carry("#388"));
+    cmd("take goblet");
+}));
+
+// Every use of the levitation wand takes most of the strength. The animals thank with compassion.
+task("saddle", ["lighthouse"], || {
+    seek(["levitation"]);
+    reach("Stablehouse");
+    let before = compassion();
+    wait_until(|| strength() > 5);
+    wield("levitation", "point WAND at unicorn", || compassion() > before);
+    wait_until(|| strength() > 5);
+    wield("levitation", "point WAND at saddle", || here("saddle"));
+    get("saddle");
+    bring("saddle", "saddle", "Mizniaport");
+});
+
+task("hungus", ["lighthouse"], || {
+    seek(["levitation"]);
+    let before = compassion();
+    jungle(|| {
+        cmds(`point ${draw("levitation")} at baby hungus`);
+        if compassion() == before { throw "no thanks"; }
+        stow();
+    });
+});
+
+solve();
+
+reach("Mizniaport");
+cmd("take saddle");
+
+/// Call the pterodactyl and fly round to a region. Global 171 is the region below. The rose turns the wind to
+/// the back of the pterodactyl.
+fn fly(region) {
+    let legs = #{ "14": ["nw", "se"], "10": ["ne", "sw"], "7": ["se", "nw"], "13": ["w", "e"], "12": ["sw", "ne"] };
     cmds("take whistle; blow whistle; put whistle in pack; take rose");
     if carry("saddle") { cmd("put saddle on pterodactyl"); }
     cmds("mount pterodactyl; u");
-    glide(legs);
-}
-
-fn glide(legs) {
-    // The rose turns the wind to the back of the pterodactyl.
-    let back = #{ n: "s", ne: "sw", e: "w", se: "nw", s: "n", sw: "ne", w: "e", nw: "se" };
-    for leg in legs {
-        cmd(`turn rose to ${back[leg[0]]}`);
-        must(leg[0], || peek(171) == leg[1]);
+    while peek(171) != region {
+        let below = peek(171);
+        let leg = legs[`${below}`];
+        cmd("turn rose to " + leg[1]);
+        must(leg[0], || peek(171) != below);
     }
     cmds("d; dismount pterodactyl; put rose in pack");
 }
 
-fly([["w", 12], ["sw", 14]]);
-cmds("s; w; w; open mailbox; take leaflet; read leaflet; open parcel; put burin in pack; open door; s");
-cmds("search chemicals; take black hemisphere; put black hemisphere in pack; read diary");
-
-// The snowdrift on the trail to the peak is a wight. Banish it or burn it from the safety of the laboratory.
-fn blast(monster, target) {
-    let name = draw(if wand("sayonara") != "" { "sayonara" } else { "annihilation" });
-    cmds(`n; w; point ${name} at ${target}`);
-    if here(monster) { throw "still there"; }
-    cmd("s");
-    stow();
+/// Go to the mountains. Property 29 of a room is its region.
+fn mountains() {
+    if prop(room(), 29) != 14 { fly(14); }
 }
-raid(|| blast("snow wight", "wight"));
-wait_until(|| strength() > 5);
 
-// The dome bursts into a lava flow that reaches the village in global 4 turns. Global 146 is the time it glows,
-// when only the ring keeps the heat off and a glyph can still be written.
-let name = draw("dispel");
-cmds(`take burin; n; w; point ${name} at dome; e; e; n`);
-wait_until(|| peek(4) == 0);
-cmds("s; inscribe glyph with burin");
-stow();
-wait_until(|| here("Cardinal Toolbox"));
-cmd("ask toolbox for reliquary");
-cmds("drop burin; open reliquary; take white hemisphere; drop reliquary; take black hemisphere; put peg in hole");
+task("sphere", [], || {
+    mountains();
+    reach("Thriff");
+    cmds("s; w; w; open mailbox; take leaflet; read leaflet; open parcel; put burin in pack; open door; s");
+    cmds("search chemicals; take black hemisphere; put black hemisphere in pack; read diary");
+    // The snowdrift on the trail to the peak is a wight. Banish it or burn it from the safety of the laboratory.
+    raid(|| {
+        let name = draw(if wand("sayonara") != "" { "sayonara" } else { "annihilation" });
+        cmds(`n; w; point ${name} at wight`);
+        if here("snow wight") { throw "still there"; }
+        cmd("s");
+        stow();
+    });
+    wait_until(|| strength() > 5);
+    // The dome bursts into a lava flow that reaches the village in global 4 turns. While it glows, only the ring
+    // keeps the heat off and a glyph can still be written.
+    let name = draw("dispel");
+    cmds(`take burin; n; w; point ${name} at dome; e; e; n`);
+    wait_until(|| peek(4) == 0);
+    cmds("s; inscribe glyph with burin");
+    stow();
+    wait_until(|| here("Cardinal Toolbox"));
+    cmd("ask toolbox for reliquary");
+    cmds("drop burin; open reliquary; take white hemisphere; drop reliquary; take black hemisphere; put peg in hole");
+    must("put sphere in pack", || within("#340", "pack"));
+});
 
 // Hunters follow the tracks of the minx, and hiding it from them takes compassion.
-reach("Mountain Pasture");
-wait_until(|| here("footprints"));
-cmd("erase footprints");
-wait_until(|| here("minx"));
+task("minx", [], || {
+    mountains();
+    reach("Mountain Pasture");
+    wait_until(|| here("footprints"));
+    cmd("erase footprints");
+    wait_until(|| here("minx"));
+});
 
-fly([["nw", 10]]);
-// Global 37 counts the turns of the royal scene.
-cmds("hide behind bush; take root; eat root");
-wait_until(|| peek(37) == 0 && holder("crystal jar") != "");
-cmds("exit bush; open statue");
-must("take jar", || carry("crystal jar"));
-
-// Global 165 is the scene in the gray sphere, whose warlock speaks the word that opens the walls.
-wait_until(|| wits() > 68);
-while peek(165) != 1 { cmd("look in sphere"); }
-
-fly([["ne", 7], ["se", 13], ["w", 12], ["sw", 14]]);
-reach("Rock Wall");
-tidy();
-cmds("drop sphere; drop caterpillar; open jar; take clover; take horseshoe; take foot");
-must("take circlet", || carry("circlet"));
-cmds(`say "${magick("#433")}"; open door`);
+task("jar", [], || {
+    fly(10);
+    // Global 37 counts the turns of the royal scene.
+    cmds("hide behind bush; take root; eat root");
+    wait_until(|| peek(37) == 0 && holder("crystal jar") != "");
+    cmds("exit bush; open statue");
+    take("crystal jar");
+});
 
 /// The address of an exit, or 0 when the room has none that way.
 fn way_out(room, direction) {
@@ -541,25 +598,35 @@ fn reflect(way, turn) {
     careful(`turn mirror to ${names[facing % 8]}`);
 }
 
-let ways = ["n", "ne", "e", "se", "s", "sw", "w", "nw"];
 // The caverns are laid out on entering them, and the lucksuckers burst mirrors. The shadow stands in the
 // southeast corner, so the last turn of the beam is the same for every way in.
-let last = || {
-    careful("in");
-    let route = beam();
-    if route == () || bends(route) > 5 { throw "too few mirrors"; }
-    let way = 7;
-    for turn in route.turns {
-        if turn != 0 { reflect(way, turn); }
-        way = (way + turn) % 8;
-        careful(ways[way]);
-        // Global 62 is the light.
-        if peek(62) == 0 { throw "no beam"; }
-    }
-    reflect(way, 6);
-    if holder("shadow") != "" { throw "the shadow remains"; }
-    cmds("search plunder; take coconut; wait; wait; wait; wait");
-};
-while !works(last, || asks_key()) { cmd("wait"); }
-last.call();
-key("space");
+// Global 165 is the scene in the gray sphere, whose warlock speaks the word that opens the walls. The shadow
+// takes most of the compassion.
+task("coconut", ["sphere", "minx", "jar"], || {
+    mountains();
+    cmd("take sphere");
+    wait_until(|| peek(165) == 1, "look in sphere");
+    reach("Rock Wall");
+    cmds("drop sphere; drop caterpillar; open jar; take clover; take horseshoe; take foot");
+    take("circlet");
+    cmds(`say "${magick("#433")}"; open door`);
+    lucky(|| {
+        careful("in");
+        let route = beam();
+        if route == () || bends(route) > 5 { throw "too few mirrors"; }
+        let way = 7;
+        for turn in route.turns {
+            if turn != 0 { reflect(way, turn); }
+            way = (way + turn) % 8;
+            careful(["n", "ne", "e", "se", "s", "sw", "w", "nw"][way]);
+            // Global 62 is the light.
+            if peek(62) == 0 { throw "no beam"; }
+        }
+        reflect(way, 6);
+        if holder("shadow") != "" { throw "the shadow remains"; }
+        cmds("search plunder; take coconut; wait; wait; wait; wait");
+    }, || asks_key());
+    key("space");
+});
+
+solve();
