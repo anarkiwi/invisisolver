@@ -20,12 +20,22 @@ pub(super) enum Order {
     Shuffled,
     /// The same with one constraint turned round. The task then waits for what the other waited for.
     Reversed(Edge),
+    /// As declared, without one upkeep.
+    Neglected(String),
 }
 
 pub(super) struct Task {
     pub name: String,
     pub after: Vec<String>,
     pub body: FnPtr,
+}
+
+/// A need that has to be met between tasks before it becomes due.
+#[derive(Clone)]
+pub(super) struct Upkeep {
+    pub name: String,
+    pub due: FnPtr,
+    pub step: FnPtr,
 }
 
 /// A step of the SplitMix64 generator.
@@ -83,8 +93,8 @@ pub(super) fn schedule(
                 .join(", ")
         );
         let pick = match order {
-            Order::Declared => 0,
-            _ => draw(&mut state) % ready.len(),
+            Order::Declared | Order::Neglected(_) => 0,
+            Order::Shuffled | Order::Reversed(_) => draw(&mut state) % ready.len(),
         };
         found.push(left.remove(ready[pick]));
     }

@@ -9,7 +9,7 @@ use crate::{
 };
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use encrusted_heart::{instruction::Opcode, zscii::ZChar};
-use plan::{Edge, Order, Task};
+use plan::{Edge, Order, Task, Upkeep};
 use rayon::prelude::*;
 use rhai::{AST, Array, Dynamic, Engine, EvalAltResult, FnPtr, INT, NativeCallContext, Scope};
 use serde_json::{Value, json};
@@ -154,6 +154,12 @@ struct Player {
     /// Declared tasks that have not started, and every constraint so far.
     tasks: Vec<Task>,
     edges: Vec<Edge>,
+    upkeep: Vec<Upkeep>,
+    /// The nesting of predictions in which tasks are tried out for the needs in `open`.
+    trying: usize,
+    open: Vec<Upkeep>,
+    /// The need that became due while a task was tried out.
+    due: Option<Upkeep>,
     /// The task that runs now.
     task: Option<String>,
 }
@@ -179,9 +185,29 @@ impl Player {
             order,
             tasks: vec![],
             edges: vec![],
+            upkeep: vec![],
+            trying: 0,
+            open: vec![],
+            due: None,
             task: None,
             seed,
         }
+    }
+
+    /// Declare a need, unless the run leaves it out.
+    fn provide(&mut self, name: &str, due: FnPtr, step: FnPtr) -> Result<()> {
+        ensure!(
+            self.upkeep.iter().all(|need| need.name != name),
+            "two needs are named {name:?}"
+        );
+        if !matches!(&self.order, Order::Neglected(other) if other == name) {
+            self.upkeep.push(Upkeep {
+                name: name.to_owned(),
+                due,
+                step,
+            });
+        }
+        Ok(())
     }
 
     fn test(&mut self, atom: &str) -> Result<Rc<Test>> {
@@ -464,14 +490,115 @@ fn settle(player: &Shared, context: &NativeCallContext, input: &Input) -> Outcom
     }
     player.borrow_mut().rules.handling = true;
     let handlers = player.borrow().rules.handlers.clone();
-    let result = handlers.iter().try_for_each(|(_, when, body)| {
+    let result: Outcome<()> = handlers.iter().try_for_each(|(_, when, body)| {
         if !player.borrow().ended && when.call_within_context::<bool>(context, ())? {
             let _ = body.call_within_context::<Dynamic>(context, ())?;
         }
         Ok(())
     });
     player.borrow_mut().rules.handling = false;
-    result
+    result?;
+    // Only the course of the task counts, not what the task predicts itself.
+    let open = {
+        let now = player.borrow();
+        let counts = now.depth > 0 && now.trying == now.depth && !now.ended;
+        if counts { now.open.clone() } else { vec![] }
+    };
+    if let Some(need) = due(&open, context)? {
+        let error = anyhow!("{} is due", need.name);
+        player.borrow_mut().due = Some(need);
+        return halt(player, Err(error));
+    }
+    Ok(())
+}
+
+/// The first need that is due now.
+fn due(needs: &[Upkeep], context: &NativeCallContext) -> Outcome<Option<Upkeep>> {
+    for need in needs {
+        if need.due.call_within_context::<bool>(context, ())? {
+            return Ok(Some(need.clone()));
+        }
+    }
+    Ok(None)
+}
+
+fn call(context: &NativeCallContext, body: &FnPtr) -> Outcome<Dynamic> {
+    body.call_within_context(context, ())
+}
+
+/// Try out the first of some tasks, and the next ones for as long as a need cannot be met between
+/// them. Returns the need that becomes due on the way.
+fn foresee(
+    player: &Shared,
+    context: &NativeCallContext,
+    needs: &[Upkeep],
+    tasks: &[&Task],
+) -> Outcome<Option<Upkeep>> {
+    let before = {
+        let mut now = player.borrow_mut();
+        let depth = now.depth + 1;
+        (
+            std::mem::replace(&mut now.trying, depth),
+            std::mem::replace(&mut now.open, needs.to_vec()),
+            now.task.clone(),
+        )
+    };
+    let mut first = true;
+    let tried = predict(player, || {
+        for task in tasks {
+            if !first {
+                let (open, met) = needs.iter().cloned().partition(|need| {
+                    let met = predict(player, || call(context, &need.step).map(|_| Dynamic::TRUE));
+                    !met.is_ok_and(|met| met.is_bool())
+                });
+                if Vec::is_empty(&open) || player.borrow().ended {
+                    break;
+                }
+                player.borrow_mut().open = open;
+                meet(player, context, &met, &[task])?;
+            }
+            let _ = call(context, &task.body)?;
+            first = false;
+        }
+        Ok(Dynamic::UNIT)
+    });
+    let mut now = player.borrow_mut();
+    (now.trying, now.open, now.task) = before;
+    let need = now.due.take();
+    // Trouble in a later task is reported when its turn comes.
+    if first && need.is_none() {
+        let _ = tried?;
+    }
+    Ok(need)
+}
+
+/// Meet every need that would otherwise become due before there is another chance.
+fn meet(
+    player: &Shared,
+    context: &NativeCallContext,
+    needs: &[Upkeep],
+    tasks: &[&Task],
+) -> Outcome<()> {
+    let mut last = None;
+    loop {
+        player.borrow_mut().task = Some(tasks[0].name.clone());
+        if needs.is_empty() {
+            break;
+        }
+        let need = match due(needs, context)? {
+            None => foresee(player, context, needs, tasks)?,
+            need => need,
+        };
+        let Some(need) = need else { break };
+        if last.as_ref() == Some(&need.name) {
+            let error = anyhow!("{} cannot wait until {} is done", need.name, tasks[0].name);
+            return raise(Err(error));
+        }
+        player.borrow_mut().task = Some(need.name.clone());
+        let _ = call(context, &need.step)?;
+        last = Some(need.name);
+    }
+    Ok(())
 }
 
 /// Run the declared tasks in the order that was asked for.
@@ -490,9 +617,11 @@ fn solve(player: &Shared, context: &NativeCallContext) -> Outcome<()> {
         let names: Vec<_> = tasks.iter().map(|t| (&t.name[..], &t.after[..])).collect();
         raise(plan::schedule(&names, &now.order, now.seed))?
     };
-    for task in order.into_iter().map(|i| &tasks[i]) {
-        player.borrow_mut().task = Some(task.name.clone());
-        let _ = task.body.call_within_context::<Dynamic>(context, ())?;
+    let tasks: Vec<_> = order.into_iter().map(|i| &tasks[i]).collect();
+    let needs = player.borrow().upkeep.clone();
+    for (i, task) in tasks.iter().enumerate() {
+        meet(player, context, &needs, &tasks[i..])?;
+        let _ = call(context, &task.body)?;
     }
     player.borrow_mut().task = None;
     Ok(())
@@ -613,6 +742,8 @@ fn engine(player: &Shared) -> Engine {
         });
         anyhow::Ok(())
     });
+    host!("upkeep", |p, name: &str, due: FnPtr, step: FnPtr| p
+        .provide(name, due, step));
     host!("won", |p| anyhow::Ok(p.won()));
     // These call back into the script, so they borrow the player only while no script code runs.
     macro_rules! act {
@@ -658,6 +789,7 @@ struct Run {
     passed: bool,
     row: Value,
     edges: Vec<Edge>,
+    needs: Vec<String>,
 }
 
 fn play(game: &Arc<Game>, source: &str, seed: u32, trace: bool, order: &Order) -> Run {
@@ -690,19 +822,30 @@ fn play(game: &Arc<Game>, source: &str, seed: u32, trace: bool, order: &Order) -
     } else if !passed {
         row["last"] = json!(player.turns.last());
     }
-    let edges = std::mem::take(&mut player.edges);
-    Run { passed, row, edges }
+    Run {
+        passed,
+        row,
+        edges: std::mem::take(&mut player.edges),
+        needs: player.upkeep.drain(..).map(|need| need.name).collect(),
+    }
 }
 
-/// Turn each constraint round and report whether the script still wins.
+/// Turn each constraint round and leave out each upkeep, and report whether the script still wins.
 fn explain(game: &Arc<Game>, source: &str, seeds: RangeInclusive<u32>) -> Result<()> {
     let first = play(game, source, *seeds.start(), false, &Order::Declared);
     ensure!(first.passed, "the script fails as declared: {}", first.row);
-    let rows: Vec<_> = first
-        .edges
-        .par_iter()
-        .map(|edge| {
-            let order = Order::Reversed(edge.clone());
+    let edges = first.edges.into_iter().map(|edge| {
+        let row = json!({"task": edge.task, "after": edge.after});
+        (row, Order::Reversed(edge))
+    });
+    let needs = first.needs.into_iter().map(|name| {
+        let row = json!({"upkeep": name});
+        (row, Order::Neglected(name))
+    });
+    let trials: Vec<_> = edges.chain(needs).collect();
+    let rows: Vec<_> = trials
+        .into_par_iter()
+        .map(|(mut row, order)| {
             let runs = seeds.clone().into_par_iter();
             let runs: Vec<_> = runs.map(|s| play(game, source, s, false, &order)).collect();
             let won = runs.iter().filter(|run| run.passed).count();
@@ -714,15 +857,12 @@ fn explain(game: &Arc<Game>, source: &str, seeds: RangeInclusive<u32>) -> Result
                 Some(_) if won > 0 => "safer",
                 Some(_) => "needed",
             };
-            json!({
-                "task": edge.task,
-                "after": edge.after,
-                "verdict": verdict,
-                "won": won,
-                "played": runs.len(),
-                "in": failed.map(|row| &row["task"]),
-                "error": error,
-            })
+            row["verdict"] = json!(verdict);
+            row["won"] = json!(won);
+            row["played"] = json!(runs.len());
+            row["in"] = json!(failed.map(|row| &row["task"]));
+            row["error"] = json!(error);
+            row
         })
         .collect();
     for row in &rows {
@@ -731,7 +871,10 @@ fn explain(game: &Arc<Game>, source: &str, seeds: RangeInclusive<u32>) -> Result
     let count = |verdict| rows.iter().filter(|r| r["verdict"] == verdict).count();
     let (needed, safer) = (count("needed"), count("safer"));
     eprintln!("needed {needed}, safer {safer} of {}", rows.len());
-    ensure!(needed + safer == rows.len(), "some constraints do nothing");
+    ensure!(
+        needed + safer == rows.len(),
+        "some constraints or upkeep do nothing"
+    );
     Ok(())
 }
 
@@ -1099,5 +1242,78 @@ mod tests {
             let error = error(&game, source);
             assert!(error.contains(reason), "{source}: {error}");
         }
+    }
+
+    #[test]
+    #[ignore = "requires fixtures"]
+    fn needs_are_met_before_they_become_due() {
+        let game = load("zork1");
+        let plan = |due: &str| {
+            format!(
+                r#"
+                win("in=leaflet:cretin");
+                win("in=jewel-encrusted egg:cretin");
+                upkeep("post", || {due}, || {{ walk("West of House"); cmds("open mailbox; get leaflet"); }});
+                task("look", [], || {{ would("n", || false); cmd("look"); }});
+                task("egg", ["look"], || {{ walk("Up a Tree"); cmd("get egg"); }});
+                solve();
+                "#
+            )
+        };
+        let good = plan(r#"in_room("Forest Path") && !carry("leaflet")"#);
+        let run = play(&game, &good, 1, true, &Order::Declared);
+        assert!(run.passed, "{}", run.row["error"]);
+        let turns = run.row["turns"].as_array().unwrap();
+        let mut order: Vec<_> = turns.iter().filter_map(|t| t["task"].as_str()).collect();
+        order.dedup();
+        assert_eq!(order, ["look", "post", "egg"]);
+        let neglected = play(&game, &good, 1, false, &Order::Neglected("post".into()));
+        assert!(!neglected.passed);
+        let foreseen = plan(r#"in_room("North of House") && !carry("leaflet")"#);
+        let run = play(&game, &foreseen, 1, true, &Order::Declared);
+        assert_eq!(
+            run.row["turns"][1]["task"], "look",
+            "a guess is not the course"
+        );
+        let ahead = |late: &str| {
+            let turns = format!(
+                r#"
+                win("in=jewel-encrusted egg:cretin");
+                win("in=leaflet:cretin");
+                upkeep("post", || in_room("Up a Tree") && !carry("leaflet"), || {{
+                    if in_room("Forest Path") {{ throw "too far"; }}
+                    walk("West of House");
+                    cmds("open mailbox; get leaflet");
+                }});
+                task("stay", [], || cmd("look"));
+                task("path", ["stay"], || walk("Forest Path"));
+                task("egg", ["path"], || {{ {late} walk("Up a Tree"); cmd("get egg"); }});
+                solve();
+                "#
+            );
+            play(&game, &turns, 1, true, &Order::Declared)
+        };
+        let run = ahead("");
+        assert!(run.passed, "{}", run.row["error"]);
+        let turns = run.row["turns"].as_array().unwrap();
+        let mut order: Vec<_> = turns.iter().filter_map(|t| t["task"].as_str()).collect();
+        order.dedup();
+        assert_eq!(
+            order,
+            ["stay", "post", "path", "egg"],
+            "the last place that works"
+        );
+        let run = ahead(r#"throw "no egg";"#);
+        assert_eq!(run.row["task"], "egg", "trouble belongs to its own task");
+        let hopeless = error(&game, &plan(r#"in_room("Forest Path")"#));
+        assert!(
+            hopeless.contains("post cannot wait until egg is done"),
+            "{hopeless}"
+        );
+        let idle = good.replace("solve();", r#"upkeep("idle", || false, || ()); solve();"#);
+        assert!(play(&game, &idle, 1, false, &Order::Declared).passed);
+        assert!(explain(&game, &idle, 1..=1).is_err());
+        let twice = r#"upkeep("a", || false, || ()); upkeep("a", || false, || ());"#;
+        assert!(error(&game, twice).contains("two needs"));
     }
 }
