@@ -370,6 +370,23 @@ impl World<'_> {
             .filter_map(|p| Some((p.object, p.number, Passage::decode(&p.data)?)))
     }
 
+    /// Values an exit routine can return as rooms, and whether others are possible.
+    fn returns(&self, routine: usize) -> (BTreeSet<u16>, bool) {
+        let mut to = BTreeSet::new();
+        let mut open = false;
+        for v in self.functions.get(&routine).into_iter().flat_map(returns) {
+            let values = self.resolver.values(routine, v);
+            to.extend(values.words.keys().copied().filter(|&w| w > 1));
+            open |= values.open;
+        }
+        (to, open)
+    }
+
+    pub fn returned(&self, routine: usize) -> Vec<u8> {
+        let rooms = self.returns(routine).0.into_iter();
+        rooms.filter_map(|w| u8::try_from(w).ok()).collect()
+    }
+
     fn timers(&self, conditions: &mut Conditions, formulas: &mut Vec<usize>) -> Value {
         Timers::new(self.functions, self.resolver)
             .into_iter()
@@ -398,15 +415,9 @@ impl World<'_> {
             let mut row = json!(passage);
             row["directions"] = json!(directions.unwrap()[&number]);
             if let Passage::Routine { routine } = passage
-                && let Some(f) = self.functions.get(&routine)
+                && self.functions.contains_key(&routine)
             {
-                let mut to = BTreeSet::new();
-                let mut open = false;
-                for v in returns(f) {
-                    let values = self.resolver.values(routine, v);
-                    to.extend(values.words.keys().copied().filter(|&w| w > 1));
-                    open |= values.open;
-                }
+                let (to, open) = self.returns(routine);
                 row["returns"] = json!({"rooms":to,"open":open});
             }
             rooms.entry(room).or_default().push(row);

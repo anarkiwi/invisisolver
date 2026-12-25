@@ -20,6 +20,7 @@ mod provenance;
 mod quotient;
 mod relations;
 mod score;
+mod script;
 mod study;
 mod syntax;
 mod treasure;
@@ -920,6 +921,7 @@ pub fn cli() -> Result<()> {
     if let [file, flag, rest @ ..] = args.as_slice() {
         let tool: fn(&[u8], &[String]) -> Result<()> = match flag.as_str() {
             "--check" => goal::check,
+            "--play" => script::run,
             "--debug" => debug::run,
             "--ir" => ir::run,
             "--disasm" => dis::run,

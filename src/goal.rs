@@ -9,7 +9,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     fs,
     sync::Arc,
 };
@@ -18,11 +18,32 @@ const INSTRUCTIONS: usize = 1_000_000;
 
 #[derive(Clone, Deserialize)]
 #[serde(untagged, deny_unknown_fields)]
-enum Expr {
+pub(crate) enum Expr {
     Atom(String),
     All { all: Vec<Expr> },
     Any { any: Vec<Expr> },
     Not { not: Box<Expr> },
+}
+
+impl Expr {
+    /// Replace each @NAME with its definition.
+    pub(crate) fn expand(&self, names: &BTreeMap<String, Self>) -> Result<Self> {
+        let list = |items: &[Self]| items.iter().map(|e| e.expand(names)).collect::<Result<_>>();
+        Ok(match self {
+            Self::Atom(spec) => match spec.strip_prefix('@') {
+                Some(name) => names
+                    .get(name)
+                    .with_context(|| format!("unknown condition {spec}"))?
+                    .clone(),
+                None => self.clone(),
+            },
+            Self::All { all } => Self::All { all: list(all)? },
+            Self::Any { any } => Self::Any { any: list(any)? },
+            Self::Not { not } => Self::Not {
+                not: Box::new(not.expand(names)?),
+            },
+        })
+    }
 }
 
 fn yes() -> bool {
@@ -87,6 +108,12 @@ pub(crate) enum Leaf {
     Parent(u8, u8),
     Flag(Attribute),
     Global(u8, Compare, i16),
+    /// An object directly inside whatever a global holds.
+    Within(u8, u8),
+    /// The acting object directly inside another.
+    Actor(u8, u8),
+    Clock(Compare, i16),
+    Prompt(usize),
     Room(String),
     Text(String),
     Pc(usize),
@@ -110,9 +137,46 @@ pub(crate) struct View<'a> {
     pub ended: bool,
 }
 
-fn global(mem: &[u8], slot: u8) -> i16 {
+pub(crate) fn global(mem: &[u8], slot: u8) -> i16 {
     let at = usize::from(u16::from_be_bytes([mem[12], mem[13]])) + 2 * usize::from(slot);
     i16::from_be_bytes([mem[at], mem[at + 1]])
+}
+
+/// Minutes since midnight in stories whose status line shows the time.
+fn clock(mem: &[u8]) -> i16 {
+    global(mem, 1) * 60 + global(mem, 2)
+}
+
+/// State predicates that need the roles recovered from the story's code.
+fn modeled(part: &str, story: &[u8], vm: &Vm) -> Result<Leaf> {
+    let (kind, name) = part
+        .strip_suffix(')')
+        .and_then(|p| p.split_once('('))
+        .with_context(|| format!("unknown state {part:?}"))?;
+    let id = crate::relations::resolve(name, story, vm, false)?;
+    if kind == "here" {
+        return Ok(Leaf::Within(id, 0));
+    }
+    let model = crate::ir::Model::of(vm, story)?;
+    let flag = |masks: &[u32], set| {
+        let [mask] = *masks else {
+            bail!(
+                "{} candidate attributes for {part:?}, use set=",
+                masks.len()
+            )
+        };
+        Ok(Leaf::Flag(Attribute { id, mask, set }))
+    };
+    let actor = model.player.context("no player object");
+    match kind {
+        "carry" => Ok(Leaf::Within(id, actor?)),
+        "at" => Ok(Leaf::Actor(actor?, id)),
+        "open" => flag(&model.open, true),
+        "closed" => flag(&model.open, false),
+        "on" => flag(&model.on, true),
+        "off" => flag(&model.on, false),
+        _ => bail!("unknown state {part:?}"),
+    }
 }
 
 impl Leaf {
@@ -122,6 +186,16 @@ impl Leaf {
             Self::Parent(child, dest) => crate::parent(mem, *child) == *dest,
             Self::Flag(attribute) => attribute.holds(mem),
             Self::Global(slot, op, n) => op.holds(global(mem, *slot), *n),
+            Self::Within(child, slot) => {
+                let holder = global(mem, *slot);
+                holder != 0 && i16::from(crate::parent(mem, *child)) == holder
+            }
+            Self::Actor(slot, dest) => {
+                let actor = u8::try_from(global(mem, *slot)).unwrap_or(0);
+                actor != 0 && crate::parent(mem, actor) == *dest
+            }
+            Self::Clock(op, minutes) => op.holds(clock(mem), *minutes),
+            Self::Prompt(pc) => !view.ended && view.vm.debug_pc() == *pc,
             Self::Room(name) => !view.ended && view.vm.get_current_room().1 == *name,
             Self::Text(s) => view.text.contains(s),
             Self::Pc(pc) => view.visited.contains(pc),
@@ -133,10 +207,14 @@ impl Leaf {
     fn found(&self, view: &View) -> Option<String> {
         let mem = view.vm.debug_memory();
         match self {
-            Self::Parent(child, _) => Some(match crate::parent(mem, *child) {
-                0 => "nowhere".into(),
-                p => view.vm.get_object_name(p.into()),
-            }),
+            Self::Parent(child, _) | Self::Within(child, _) => {
+                Some(match crate::parent(mem, *child) {
+                    0 => "nowhere".into(),
+                    p => view.vm.get_object_name(p.into()),
+                })
+            }
+            Self::Clock(..) => Some(format!("{}:{:02}", clock(mem) / 60, clock(mem) % 60)),
+            Self::Prompt(_) => Some(format!("{:x}", view.vm.debug_pc())),
             Self::Global(slot, ..) => Some(global(mem, *slot).to_string()),
             Self::Room(_) if !view.ended => Some(view.vm.get_current_room().1),
             _ => None,
@@ -153,7 +231,7 @@ impl Test {
         }
         if let Some(at) = spec.find(['=', '!', '<', '>'])
             && let name = spec[..at].trim()
-            && (matches!(name, "score" | "turns") || name.starts_with("global:"))
+            && (matches!(name, "score" | "turns" | "time") || name.starts_with("global:"))
         {
             let rest = &spec[at..];
             let (op, value) = [
@@ -167,6 +245,16 @@ impl Test {
             .into_iter()
             .find_map(|(text, op)| Some((op, rest.strip_prefix(text)?)))
             .with_context(|| format!("expected a comparison in {spec:?}"))?;
+            if name == "time" {
+                ensure!(story[1] & 2 != 0, "this story shows score, not time");
+                let (hour, minute) = value.split_once(':').context("expected HOUR:MINUTE")?;
+                let (hour, minute): (i16, i16) = (hour.trim().parse()?, minute.trim().parse()?);
+                ensure!(
+                    (0..24).contains(&hour) && (0..60).contains(&minute),
+                    "invalid time {value:?}"
+                );
+                return leaf(Leaf::Clock(op, 60 * hour + minute));
+            }
             let slot = if let Some(slot) = name.strip_prefix("global:") {
                 let slot = slot.parse().context("expected a global number")?;
                 ensure!(slot < 240, "expected a global below 240");
@@ -183,6 +271,7 @@ impl Test {
         ensure!(!value.is_empty(), "empty goal {spec:?}");
         match kind {
             "text" => leaf(Leaf::Text(value.into())),
+            "prompt" => leaf(Leaf::Prompt(usize::from_str_radix(value, 16)?)),
             "pc" => leaf(Leaf::Pc(usize::from_str_radix(value, 16)?)),
             "room" => {
                 let count = crate::World::read(story)?.objects.len() / 9;
@@ -209,7 +298,16 @@ impl Test {
                 let mut parts = Vec::new();
                 for part in value.split(';') {
                     let found = Relations::parse(part, story, vm, false)
-                        .or_else(|e| Relations::parse(part, story, vm, true).map_err(|_| e))?;
+                        .or_else(|e| Relations::parse(part, story, vm, true).map_err(|_| e));
+                    let found = match found {
+                        Ok(found) => found,
+                        Err(e) if kind == "in" => return Err(e),
+                        Err(e) => {
+                            let role = modeled(part, story, vm).with_context(|| e.to_string())?;
+                            parts.push(Self::Leaf(role, format!("{kind}={part}")));
+                            continue;
+                        }
+                    };
                     let leaves = (found.targets.iter().map(|&(a, b)| Leaf::Parent(a, b)))
                         .chain(found.attributes.iter().copied().map(Leaf::Flag));
                     parts.extend(leaves.map(|l| Self::Leaf(l, format!("{kind}={part}"))));
@@ -224,7 +322,7 @@ impl Test {
         }
     }
 
-    fn parse(expr: &Expr, story: &[u8], vm: &Vm) -> Result<Self> {
+    pub(crate) fn parse(expr: &Expr, story: &[u8], vm: &Vm) -> Result<Self> {
         let list = |items: &[Expr]| {
             ensure!(!items.is_empty(), "empty all or any");
             items.iter().map(|e| Self::parse(e, story, vm)).collect()
@@ -278,7 +376,7 @@ impl Test {
         }
     }
 
-    fn addresses(&self, found: &mut BTreeSet<usize>) {
+    pub(crate) fn addresses(&self, found: &mut BTreeSet<usize>) {
         match self {
             Self::Leaf(Leaf::Pc(pc), _) => {
                 found.insert(*pc);
@@ -373,13 +471,16 @@ impl Objective {
     }
 }
 
-fn boot(story: &[u8], seed: u32) -> Vm {
+pub(crate) fn boot(story: &[u8], seed: u32) -> Vm {
     let mut vm = crate::machine(story, seed);
     crate::frotz::configure(&mut vm, seed);
     vm
 }
 
-fn step(vm: &mut Vm, watch: &BTreeSet<usize>) -> Result<(String, BTreeSet<usize>, bool)> {
+pub(crate) fn step(
+    vm: &mut Vm,
+    watch: &BTreeSet<usize>,
+) -> Result<(String, BTreeSet<usize>, bool)> {
     let (mut count, mut visited) = (0, BTreeSet::new());
     let step = vm.run_until(|i| {
         if watch.contains(&i.addr) {
