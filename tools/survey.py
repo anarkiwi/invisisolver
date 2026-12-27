@@ -393,27 +393,34 @@ def report(output):
     )
 
 
+def each(parser, measured, reported, more=()):
+    """Measure the named stories, or the catalog and more, into one file each, or report."""
+    parser.add_argument("output", type=Path)
+    parser.add_argument("names", nargs="*")
+    parser.add_argument("--report", action="store_true", help="print the tables")
+    args = parser.parse_args()
+    if args.report:
+        print(reported(args.output))
+        return
+    names = args.names or sorted(
+        [*tomllib.loads(CATALOG.read_text(encoding="utf-8"))["fixtures"], *more]
+    )
+    args.output.mkdir(parents=True, exist_ok=True)
+    for name in tqdm(names, desc="stories"):
+        target = args.output / f"{name}.json"
+        if not target.exists():
+            target.write_text(json.dumps(measured(name, args), indent=1))
+
+
 def main():
     """Measure the named stories, or all of the catalog, into one file each."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("output", type=Path)
-    parser.add_argument("names", nargs="*")
     parser.add_argument("--solver", default="target/release/invisisolver")
     parser.add_argument("--dezorkify", default="dezorkify")
     parser.add_argument("--image", help="Docker image with mlir-opt and /dialect/z.so")
     parser.add_argument("--seeds", type=int, default=5)
     parser.add_argument("--samples", type=int, default=24)
-    parser.add_argument("--report", action="store_true", help="print the tables")
-    args = parser.parse_args()
-    if args.report:
-        print(report(args.output))
-        return
-    catalog = tomllib.loads(CATALOG.read_text(encoding="utf-8"))["fixtures"]
-    args.output.mkdir(parents=True, exist_ok=True)
-    for name in tqdm(args.names or sorted(catalog), desc="stories"):
-        target = args.output / f"{name}.json"
-        if not target.exists():
-            target.write_text(json.dumps(measure(name, args), indent=1))
+    each(parser, measure, report)
 
 
 if __name__ == "__main__":

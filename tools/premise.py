@@ -11,14 +11,12 @@ import json
 from pathlib import Path
 import re
 import subprocess
-import tomllib
 
 import dezorkify as dz
 import networkx as nx
 import numpy as np
-from tqdm import tqdm
 
-from tools.survey import CATALOG, analysis, story, table
+from tools.survey import analysis, each, story, table
 
 GLOBALS = re.compile(r"z\.globals = \[[^\]]*\](?:, )?")
 BYTES = re.compile(r'dense<"[^"]*">')
@@ -691,24 +689,11 @@ def report(output):
 def main():
     """Measure the named stories, or all of the catalog and Zork I, into one file each."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("output", type=Path)
-    parser.add_argument("names", nargs="*")
     parser.add_argument("--dezorkify", default="dezorkify")
     parser.add_argument("--image", default=IMAGE)
     parser.add_argument("--facts", type=Path, help="directory of analyzed p-code")
     parser.add_argument("--infodump", default="infodump")
-    parser.add_argument("--report", action="store_true", help="print the tables")
-    args = parser.parse_args()
-    names = args.names or sorted(
-        [*tomllib.loads(CATALOG.read_text("utf-8"))["fixtures"], "zork1"]
-    )
-    todo = [n for n in names if not (args.output / f"{n}.json").exists()]
-    for name in tqdm([] if args.report else todo, desc="stories"):
-        args.output.mkdir(parents=True, exist_ok=True)
-        row = json.dumps(measure(name, args), indent=1)
-        (args.output / f"{name}.json").write_text(row, encoding="utf-8")
-    if args.report:
-        print(report(args.output))
+    each(parser, measure, report, ["zork1"])
 
 
 if __name__ == "__main__":
