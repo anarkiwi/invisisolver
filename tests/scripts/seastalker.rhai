@@ -4,6 +4,7 @@
 // other.
 
 story("502e5c8e4cb82726ab61683f4d92afbb31f90fcb98b9b3dc3dbd4f97841c5582");
+player("#194");
 win("pc=ad5a");
 win("global:1=100");
 lose(|| holds("prompt=1a447") && !won());

@@ -4,6 +4,7 @@
 // need. Trent carries the eight parts of the machine. Black circles lead from there to all places.
 
 story("0528b5117c26b59e258542bbb7cf10910d9b3b260db9dc59dcde2e9028fbf901");
+player("#200");
 win("pc=1c8f8");
 lose(|| holds("prompt=8d39") && !won());
 

@@ -4,6 +4,7 @@
 // evidence and a culprit. The clues of the treasure hunt only tell where to look.
 
 story("fef340b8dbbdf86a699285806f99b3ae00dd8d44f0394de31811256ead69d539");
+player("#42");
 win("pc=b313");
 lose(|| holds("prompt=ee3b"));
 

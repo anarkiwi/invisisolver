@@ -1,6 +1,7 @@
 // Plundered Hearts
 
 story("3ca0810d1132de6fcd41ecb2c616f5f60c029ee1264e8757fcc274972af069b2");
+player("#192");
 win("pc=1cc3e");
 win("global:1=25");
 lose(|| holds("prompt=78e9") && !won());

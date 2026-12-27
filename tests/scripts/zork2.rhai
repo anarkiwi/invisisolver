@@ -5,6 +5,7 @@
 // Until then a stage that a spell would ruin starts only when none will come.
 
 story("39e3a8bda879e9296ac05c8bdcdae12a1a6fb447a1ef531838e82cfa2db210ac");
+player("#4");
 win("pc=acfb");
 // Global 85 counts deaths, and each costs ten points.
 lose(|| peek(85) > 0);
@@ -16,7 +17,10 @@ fn walk(place) {
         walk("Low Room", []);
         cmd("se");
     }
-    walk(place, ["Topiary"]);
+    // While the Carousel Room spins, every way out of it leads to one room, another on each turn.
+    loop {
+        try { walk(place, ["Topiary"]); break; } catch { walk("Carousel Room", ["Topiary"]); cmd("n"); }
+    }
 }
 
 /// Global 14 numbers the Wizard's spell while it lasts.
@@ -24,13 +28,13 @@ fn spellbound() { peek(14) > 0 }
 
 fn light_lamp() {
     if !carry("lamp") && here("lamp") { cmd("get lamp"); }
-    if carry("lamp") && !lit("lamp") { cmd("turn on lamp"); }
+    if carry("lamp") && !flag("lamp", 19) { cmd("turn on lamp"); }
 }
 
 /// The lamp lasts 450 turns, so save it while nothing else happens. It must burn when the Wizard
 /// makes the player drop it or flee.
 fn idle() {
-    let burning = carry("lamp") && lit("lamp");
+    let burning = carry("lamp") && flag("lamp", 19);
     let ways = if burning { ["turn off lamp", "wait"] } else { ["wait", "turn on lamp"] };
     if !choose(ways, || carry("lamp") && peek(85) == 0) { cmd("wait"); }
 }
@@ -173,7 +177,7 @@ task("club", [], || trip(|| undisturbed([], "Stairway", || {
 
 task("lizard", ["candy", "princess"], || trip(|| undisturbed([candy, key], "Guarded Room",
     || cmds("give candy to lizard; unlock door with gold key; open door"),
-    || opened("door partly covered in cobwebs"))));
+    || flag("door partly covered in cobwebs", 11))));
 
 // Three spheres summon the demon.
 task("demon", ["lizard", "blue sphere", "red sphere", "club"], || trip(|| {

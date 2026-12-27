@@ -35,9 +35,10 @@ let zork = || {
     cmds("get lamp; move rug; open trap door; turn on lamp; d");
     // The chimney admits the lamp and one more thing.
     cmds("s; e; get painting; n; u; w; put painting in case; get sword; open trap door; d; n");
+    // The object of the player in this excerpt has the name "it".
     let strike = || cmd("kill troll with sword");
     while !holds("pc=184c5") {
-        if !carry("sword") { cmd("get sword"); }
+        if holder("sword") != "it" { cmd("get sword"); }
         else { choose([strike, "wait", "look", "inventory"], || !died.call()); }
     }
 };

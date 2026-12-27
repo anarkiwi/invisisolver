@@ -1,5 +1,5 @@
 //! Objects in the memory of a story of any version.
-use crate::Vm;
+use crate::vm::Vm;
 use anyhow::{Context, Result, ensure};
 
 pub(crate) fn word(mem: &[u8], at: usize) -> u16 {
@@ -23,6 +23,16 @@ fn entry(mem: &[u8], id: u16) -> usize {
 fn table(mem: &[u8], id: u16) -> usize {
     let size = if wide(mem) { 12 } else { 7 };
     word(mem, entry(mem, id) + size).into()
+}
+
+/// Where the entries of all objects are.
+pub(crate) fn entries(mem: &[u8]) -> std::ops::Range<usize> {
+    entry(mem, 1)..entry(mem, count(mem) + 1)
+}
+
+/// The address of the first global.
+pub(crate) fn globals(mem: &[u8]) -> usize {
+    word(mem, 12).into()
 }
 
 /// The entries end where the first property table starts.
@@ -115,7 +125,7 @@ pub(crate) fn room(mem: &[u8], id: u16) -> u16 {
 
 /// Find the object with a name, or with the number after #.
 pub(crate) fn resolve(name: &str, vm: &Vm) -> Result<u16> {
-    let count = count(vm.debug_memory());
+    let count = count(vm.memory());
     let name = name.trim();
     ensure!(!name.is_empty(), "missing object name");
     if let Some(id) = name.strip_prefix('#') {
@@ -124,7 +134,7 @@ pub(crate) fn resolve(name: &str, vm: &Vm) -> Result<u16> {
         return Ok(id);
     }
     let named = |same: &dyn Fn(&str) -> bool| -> Vec<u16> {
-        let ids = (1..=count).filter(|&id| same(&vm.get_object_name(id)));
+        let ids = (1..=count).filter(|&id| same(&vm.name(id)));
         ids.take(2).collect()
     };
     match named(&|n| n.eq_ignore_ascii_case(name))[..] {

@@ -1,45 +1,52 @@
 # invisisolver
 
-Rust solver for trusted V3 Z-machine stories. It forks an instrumented interpreter, learns object transitions and checks plans by replay. The main benchmark is Infocom’s *Suspended*.
+A Rust solver for Z-machine stories of versions 3 to 5. [dezorkify](https://github.com/anarkiwi/dezorkify) is its interpreter.
 
-| Starting information | Verified result |
-| --- | --- |
-| Suspended binary and containment goals | Joint robot movement in 2 inputs, joint inventory in 6, camera retrieval in 21 |
-| Suspended binary and a winning demonstration | A different 57-input rank-one solution at RNG seed 1 |
-| Zork I binary and victory text | Partial route with six treasures deposited |
+- [Search](docs/search.md): bounded breadth-first search over literal commands, with a choice of state key.
+- [Goals](docs/goals.md): declared goals in a JSON file, judged by replaying commands from a fresh start.
+- [Scripts](docs/scripts.md): Rhai scripts that play each story of the [catalog](docs/infocom.md) up to V5 to its ending, on any seed.
+- [Stoneburner](docs/stoneburner.md): paired evaluation of search policies and solver builds.
 
-**Autonomous full-game victory remains open.** The binary-only learner assumes Suspended’s object conventions. Its strict expected-failure tests cover victory, Iris acquiring the fuse and Sensa acquiring the cutter. An unexpected success or a different failure fails the test.
+Scripted playback covers the catalog. Autonomous search is bounded and partial: it finds short routes within the commands it is given and does not win a full game.
+
+## Build
+
+Use Linux with stable Rust and network access for the dezorkify Git dependency. The fixtures need Inform 6 and curl, and download into ignored storage.
+
+```sh
+cargo build --release --locked
+tests/fixtures.sh
+```
 
 ## Run
 
-Use Linux with stable Rust, Git, curl, a C compiler for bundled SQLite and Inform 6. Cargo runs `prepare.sh` for the pinned interpreter. Fixtures download into ignored storage. Full tests also require Z3 and dfrotz 2.54. The experiment scripts use Bash, Perl and jq.
-
 ```sh
-./prepare.sh
-tests/fixtures.sh
-cargo build --release --locked
 solver=target/release/invisisolver
-"$solver" target/suspended.z3 --discover 1 >target/model.json
-"$solver" target/suspended.z3 --regress 'in=camera:Poet' target/model.json 1
+"$solver" target/zork1.z3 Kitchen 4 1 north east 'open window' west
+"$solver" target/zork1.z3 goals=tests/goals/mailbox.json 4 1 'open mailbox' 'get leaflet' 'close mailbox'
+"$solver" target/zork1.z3 --play tests/scripts/zork1.rhai --seeds=1-5
 ```
 
-Set `RAYON_NUM_THREADS` to control CPU parallelism. Keep the same game seed for discovery, planning and replay.
+Set `RAYON_NUM_THREADS` to choose the number of worker threads. See the [command reference](docs/cli.md).
 
 ## Verify
 
 ```sh
 cargo test --release --locked -- --include-ignored
-tests/discover.sh
-tests/regress.sh
-tests/layout.sh 42 43
-tests/fuzz.sh
+python -m pip install -r requirements-dev.txt
+pytest -n auto --dist=worksteal --ignore=tools/test_scripts.py
+fixturecache fetch tests/infocom.toml
+RAYON_NUM_THREADS=1 pytest -n auto --dist=worksteal tools/test_scripts.py
 ```
 
-- [Infocom fixtures and solver gap inventory](docs/infocom.md)
-- [Stoneburner scheduling, replay evidence and confirmation](docs/stoneburner.md)
-- [Paired solver studies and peer review](docs/peers.md)
-- [Debugger, disassembly, parallel probes, slicing and benchmarks](docs/tools.md)
-- [Dependency queries, map, timers and call targets](docs/dependencies.md)
-- [Discovery and layout tests](docs/discovery.md) · [Action learning](docs/regression.md) · [Schedule fuzzing](docs/fuzz.md)
-- [Play a game from a script](docs/scripts.md) · [Declared goals and verdicts](docs/goals.md) · [Search and replay](docs/search.md) · [Zork I victory analysis](docs/victory.md) · [Walkthrough probes across five games](docs/inference.md)
-- [CLI reference and further experiments](docs/cli.md)
+CI runs the same checks in Docker, one build target each: `rust-test`, `test` and `playback`.
+
+## Documentation
+
+- [Command reference](docs/cli.md)
+- [Search and state keys](docs/search.md)
+- [Declared goals and verdicts](docs/goals.md)
+- [Scripts](docs/scripts.md)
+- [Stoneburner evaluation](docs/stoneburner.md)
+- [Infocom catalog and fixtures](docs/infocom.md)
+- [Prior research](docs/research.md)

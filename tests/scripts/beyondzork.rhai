@@ -10,7 +10,7 @@ win("pc=3ce61");
 player("#197");
 lose(|| ended() || in_room("Death"));
 
-cmds("no; begin");
+cmds("begin");
 keys("space space down down down enter");
 // Endurance, strength, dexterity, intelligence, compassion and luck.
 for points in [7, 5, 0, 48, 0, 0] {

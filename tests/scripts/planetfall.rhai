@@ -6,6 +6,7 @@
 // level also takes away strength to carry things.
 
 story("fb6023561fd4a15aba5d921fc9213bacc2d99c513927a96aaa96e03ea86d9ca6");
+player("#236");
 win("pc=1327e");
 lose(|| holds("prompt=c084") && !won());
 
@@ -81,7 +82,7 @@ fn stow(words) {
 /// Wait for the elevator that a button calls or sends off.
 fn elevator(door, commands) {
     cmds(commands);
-    wait_until(|| opened(door));
+    wait_until(|| flag(door, 11));
 }
 
 fn ride_upper(way) {
@@ -187,7 +188,7 @@ task("shuttle", ["floyd", "communications", "bedistor", "pliers"], || {
     cmds("S; E; slide shuttle card through slot; press lever");
     wait_until(|| peek(199) >= 11);
     cmds("pull lever; pull lever");
-    wait_until(|| opened("#203"));
+    wait_until(|| flag("#203", 11));
     keep_fed();
     cmds("W; N; drop shuttle card");
     wait_until(|| here("#110"));

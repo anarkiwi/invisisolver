@@ -3,6 +3,7 @@
 // Every task leaves what it finds beside the big top and sets off with what it needs.
 
 story("05e6558febc163cb6e6ea6fb0d2af3a9238fe8cb1360a9245c3e81ff01da0b44");
+player("#211");
 win("pc=16850");
 // Global 1 is the score.
 win("global:1=200");

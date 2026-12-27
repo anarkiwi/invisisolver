@@ -1,17 +1,18 @@
 //! Declared goals, the replay that judges commands against them, and their use in search.
-use crate::{Goal, Outcome, State, Vm, advance, objects, relations::Relations};
+use crate::{
+    Options, begin, lines, objects,
+    search::{Goal, Outcome, play},
+    solve,
+    vm::{Game, Vm},
+};
 use anyhow::{Context, Result, bail, ensure};
-use encrusted_heart::zmachine::Step;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeSet, HashMap},
     fs,
     sync::Arc,
 };
-
-const INSTRUCTIONS: usize = 1_000_000;
 
 #[derive(Clone, Deserialize)]
 #[serde(untagged, deny_unknown_fields)]
@@ -85,10 +86,6 @@ pub(crate) enum Leaf {
     Flag(u16, u8, bool),
     Global(u8, Compare, i16),
     Property(u16, u8, Compare, i16),
-    /// An object directly inside whatever a global holds.
-    Within(u16, u8),
-    /// The acting object directly inside another.
-    Actor(u8, u16),
     Clock(Compare, i16),
     Prompt(usize),
     Room(String),
@@ -129,41 +126,9 @@ fn clock(mem: &[u8]) -> i16 {
     global(mem, 1) * 60 + global(mem, 2)
 }
 
-/// State predicates that need the roles recovered from the story's code.
-fn modeled(part: &str, story: &[u8], vm: &Vm) -> Result<Leaf> {
-    let (kind, name) = part
-        .strip_suffix(')')
-        .and_then(|p| p.split_once('('))
-        .with_context(|| format!("unknown state {part:?}"))?;
-    let id = objects::resolve(name, vm)?;
-    if kind == "here" {
-        return Ok(Leaf::Within(id, 0));
-    }
-    let model = crate::ir::Model::of(vm, story)?;
-    let flag = |masks: &[u32], set| {
-        let [mask] = *masks else {
-            bail!(
-                "{} candidate attributes for {part:?}, use set=",
-                masks.len()
-            )
-        };
-        Ok(Leaf::Flag(id, mask.leading_zeros() as u8, set))
-    };
-    let actor = model.player.context("no player object");
-    match kind {
-        "carry" => Ok(Leaf::Within(id, actor?)),
-        "at" => Ok(Leaf::Actor(actor?, id)),
-        "open" => flag(&model.open, true),
-        "closed" => flag(&model.open, false),
-        "on" => flag(&model.on, true),
-        "off" => flag(&model.on, false),
-        _ => bail!("unknown state {part:?}"),
-    }
-}
-
 impl Leaf {
     fn holds(&self, view: &View) -> bool {
-        let mem = view.vm.debug_memory();
+        let mem = view.vm.memory();
         match self {
             Self::Parent(child, dest) => objects::parent(mem, *child) == *dest,
             Self::Flag(id, bit, set) => objects::flag(mem, *id, *bit) == *set,
@@ -171,14 +136,9 @@ impl Leaf {
             Self::Property(id, number, op, n) => {
                 objects::property(mem, *id, *number).is_some_and(|value| op.holds(value, *n))
             }
-            Self::Within(child, slot) => {
-                let holder = global(mem, *slot) as u16;
-                holder != 0 && objects::parent(mem, *child) == holder
-            }
-            Self::Actor(slot, dest) => objects::parent(mem, global(mem, *slot) as u16) == *dest,
             Self::Clock(op, minutes) => op.holds(clock(mem), *minutes),
-            Self::Prompt(pc) => !view.ended && view.vm.debug_pc() == *pc,
-            Self::Room(name) => !view.ended && view.vm.get_current_room().1 == *name,
+            Self::Prompt(pc) => !view.ended && view.vm.pc() == *pc,
+            Self::Room(name) => !view.ended && view.vm.room() == *name,
             Self::Text(s) => view.text.contains(s),
             Self::Pc(pc) => view.visited.contains(pc),
             Self::Ended => view.ended,
@@ -187,21 +147,19 @@ impl Leaf {
 
     /// The value that kept the predicate from holding, where it is not obvious.
     fn found(&self, view: &View) -> Option<String> {
-        let mem = view.vm.debug_memory();
+        let mem = view.vm.memory();
         match self {
-            Self::Parent(child, _) | Self::Within(child, _) => {
-                Some(match objects::parent(mem, *child) {
-                    0 => "nowhere".into(),
-                    p => view.vm.get_object_name(p),
-                })
-            }
+            Self::Parent(child, _) => Some(match objects::parent(mem, *child) {
+                0 => "nowhere".into(),
+                p => view.vm.name(p),
+            }),
             Self::Property(id, number, ..) => {
                 objects::property(mem, *id, *number).map(|v| v.to_string())
             }
             Self::Clock(..) => Some(format!("{}:{:02}", clock(mem) / 60, clock(mem) % 60)),
-            Self::Prompt(_) => Some(format!("{:x}", view.vm.debug_pc())),
+            Self::Prompt(_) => Some(format!("{:x}", view.vm.pc())),
             Self::Global(slot, ..) => Some(global(mem, *slot).to_string()),
-            Self::Room(_) if !view.ended => Some(view.vm.get_current_room().1),
+            Self::Room(_) if !view.ended => Some(view.vm.room()),
             _ => None,
         }
     }
@@ -239,7 +197,7 @@ impl Test {
                 let id = objects::resolve(object, vm)?;
                 let number = number.parse()?;
                 ensure!(
-                    objects::property(vm.debug_memory(), id, number).is_some(),
+                    objects::property(vm.memory(), id, number).is_some(),
                     "{object} has no numeric property {number}"
                 );
                 return leaf(Leaf::Property(id, number, op, value.trim().parse()?));
@@ -278,7 +236,7 @@ impl Test {
             "room" => {
                 ensure!(story[0] == 3, "only V3 stories have a status room");
                 ensure!(
-                    (1..=objects::count(story)).any(|id| vm.get_object_name(id) == value),
+                    (1..=objects::count(vm.memory())).any(|id| vm.name(id) == value),
                     "unknown room {value:?}"
                 );
                 leaf(Leaf::Room(value.into()))
@@ -288,54 +246,15 @@ impl Test {
                     .rsplit_once(',')
                     .context("expected OBJECT,ATTRIBUTE")?;
                 let bit: u8 = bit.trim().parse()?;
-                let limit = objects::attributes(story);
+                let limit = objects::attributes(vm.memory());
                 ensure!(bit < limit, "expected an attribute below {limit}");
-                let id = objects::resolve(name, vm).or_else(|e| {
-                    let robot = crate::relations::resolve(name, story, vm, true);
-                    robot.map(u16::from).map_err(|_| e)
-                })?;
+                let id = objects::resolve(name, vm)?;
                 leaf(Leaf::Flag(id, bit, kind == "set"))
             }
-            "in" if story[0] > 3 => {
+            "in" => {
                 let (object, holder) = value.split_once(':').context("expected OBJECT:PARENT")?;
                 let holder = objects::resolve(holder, vm)?;
                 leaf(Leaf::Parent(objects::resolve(object, vm)?, holder))
-            }
-            "state" if story[0] > 3 => bail!("state= needs a V3 story, use in= or set="),
-            "in" | "state" => {
-                let mut parts = Vec::new();
-                for part in value.split(';') {
-                    // The solver's activation flag is a guess from the grammar. Prefer the code's.
-                    if part.starts_with("on(")
-                        && let Ok(role) = modeled(part, story, vm)
-                    {
-                        parts.push(Self::Leaf(role, spec.to_owned()));
-                        continue;
-                    }
-                    let found = Relations::parse(part, story, vm, false)
-                        .or_else(|e| Relations::parse(part, story, vm, true).map_err(|_| e));
-                    let found = match found {
-                        Ok(found) => found,
-                        Err(e) if kind == "in" => return Err(e),
-                        Err(e) => {
-                            let role = modeled(part, story, vm).with_context(|| e.to_string())?;
-                            parts.push(Self::Leaf(role, format!("{kind}={part}")));
-                            continue;
-                        }
-                    };
-                    let leaves =
-                        (found.targets.iter())
-                            .map(|&(a, b)| Leaf::Parent(a.into(), b.into()))
-                            .chain(found.attributes.iter().map(|a| {
-                                Leaf::Flag(a.id.into(), a.mask.leading_zeros() as u8, a.set)
-                            }));
-                    parts.extend(leaves.map(|l| Self::Leaf(l, format!("{kind}={part}"))));
-                }
-                Ok(if parts.len() == 1 {
-                    parts.remove(0)
-                } else {
-                    Self::All(parts)
-                })
             }
             _ => bail!("unknown goal {spec:?}"),
         }
@@ -403,21 +322,6 @@ impl Test {
             Self::Leaf(..) => {}
             Self::All(tests) | Self::Any(tests) => tests.iter().for_each(|t| t.addresses(found)),
             Self::Not(test) => test.addresses(found),
-        }
-    }
-
-    /// The containment and state form that guided searches understand, if this is one.
-    fn relations(&self) -> Option<String> {
-        match self {
-            Self::Leaf(Leaf::Parent(..) | Leaf::Flag(..), label) => label
-                .strip_prefix("in=")
-                .or_else(|| label.strip_prefix("state="))
-                .map(String::from),
-            Self::All(tests) => {
-                let parts: Option<Vec<_>> = tests.iter().map(Self::relations).collect();
-                Some(parts?.join(";"))
-            }
-            _ => None,
         }
     }
 }
@@ -490,35 +394,8 @@ impl Objective {
     }
 }
 
-pub(crate) fn boot(story: &[u8], seed: u32) -> Vm {
-    let mut vm = crate::machine(story, seed);
-    crate::frotz::configure(&mut vm, seed);
-    vm
-}
-
-pub(crate) fn step(
-    vm: &mut Vm,
-    watch: &BTreeSet<usize>,
-) -> Result<(String, BTreeSet<usize>, bool)> {
-    let (mut count, mut visited) = (0, BTreeSet::new());
-    loop {
-        let step = vm.run_until(|i| {
-            if watch.contains(&i.addr) {
-                visited.insert(i.addr);
-            }
-            count += 1;
-            count > INSTRUCTIONS
-        })?;
-        match step.context("instruction budget exceeded")? {
-            Step::Save(_) if vm.debug_memory()[0] > 3 => vm.handle_save_result(false),
-            Step::Restore if vm.debug_memory()[0] > 3 => vm.handle_restore_result(),
-            Step::Timer(true) => {}
-            step => {
-                let waits = matches!(step, Step::ReadLine | Step::ReadChar | Step::Timer(_));
-                return Ok((std::mem::take(&mut vm.ui.0), visited, !waits));
-            }
-        }
-    }
+pub(crate) fn boot(story: &[u8], seed: u32) -> Result<Vm> {
+    Ok(Vm::new(&Game::new(story)?, seed))
 }
 
 #[derive(Clone, Default)]
@@ -546,7 +423,7 @@ impl Spec {
         let path = arg.strip_prefix("goals=");
         let Some(path) = path.or(Some(arg).filter(|s| file(s))) else {
             let seed = seed.unwrap_or(1);
-            let vm = boot(story, seed);
+            let vm = boot(story, seed)?;
             return Ok(Self {
                 seed,
                 goals: vec![Declared {
@@ -581,13 +458,12 @@ impl Spec {
     }
 
     pub(crate) fn parse(text: &str, story: &[u8]) -> Result<Self> {
-        ensure!(story.len() >= 64 && story[0] == 3, "expected a V3 story");
         let file: File = serde_json::from_str(text)?;
+        let vm = boot(story, file.seed)?;
         if let Some(expected) = &file.story_sha256 {
-            let actual = crate::hex(Sha256::digest(story));
+            let actual = vm.game.program.story().sha256();
             ensure!(*expected == actual, "goal file is for another story");
         }
-        let vm = boot(story, file.seed);
         let mut ids = HashMap::new();
         let mut goals = Vec::new();
         for (index, entry) in file.goals.iter().enumerate() {
@@ -727,23 +603,20 @@ impl Spec {
                 Rule::Final(test) | Rule::Never(test) => test.addresses(&mut watch),
             }
         }
-        let mut vm = boot(story, self.seed);
+        let mut vm = boot(story, self.seed)?;
         let mut progress = vec![Progress::default(); self.goals.len()];
         let mut ended = false;
         for turn in 0..=commands.len() {
             if turn > 0 {
                 ensure!(!ended, "command {turn} follows the end of the story");
-                let state = vm.prompt();
-                vm.resume_prompt(&state);
-                vm.handle_input(commands[turn - 1].clone());
+                vm.line(&commands[turn - 1])?;
             }
-            let (text, visited, stop) =
-                step(&mut vm, &watch).with_context(|| format!("command {turn}"))?;
-            ended = stop;
+            let run = vm.run(&watch).with_context(|| format!("command {turn}"))?;
+            ended = run.ended || vm.asks_key();
             let view = View {
                 vm: &vm,
-                text: &text,
-                visited: &visited,
+                text: &run.text,
+                visited: &run.visited,
                 ended,
             };
             for index in 0..self.goals.len() {
@@ -832,12 +705,6 @@ impl Spec {
     }
 }
 
-fn lines(path: &str) -> Result<Vec<String>> {
-    let text = fs::read_to_string(path).with_context(|| format!("cannot read {path}"))?;
-    let lines = text.lines().map(str::trim).filter(|l| !l.is_empty());
-    Ok(lines.map(String::from).collect())
-}
-
 /// Judge a command file. The process fails when a required goal does.
 pub(crate) fn check(story: &[u8], args: &[String]) -> Result<()> {
     let [goals, commands] = args else {
@@ -855,33 +722,16 @@ pub(crate) fn search(
     goals: &str,
     depth: usize,
     seed: Option<u32>,
-    mut options: Vec<String>,
+    options: &Options,
 ) -> Result<Vec<String>> {
     let spec = Spec::load(goals, story, seed)?;
-    let mut route = Vec::new();
-    options.retain(|o| {
-        let prefix = o.strip_prefix("--from=").map(String::from);
-        let kept = prefix.is_none();
-        route.extend(prefix);
-        kept
-    });
-    let mut route = match route.as_slice() {
-        [] => vec![],
-        [path] => lines(path)?,
-        _ => bail!("expected one command prefix"),
-    };
+    let mut route = options.prefix.as_deref().map(lines).transpose()?;
+    let route = route.get_or_insert_default();
     let given = route.len();
-    if !options.iter().any(|o| o == "--frotz") {
-        options.insert(0, "--frotz".into());
-    }
-    let neutral = Goal::Pc(usize::MAX);
     let never = spec.nevers();
     let phases = spec.phases();
-    let mut vm = boot(story, spec.seed);
-    let mut state = prompt(advance(&mut vm, &neutral, false)?)?;
-    for command in &route {
-        state = prompt(crate::play(&mut vm, &state, command, &neutral, false)?)?;
-    }
+    let mut vm = boot(story, spec.seed)?;
+    let mut state = begin(&mut vm, route)?;
     for (index, phase) in phases.iter().enumerate() {
         eprintln!(
             "goal {}/{} {} commands={}",
@@ -890,7 +740,7 @@ pub(crate) fn search(
             phase.id,
             route.len()
         );
-        vm.resume_prompt(&state);
+        vm.restore(&state);
         let here = View {
             vm: &vm,
             text: "",
@@ -903,45 +753,28 @@ pub(crate) fn search(
         let limit = (given + depth).min(phase.by.unwrap_or(usize::MAX));
         let left = limit.saturating_sub(route.len());
         ensure!(left > 0, "no moves left for goal {}", phase.id);
-        let relations = phase.test.relations();
-        let goal = match relations.filter(|_| never.is_empty() && phase.keep.is_none()) {
-            Some(spec) => Goal::In(spec),
-            None => Goal::Test(Arc::new(Objective::new(
-                phase.test.clone(),
-                phase.keep.clone(),
-                never.clone(),
-            ))),
-        };
-        let found = crate::solve_measured(
-            story,
-            goal,
-            left,
-            spec.seed,
-            options.clone(),
-            Some(state.clone()),
-            &mut crate::graph::Work::default(),
-        )
-        .with_context(|| format!("goal {} after {} commands", phase.id, route.len()))?;
+        let objective = Objective::new(phase.test.clone(), phase.keep.clone(), never.clone());
+        let goal = Goal::Test(Arc::new(objective));
+        let game = vm.game.clone();
+        let found = solve(&game, spec.seed, &goal, left, state.clone(), options)
+            .with_context(|| format!("goal {} after {} commands", phase.id, route.len()))?;
+        let neutral = Goal::Pc(usize::MAX);
         for (at, command) in found.iter().enumerate() {
-            let outcome = crate::play(&mut vm, &state, command, &neutral, false)?;
+            let outcome = play(&mut vm, &state, command, &neutral, &BTreeSet::new())?.0;
             if index + 1 == phases.len() && at + 1 == found.len() {
                 break;
             }
-            state = prompt(outcome)?;
+            let Outcome::Next(next) = outcome else {
+                bail!("story ended before the next goal")
+            };
+            state = next;
         }
         route.extend(found);
     }
-    let verdict = spec.judge(story, &route)?;
+    let verdict = spec.judge(story, route)?;
     eprintln!("{}", verdict.report);
     ensure!(verdict.passed, "route does not meet the declared goals");
-    Ok(route)
-}
-
-fn prompt(outcome: Outcome) -> Result<State> {
-    match outcome {
-        Outcome::Next(state) => Ok(state),
-        _ => bail!("story ended before the next goal"),
-    }
+    Ok(std::mem::take(route))
 }
 
 #[cfg(test)]
@@ -972,9 +805,9 @@ mod tests {
         let route = ["n", "e", "open window", "w", "w", "get lamp", "light lamp"];
         let mut story = zork();
         for (clocked, atom, met) in [
-            (false, "state=on(brass lantern)", 7),
-            (false, "state=at(Kitchen)", 4),
-            (false, "state=here(brass lantern)", 5),
+            (false, "set=brass lantern,19", 7),
+            (false, "in=cretin:Kitchen", 4),
+            (false, "in=brass lantern:Living Room", 0),
             (false, "property:sword:15>=30", 0),
             (true, "time>=0:03", 3),
         ] {
@@ -986,10 +819,11 @@ mod tests {
                 .report;
             assert_eq!(report["goals"][0]["met_at"], met, "{atom}: {report}");
         }
-        let vm = boot(&story, 1);
-        let prompt = format!("prompt={:x}", vm.debug_pc());
+        let mut vm = boot(&story, 1)?;
+        vm.run(&BTreeSet::new())?;
+        let prompt = format!("prompt={:x}", vm.pc());
         assert!(Test::atom(&prompt, &story, &vm).is_ok());
-        for wrong in ["time=1:00", "property:sword:1=0", "state=at(nowhere land)"] {
+        for wrong in ["time=1:00", "property:sword:1=0", "in=cretin:nowhere land"] {
             assert!(Test::atom(wrong, &story, &vm).is_err(), "{wrong}");
         }
         story[1] |= 2;
@@ -1029,7 +863,7 @@ mod tests {
     fn order_and_deadline() -> Result<()> {
         let goals = |after: &str, by: usize| {
             format!(
-                r#"[{{"id":"shut","reach":"state=closed(small mailbox)","after":[{after}],"by":{by}}}]"#
+                r#"[{{"id":"shut","reach":"clear=small mailbox,11","after":[{after}],"by":{by}}}]"#
             )
         };
         let early = judge(&goals("", 9), GOOD)?;
@@ -1093,7 +927,7 @@ mod tests {
     #[test]
     fn address_goals_need_the_code_to_run() -> Result<()> {
         let story = zork();
-        let start = format!("pc={:x}", boot(&story, 1).debug_pc());
+        let start = format!("pc={:x}", boot(&story, 1)?.pc());
         let goals = |kind: &str| format!(r#"[{{"id":"x","{kind}":"{start}"}}]"#);
         assert_eq!(judge(&goals("reach"), GOOD)?["goals"][0]["met_at"], 0);
         assert_eq!(judge(&goals("final"), GOOD)?["passed"], false);
@@ -1147,20 +981,24 @@ mod tests {
     #[test]
     fn search_meets_declared_goals_in_order() -> Result<()> {
         let words = ["open mailbox", "get leaflet", "close mailbox", "n"];
-        let run = |goals: &str, extra: &[&str]| {
-            let options = [extra, &words].concat();
-            search(&zork(), goals, 3, None, commands(&options))
+        let run = |depth: usize, extra: &[&str]| {
+            let options = Options::parse(&commands(&[extra, &words].concat()))?;
+            search(
+                &zork(),
+                "goals=tests/goals/mailbox.json",
+                depth,
+                None,
+                &options,
+            )
         };
-        let file = "goals=tests/goals/mailbox.json";
-        assert_eq!(run(file, &[])?, GOOD);
-        assert_eq!(run(file, &["--graph"])?, GOOD);
-        assert!(run(file, &["--graph", "--compact"]).is_err());
-        assert!(search(&zork(), file, 2, None, commands(&words)).is_err());
+        assert_eq!(run(3, &[])?, GOOD);
+        assert_eq!(run(3, &["--world-globals"])?, GOOD);
+        assert!(run(3, &["--graph"]).is_err());
+        assert!(run(2, &[]).is_err());
         let prefix = tempfile::NamedTempFile::new_in("target")?;
         fs::write(prefix.path(), "open mailbox\n")?;
         let from = format!("--from={}", prefix.path().display());
-        let options = commands(&[&[from.as_str()], &words[..]].concat());
-        assert_eq!(search(&zork(), file, 2, None, options)?, GOOD);
+        assert_eq!(run(2, &[&from])?, GOOD);
         Ok(())
     }
 
@@ -1173,7 +1011,8 @@ mod tests {
         };
         let run = || {
             let arg = format!("goals={}", goals.path().display());
-            search(&zork(), &arg, 2, None, commands(&["n", "s", "e", "w"]))
+            let options = Options::parse(&commands(&["n", "s", "e", "w"]))?;
+            search(&zork(), &arg, 2, None, &options)
         };
         write("")?;
         let free = run()?;

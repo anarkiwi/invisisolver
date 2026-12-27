@@ -4,6 +4,7 @@
 // level. Food and sleep are needs that may fall due at any point of the order.
 
 story("55983c43da044e4b49206012c0fe536fbcd9aa1f291f60431d02b836e8cc9094");
+player("#218");
 win("pc=18042");
 lose(|| holds("prompt=9391") && !won());
 
@@ -44,7 +45,7 @@ fn meal() {
     let meals = [
         ["blob of orange goo", "survival kit", "eat orange goo"], ["blob of gray goo", "survival kit", "eat gray goo"],
         ["blue soup", "Thermos bottle", "drink soup"],
-    ].filter(|meal| within(meal[0], meal[1]) && opened(meal[1]) && carry("survival kit"));
+    ].filter(|meal| within(meal[0], meal[1]) && flag(meal[1], 15) && carry("survival kit"));
     if meals.is_empty() { "" } else { meals[0][2] }
 }
 
@@ -60,9 +61,9 @@ on("react", || true, || {
         let dark = peek(72) == 0 || ["hole", ""].contains(holder("explosive"));
         if peek(125) > 0 && here("Plato") {
             survive();
-        } else if dark && peek(78) > 0 && carry("headlamp") && !lit("headlamp") {
+        } else if dark && peek(78) > 0 && carry("headlamp") && !flag("headlamp", 30) {
             cmd("turn on headlamp");
-        } else if !dark && carry("headlamp") && lit("headlamp") && flag(`#${peek(0)}`, 30) {
+        } else if !dark && carry("headlamp") && flag("headlamp", 30) && flag(`#${peek(0)}`, 30) {
             // The battery is short.
             cmd("turn off headlamp");
         } else if here("hull welder") && peek(13) > 1 {

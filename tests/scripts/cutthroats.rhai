@@ -3,6 +3,7 @@
 // The day runs by the clock: people keep appointments whether the player comes or not.
 
 story("7b163a675a494a6373fc98742d02c11dc11d6e4178c3caeaadf6f250c90c5e1a");
+player("#184");
 win("pc=110c6");
 lose(|| holds("prompt=9638") && !won());
 

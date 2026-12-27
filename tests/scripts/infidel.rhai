@@ -3,6 +3,7 @@
 // Below ground the open knapsack stands in the Chamber of Ra and collects what the tomb needs.
 
 story("739570dd8c998a7e9bc9fd4e016139e2c5679e47d6feab2daeb1bca0bc0c23b7");
+player("#223");
 win("pc=db23");
 lose(|| holds("pc=7d02"));
 watch("pc=7d02");
@@ -86,7 +87,7 @@ task("silver chalice", ["torch"], || {
 });
 
 // Only free hands can lift the beam, and the barge burns under a torch that stands in no vessel.
-task("beam", ["golden chalice"], || {
+task("beam", ["torch"], || {
     fetch("golden chalice");
     down("s", "West End of Hold");
     cmds("put torch in golden chalice; remove shim; drop all; raise beam; get all; drop shim; get torch");

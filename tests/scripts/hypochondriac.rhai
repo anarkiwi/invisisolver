@@ -5,6 +5,7 @@
 // scoring events, worth 35 points, and the last scripted event, where Chuk introduces himself.
 
 story("6f8996c5b8a86851a813fdf1ad43eb6c447573b499e4d4b89f767fbde1210071");
+player("#71");
 win("pc=a5ca");
 win("global:1=35");
 watch("pc=86a5");

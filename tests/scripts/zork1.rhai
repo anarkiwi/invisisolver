@@ -4,14 +4,15 @@
 // task waits only for those it names. The treasures can otherwise be collected in any order.
 
 story("37084966477dff679282de42974b2077156b1bd68fad92a65d4ea94d8eb64d79");
+player("#44");
 win("score=350");
 win("pc=a855");
 // Global 102 counts deaths.
 lose(|| peek(102) > 0);
 
 // Global 51 is whether the player can see. The torch burns forever and the lamp does not.
-on("dark", || peek(51) == 0 && carry("brass lantern") && !lit("brass lantern"), || cmd("light lamp"));
-on("save", || carry("torch") && carry("brass lantern") && lit("brass lantern"), || cmd("douse lamp"));
+on("dark", || peek(51) == 0 && carry("brass lantern") && !flag("brass lantern", 19), || cmd("light lamp"));
+on("save", || carry("torch") && carry("brass lantern") && flag("brass lantern", 19), || cmd("douse lamp"));
 
 /// Each treasure with the word the parser takes for it.
 fn treasures() {[
@@ -93,7 +94,7 @@ task("thief", ["troll"], || {
     deposit();
     cmd("douse lamp");
     heal();
-    if !opened("trap door") { cmd("open trapdoor"); }
+    if !flag("trap door", 11) { cmd("open trapdoor"); }
 });
 
 task("painting", ["thief"], || trip(|| fetch("painting")));

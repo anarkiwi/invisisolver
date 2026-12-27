@@ -4,6 +4,7 @@
 // else in the zipper once it is found.
 
 story("e274e4ea6da1224eeb1ad2050bf55c3998426b4de49daa2d04f0fccbd9f987ae");
+player("#52");
 win("pc=92fe");
 // The dead are sent to the boneyard.
 lose(|| holds("prompt=b4bd") && !won() || in_room("Boneyard"));
@@ -191,7 +192,7 @@ fn dungeon(place) {
     if !["Dungeon", "Dungeon East End", "#246", "Guard Tower"].some(|room| in_room(room)) {
         enter(3, "Water Room");
         cmd("n");
-        while !opened("trap door") { cmd("rezrov trap door"); }
+        while !flag("trap door", 21) { cmd("rezrov trap door"); }
         when_lucky(|| cmds("put spell book in zipper; close zipper; tinsot channel; tinsot water"),
             || here("ice floe"), "tinsot zipper", || {
             while peek(44) < 1 { attempt("tinsot", "channel"); }
@@ -214,7 +215,7 @@ task("cube 6", ["tinsot"], || {
 
 task("snavig", ["tinsot"], || {
     dungeon("#246");
-    while !opened("#107") { cmd("rezrov cabinet"); }
+    while !flag("#107", 21) { cmd("rezrov cabinet"); }
     take("moldy book", "moldy book");
     cast("caskly", "moldy book", || !flag("moldy book", 6));
     cmd("read moldy book");

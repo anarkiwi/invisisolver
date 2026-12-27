@@ -3,6 +3,7 @@
 // Every task starts from anywhere with the spell book, the lit lantern, the bread and the jug.
 
 story("bc9b99be980a1aa67c1aef89d4e5878f1f03edab62fe43ae23b2f7e2c41b1dc8");
+player("#55");
 win("pc=d3cb");
 // Global 156 counts deaths.
 lose(|| peek(156) > 0);
@@ -141,7 +142,7 @@ task("adventurer", ["zifmia", "vaxum"], || {
         cmds("learn zifmia; learn vaxum");
         while peek(119) == 0 { cmd("wait"); }
         cmds("zifmia adventurer; vaxum adventurer; show egg to adventurer");
-        while !opened("simple wooden door") {
+        while !flag("simple wooden door", 12) {
             befriend();
             walk("#44");
             walk("Guarded Door");

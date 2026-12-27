@@ -2,18 +2,15 @@
 mod plan;
 mod walk;
 use crate::{
-    Vm,
     goal::{self, Test, View},
-    ir::Model,
-    objects, syntax,
+    objects,
+    vm::{Game, Vm},
 };
 use anyhow::{Context, Result, anyhow, bail, ensure};
-use encrusted_heart::{instruction::Opcode, zscii::ZChar};
 use plan::{Edge, Order, Task, Upkeep};
 use rayon::prelude::*;
 use rhai::{AST, Array, Dynamic, Engine, EvalAltResult, FnPtr, INT, NativeCallContext, Scope};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use std::{
     cell::RefCell,
     collections::{BTreeMap, BTreeSet, HashMap},
@@ -42,7 +39,7 @@ fn raise<T>(result: Result<T>) -> Outcome<T> {
 #[derive(Clone)]
 enum Input {
     Line(String),
-    Key(String, ZChar),
+    Key(String, u8),
     /// Time that passes until the timer of the prompt runs.
     Tick,
 }
@@ -50,20 +47,21 @@ enum Input {
 impl Input {
     fn key(name: &str) -> Result<Self> {
         let named = match name {
-            "enter" => Some(ZChar::RETURN),
-            "escape" => Some(ZChar::ESC),
-            "delete" => Some(ZChar::DELETE),
-            "up" => Some(ZChar::UP),
-            "down" => Some(ZChar::DOWN),
-            "left" => Some(ZChar::LEFT),
-            "right" => Some(ZChar::RIGHT),
-            "space" => Some(ZChar(b' ')),
+            "enter" => Some(13),
+            "escape" => Some(27),
+            "delete" => Some(8),
+            "up" => Some(129),
+            "down" => Some(130),
+            "left" => Some(131),
+            "right" => Some(132),
+            "space" => Some(b' '),
             _ => match name.as_bytes() {
-                [byte @ b'!'..=b'~'] => Some(ZChar(*byte)),
+                [byte @ b'!'..=b'~'] => Some(*byte),
                 [b'f', number @ ..] => std::str::from_utf8(number)?
                     .parse()
                     .ok()
-                    .and_then(ZChar::function),
+                    .filter(|n| (1..=12).contains(n))
+                    .map(|n: u8| 132 + n),
                 _ => None,
             },
         };
@@ -80,48 +78,10 @@ impl Input {
     }
 }
 
-/// What every seed shares.
-struct Game {
-    story: Vec<u8>,
-    objects: u16,
-    /// What the code of a V3 story tells about its map and roles.
-    map: Option<Map>,
-    /// Words for each direction, for stories without a map.
-    directions: Vec<String>,
-}
-
-struct Map {
-    model: Arc<Model>,
-    rooms: BTreeSet<u16>,
-}
-
-impl Game {
-    fn read(story: &[u8]) -> Result<Self> {
-        let vm = goal::boot(story, 1);
-        let map = if story[0] == 3 {
-            let model = Model::of(&vm, story)?;
-            let exits = model.exits.iter();
-            let rooms = exits.flat_map(|e| e.to.iter().chain([&e.room]).map(|&id| id.into()));
-            Some(Map {
-                rooms: rooms.collect(),
-                model,
-            })
-        } else {
-            None
-        };
-        Ok(Self {
-            story: story.to_vec(),
-            objects: objects::count(story),
-            map,
-            directions: syntax::directions(story, vm.entries()),
-        })
-    }
-}
-
 /// What a script has declared about the turns to come. Predictions put it back.
 #[derive(Clone, Default)]
 struct Rules {
-    /// The player's object, which V3 stories name themselves.
+    /// The player's object.
     actor: Option<u16>,
     lose: Option<FnPtr>,
     handlers: Vec<(String, FnPtr, FnPtr)>,
@@ -171,7 +131,7 @@ struct Player {
 impl Player {
     fn new(game: Arc<Game>, seed: u32, order: Order) -> Self {
         Self {
-            vm: goal::boot(&game.story, seed),
+            vm: Vm::new(&game, seed),
             game,
             tests: HashMap::new(),
             ids: HashMap::new(),
@@ -220,7 +180,7 @@ impl Player {
         if let Some(test) = self.tests.get(atom) {
             return Ok(test.clone());
         }
-        let test = Rc::new(Test::atom(atom, &self.game.story, &self.vm)?);
+        let test = Rc::new(Test::atom(atom, self.game.story(), &self.vm)?);
         self.tests.insert(atom.to_owned(), test.clone());
         Ok(test)
     }
@@ -268,30 +228,33 @@ impl Player {
     fn name(&self, id: u16) -> String {
         match id {
             0 => String::new(),
-            _ => self.vm.get_object_name(id),
+            _ => self.vm.name(id),
         }
     }
 
     fn actor(&self) -> Result<u16> {
-        let recovered = || {
-            let slot = self.game.map.as_ref()?.model.player?;
-            Some(goal::global(self.vm.debug_memory(), slot) as u16)
-        };
         self.rules
             .actor
-            .or_else(recovered)
             .context("declare the player's object with player")
     }
 
     /// Whether an object is directly inside another.
     fn within(&mut self, object: &str, holder: u16) -> Result<bool> {
         let id = self.id(object)?;
-        Ok(holder != 0 && objects::parent(self.vm.debug_memory(), id) == holder)
+        Ok(holder != 0 && objects::parent(self.vm.memory(), id) == holder)
+    }
+
+    /// Fail unless the current room is known.
+    fn placed(&self) -> Result<()> {
+        match self.game.version() {
+            3 => Ok(()),
+            _ => self.actor().map(drop),
+        }
     }
 
     fn global(&self, slot: INT) -> Result<INT> {
         ensure!((0..240).contains(&slot), "expected a global below 240");
-        Ok(goal::global(self.vm.debug_memory(), slot as u8).into())
+        Ok(goal::global(self.vm.memory(), slot as u8).into())
     }
 
     /// An unsigned number of one or two bytes. Addresses in globals can be negative words.
@@ -299,21 +262,20 @@ impl Player {
         let at = if at < 0 { at + 0x10000 } else { at };
         let bytes = usize::try_from(at)
             .ok()
-            .and_then(|at| self.vm.debug_memory().get(at..at + size))
+            .and_then(|at| self.vm.memory().get(at..at + size))
             .context("address outside the story")?;
         Ok(bytes.iter().fold(0, |n, &b| n << 8 | INT::from(b)))
     }
 
     /// Minutes since midnight.
     fn clock(&self) -> Result<INT> {
-        ensure!(goal::timed(&self.game.story), "this story shows no time");
+        ensure!(goal::timed(self.game.story()), "this story shows no time");
         Ok(60 * self.global(1)? + self.global(2)?)
     }
 
     /// Run to the next prompt and record what the turn changed.
     fn advance(&mut self, input: Option<&Input>) -> Result<()> {
-        let before = (self.depth == 0).then(|| self.vm.debug_memory().to_vec());
-        let rng = self.vm.options.rand_seed;
+        let before = (self.depth == 0).then(|| self.vm.memory().to_vec());
         self.steps += 1;
         ensure!(
             self.steps <= self.limit,
@@ -326,27 +288,20 @@ impl Player {
                 self.turns.len() <= COMMANDS,
                 "gave up after {COMMANDS} commands"
             );
-            let keyed = self.asks_key();
-            let state = self.vm.prompt();
-            self.vm.resume_prompt(&state);
             match input {
-                Input::Line(text) if keyed => bail!("the story wants a key, not {text:?}"),
-                Input::Line(text) => self.vm.handle_input(text.clone()),
-                Input::Key(_, key) if keyed => self.vm.handle_read_char(*key),
-                Input::Key(name, key) => ensure!(
-                    self.vm.handle_input_key(String::new(), *key),
-                    "the story wants a command, not the key {name}"
-                ),
-                Input::Tick => ensure!(self.vm.run_timer(), "the prompt has no timer"),
+                Input::Line(text) => self.vm.line(text)?,
+                Input::Key(name, key) => self.vm.key(name, *key)?,
+                Input::Tick => self.vm.tick()?,
             }
         }
-        (self.text, self.visited, self.ended) = goal::step(&mut self.vm, &self.watch)?;
+        let turn = self.vm.run(&self.watch)?;
+        (self.text, self.visited, self.ended) = (turn.text, turn.visited, turn.ended);
         let Some(before) = before else {
             return Ok(());
         };
-        let after = self.vm.debug_memory();
+        let after = self.vm.memory();
         let (mut moved, mut flags) = (Vec::new(), Vec::new());
-        for id in 1..=self.game.objects {
+        for id in 1..=self.game.objects() {
             let (old, new) = (objects::parent(&before, id), objects::parent(after, id));
             if old != new {
                 moved.push(json!([self.name(id), self.name(old), self.name(new)]));
@@ -370,27 +325,27 @@ impl Player {
             "moved": moved,
             "flags": flags,
             "globals": globals,
-            "random": rng != self.vm.options.rand_seed,
-            "prompt": format!("{:x}", self.vm.debug_pc()),
+            "random": turn.random,
+            "prompt": format!("{:x}", self.vm.pc()),
             "ended": self.ended,
             "text": self.text,
-            "status": self.vm.upper_window(),
+            "status": self.vm.status(),
         }));
         Ok(())
     }
 
     /// Whether the story waits for a single key.
     fn asks_key(&self) -> bool {
-        let at = self.vm.debug_pc();
-        !self.ended && self.vm.decode_instruction(at).opcode == Opcode::VAR_246
+        !self.ended && self.vm.asks_key()
     }
 
-    /// The current room, or 0 while the player's object is not known.
+    /// The current room, which a V3 story keeps in its first global for the status line, or 0
+    /// while the player's object is not known.
     fn here(&self) -> u16 {
-        let mem = self.vm.debug_memory();
-        match self.game.map {
-            Some(_) => goal::global(mem, 0) as u16,
-            None => self.rules.actor.map_or(0, |id| objects::room(mem, id)),
+        let mem = self.vm.memory();
+        match self.game.version() {
+            3 => goal::global(mem, 0) as u16,
+            _ => self.rules.actor.map_or(0, |id| objects::room(mem, id)),
         }
     }
 }
@@ -413,7 +368,7 @@ fn predict(player: &Shared, run: impl FnOnce() -> Outcome<Dynamic>) -> Outcome<D
         now.depth += 1;
         now.stuck = false;
         (
-            now.vm.prompt(),
+            now.vm.state(),
             now.text.clone(),
             now.visited.clone(),
             now.rules.clone(),
@@ -422,7 +377,7 @@ fn predict(player: &Shared, run: impl FnOnce() -> Outcome<Dynamic>) -> Outcome<D
     };
     let result = run();
     let mut now = player.borrow_mut();
-    now.vm.resume_prompt(&state);
+    now.vm.restore(&state);
     (now.text, now.visited, now.ended) = (text, visited, false);
     now.rules = rules;
     now.goal.truncate(goals);
@@ -481,8 +436,30 @@ fn turn(player: &Shared, context: &NativeCallContext, input: &Input) -> Outcome<
     settle(player, context, input)
 }
 
-/// Type one command, then let the script react.
+/// Type one command, let the script react and count the command for the task that is tried out.
 fn settle(player: &Shared, context: &NativeCallContext, input: &Input) -> Outcome<()> {
+    react(player, context, input)?;
+    // Only the course of the task counts, not what the task predicts itself.
+    let open = {
+        let mut now = player.borrow_mut();
+        let counts = now.depth > 0 && now.trying == now.depth && !now.ended;
+        now.tried += usize::from(counts);
+        if counts { now.open.clone() } else { vec![] }
+    };
+    if player.borrow().tried > COMMANDS {
+        let error = anyhow!("gave up after {COMMANDS} commands of the tasks ahead");
+        return halt(player, Err(error));
+    }
+    if let Some(need) = due(&open, context)? {
+        let error = anyhow!("{} is due", need.name);
+        player.borrow_mut().due = Some(need);
+        return halt(player, Err(error));
+    }
+    Ok(())
+}
+
+/// Type one command, then let the script react.
+fn react(player: &Shared, context: &NativeCallContext, input: &Input) -> Outcome<()> {
     let result = player.borrow_mut().advance(Some(input));
     halt(player, result)?;
     player.borrow_mut().acts += 1;
@@ -504,24 +481,7 @@ fn settle(player: &Shared, context: &NativeCallContext, input: &Input) -> Outcom
         Ok(())
     });
     player.borrow_mut().rules.handling = false;
-    result?;
-    // Only the course of the task counts, not what the task predicts itself.
-    let open = {
-        let mut now = player.borrow_mut();
-        let counts = now.depth > 0 && now.trying == now.depth && !now.ended;
-        now.tried += usize::from(counts);
-        if counts { now.open.clone() } else { vec![] }
-    };
-    if player.borrow().tried > COMMANDS {
-        let error = anyhow!("gave up after {COMMANDS} commands of the tasks ahead");
-        return halt(player, Err(error));
-    }
-    if let Some(need) = due(&open, context)? {
-        let error = anyhow!("{} is due", need.name);
-        player.borrow_mut().due = Some(need);
-        return halt(player, Err(error));
-    }
-    Ok(())
+    result
 }
 
 /// The first need that is due now.
@@ -662,7 +622,7 @@ fn engine(player: &Shared) -> Engine {
     }
     host!(
         "story",
-        |p, sha: &str| if sha == crate::hex(Sha256::digest(&p.game.story)) {
+        |p, sha: &str| if sha == p.game.program.story().sha256() {
             Ok(())
         } else {
             Err(anyhow!("script is for another story"))
@@ -681,11 +641,11 @@ fn engine(player: &Shared) -> Engine {
         .and_then(|actor| p.within(object, actor)));
     host!("here", |p, object: &str| {
         let room = p.here();
-        p.actor().and_then(|_| p.within(object, room))
+        p.placed().and_then(|()| p.within(object, room))
     });
     host!("flag", |p, object: &str, bit: INT| p.id(object).and_then(
         |id| {
-            let mem = p.vm.debug_memory();
+            let mem = p.vm.memory();
             let limit = objects::attributes(mem);
             ensure!(
                 (0..limit.into()).contains(&bit),
@@ -694,22 +654,18 @@ fn engine(player: &Shared) -> Engine {
             Ok(objects::flag(mem, id, bit as u8))
         }
     ));
-    host!("lit", |p, object: &str| p
-        .holds(&format!("state=on({object})")));
-    host!("opened", |p, object: &str| p
-        .holds(&format!("state=open({object})")));
     host!("within", |p, object: &str, holder: &str| p
         .id(holder)
         .and_then(|holder| p.within(object, holder)));
     host!("holder", |p, object: &str| p
         .id(object)
-        .map(|id| p.name(objects::parent(p.vm.debug_memory(), id))));
-    host!("room", |p| p.actor().map(|_| p.name(p.here())));
-    host!("in_room", |p, room: &str| p.actor().and_then(|_| {
+        .map(|id| p.name(objects::parent(p.vm.memory(), id))));
+    host!("room", |p| p.placed().map(|()| p.name(p.here())));
+    host!("in_room", |p, room: &str| p.placed().and_then(|()| {
         if room.starts_with('#') {
             return p.id(room).map(|id| id == p.here());
         }
-        let known = (1..=p.game.objects).any(|id| p.vm.get_object_name(id) == room);
+        let known = (1..=p.game.objects()).any(|id| p.vm.name(id) == room);
         ensure!(known, "unknown room {room:?}");
         Ok(!p.ended && p.name(p.here()) == room)
     }));
@@ -719,7 +675,7 @@ fn engine(player: &Shared) -> Engine {
     host!("prop", |p, object: &str, number: INT| p
         .id(object)
         .and_then(|id| {
-            objects::property(p.vm.debug_memory(), id, number.try_into()?)
+            objects::property(p.vm.memory(), id, number.try_into()?)
                 .map(INT::from)
                 .with_context(|| format!("{object} has no numeric property {number}"))
         }));
@@ -961,7 +917,7 @@ pub(crate) fn run(story: &[u8], args: &[String]) -> Result<()> {
         }
     }
     let source = fs::read_to_string(path.context("no script")?)?;
-    let game = Arc::new(Game::read(story)?);
+    let game = Game::new(story)?;
     if test {
         return explain(&game, &source, seeds);
     }
@@ -985,16 +941,28 @@ mod tests {
     const SEEDS: std::ops::Range<u32> = 1..33;
 
     fn load(name: &str) -> Arc<Game> {
-        Arc::new(Game::read(&fs::read(format!("target/{name}.z3")).unwrap()).unwrap())
+        Game::new(&fs::read(format!("target/{name}.z3")).unwrap()).unwrap()
+    }
+
+    /// A script with the player of Zork I declared, on the line where the script starts.
+    fn declared(game: &Arc<Game>, source: &str) -> String {
+        let player = if game.version() == 3 {
+            r#"player("cretin"); "#
+        } else {
+            ""
+        };
+        format!("{player}{source}")
     }
 
     fn error(game: &Arc<Game>, source: &str) -> String {
+        let source = &declared(game, source);
         let Run { passed, row, .. } = play(game, source, 1, false, &Order::Declared);
         assert!(!passed, "{source}");
         row["error"].as_str().unwrap_or_default().to_owned()
     }
 
     fn check(game: &Arc<Game>, source: &str) -> Value {
+        let source = &declared(game, source);
         let Run { passed, row, .. } = play(game, source, 1, true, &Order::Declared);
         assert!(passed, "{source}: {}", row["error"]);
         row
@@ -1007,6 +975,7 @@ mod tests {
         let wins = |plan: &str| {
             let source = format!(
                 r#"
+                player("cretin");
                 walk("Behind House");
                 cmds("open window; w; w; get lamp; get sword; move rug; open trapdoor; light lamp");
                 win("room=The Troll Room");
@@ -1036,7 +1005,7 @@ mod tests {
     #[ignore = "requires fixtures"]
     fn predictions_leave_no_trace() {
         let game = load("zork1");
-        let plan = r#"win("state=carry(leaflet)");"#;
+        let plan = r#"win("in=leaflet:cretin");"#;
         let moves = r#"cmds("open mailbox; get leaflet");"#;
         let look = r#"
             let seen = predict(|| {
@@ -1068,16 +1037,16 @@ mod tests {
             r##"
             story("37084966477dff679282de42974b2077156b1bd68fad92a65d4ea94d8eb64d79");
             fn expect(what, holds) { if !holds { throw what; } }
-            win("state=on(brass lantern)");
+            win("set=brass lantern,19");
             expect("start", in_room("West of House") && in_room("#" + peek(0)));
-            expect("shut", !opened("small mailbox") && within("leaflet", "small mailbox"));
+            expect("shut", !flag("small mailbox", 11) && within("leaflet", "small mailbox"));
             cmds("open mailbox; get leaflet");
-            expect("open", opened("small mailbox") && carry("leaflet"));
+            expect("open", flag("small mailbox", 11) && carry("leaflet"));
             expect("holder", holder("sword") == "Living Room" && holder("small mailbox") == room());
             walk("Behind House");
             cmd("open window");
             walk("Living Room", ["Attic"]);
-            expect("lamp", here("brass lantern") && !lit("brass lantern"));
+            expect("lamp", here("brass lantern") && !flag("brass lantern", 19));
             expect("size", prop("sword", 15) == 30);
             expect("memory", byte(0) == 3 && word(word(12)) == peek(0) && word(0) == 256 * byte(0) + byte(1));
             bring("sword", "sword", "Kitchen");
@@ -1103,8 +1072,8 @@ mod tests {
         let row = check(
             &game,
             r#"
-            win("state=carry(leaflet)");
-            on("grab", || opened("small mailbox") && !carry("leaflet"), || cmd("get leaflet"));
+            win("in=leaflet:cretin");
+            on("grab", || flag("small mailbox", 11) && !carry("leaflet"), || cmd("get leaflet"));
             on("noise", || true, || cmd("look"));
             off("noise");
             cmd("open mailbox");
@@ -1119,7 +1088,7 @@ mod tests {
         let row = check(
             &game,
             r#"
-            win("state=open(small mailbox)");
+            win("set=small mailbox,11");
             avoid(|| carry("leaflet"), ["wait"]);
             cmds("open mailbox; get leaflet");
         "#,
@@ -1161,10 +1130,8 @@ mod tests {
 
     #[test]
     #[ignore = "requires fixtures"]
-    fn walks_are_found_without_a_map() {
-        let mut game = Game::read(&fs::read("target/zork1.z3").unwrap()).unwrap();
-        game.map = None;
-        let game = Arc::new(game);
+    fn walks_are_found_by_trying_directions() {
+        let game = load("zork1");
         let row = check(
             &game,
             r#"
@@ -1181,8 +1148,13 @@ mod tests {
         let turns = row["turns"].as_array().unwrap();
         let rooms: Vec<_> = turns.iter().filter_map(|t| t["room"].as_str()).collect();
         assert!(rooms.contains(&"South of House") && !rooms.contains(&"North of House"));
-        let lost = error(&game, r#"room();"#);
-        assert!(lost.contains("declare the player's object"), "{lost}");
+        let lost = play(&game, r#"carry("sword");"#, 1, false, &Order::Declared).row;
+        assert!(
+            lost["error"]
+                .as_str()
+                .unwrap()
+                .contains("declare the player's object")
+        );
     }
 
     #[test]
@@ -1190,7 +1162,7 @@ mod tests {
     fn keys_and_timers_reach_the_story() {
         let load = |version| {
             let story = fs::read(format!("target/windows.z{version}")).unwrap();
-            Arc::new(Game::read(&story).unwrap())
+            Game::new(&story).unwrap()
         };
         let row = check(
             &load(5),
@@ -1251,7 +1223,7 @@ mod tests {
         }
         let ended = error(&zork, r#"win("turns>=0"); cmds("quit; y; look");"#);
         assert!(ended.contains("story ended before \"look\""), "{ended}");
-        assert_eq!(error(&zork, r#"win("state=carry(sword)");"#), "");
+        assert_eq!(error(&zork, r#"win("in=sword:cretin");"#), "");
     }
 
     #[test]
@@ -1261,6 +1233,7 @@ mod tests {
         let plan = |after: &str| {
             format!(
                 r#"
+                player("cretin");
                 win("in=leaflet:cretin");
                 win("in=jewel-encrusted egg:cretin");
                 task("read", [{after}], || {{ walk("West of House"); cmd("get leaflet"); }});
@@ -1337,6 +1310,7 @@ mod tests {
         let plan = |due: &str| {
             format!(
                 r#"
+                player("cretin");
                 win("in=leaflet:cretin");
                 win("in=jewel-encrusted egg:cretin");
                 upkeep("post", || {due}, || {{ walk("West of House"); cmds("open mailbox; get leaflet"); }});
@@ -1364,6 +1338,7 @@ mod tests {
         let ahead = |late: &str| {
             let turns = format!(
                 r#"
+                player("cretin");
                 win("in=jewel-encrusted egg:cretin");
                 win("in=leaflet:cretin");
                 upkeep("post", || in_room("Up a Tree") && !carry("leaflet"), || {{
