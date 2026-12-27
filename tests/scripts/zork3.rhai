@@ -5,6 +5,7 @@
 // final.
 
 story("62ced461c650265ea55b17e7f0e368724e0b43bf92af6f1a3d566e82c7608be2");
+player("#202");
 win("pc=bac1");
 avoid(|| peek(120) > 0 || (ended() && !won()), ["wait", "look", "inventory"]);
 
@@ -13,7 +14,7 @@ fn walk_lit(place) {
     if here("torch") { cmd("get torch"); }
     if !carry("torch") {
         fetch("#198", "lamp");
-        if !lit("#198") { cmd("light lamp"); }
+        if !flag("#198", 15) { cmd("light lamp"); }
     }
     walk(place);
 }
@@ -83,9 +84,74 @@ fn enter_museum() {
     wait_until(|| peek(60) == 1);
 }
 
-// The earthquake breaks the aqueduct from move 71, and only the amulet leaves time enough before the
-// key. One crossing brings the torch and the can.
-task("key", [], || trip(|| {
+// The man at the cliff trades the staff for the chest.
+task("staff", [], || trip(|| {
+    walk_lit("Cliff Ledge");
+    wait_until(|| peek(29) == 1);
+    cmd("tie chest to rope");
+    wait_until(|| peek(22) == 1);
+    cmds("grab rope; get chest");
+}));
+
+// The sailor passes only once. Global 6 is set while he does.
+on("sailor", || in_room("Flathead Ocean") && peek(6) == 1 && holder("vial") == "", || cmds("hello sailor; get vial"));
+task("vial", [], || trip(|| {
+    if holder("vial") == "" { walk_lit("Flathead Ocean"); }
+    wait_until(|| holder("vial") != "");
+}));
+
+// The old man opens the door for a piece of waybread.
+task("door", [], || trip(|| {
+    collect("piece of waybread", "bread");
+    while peek(67) != 1 {
+        walk_lit("Engravings Room");
+        cmds(if here("old man") { "wake up old man; give bread to old man" } else { "sw; ne" });
+    }
+}));
+
+task("hood", [], || trip(|| duel()));
+
+task("amulet", [], || trip(|| {
+    walk_lit("Lake Shore");
+    cmd("drop all");
+    swim("golden amulet", "amulet", "Lake Shore", "n");
+}));
+
+task("beam", ["staff", "door"], || trip(|| {
+    collect("chest", "chest");
+    walk_lit("Engravings Room");
+    cmds("open door; n; n; drop chest");
+}));
+
+// Each command typed near the guards of 776 risks one coming in, whatever the command is.
+// Leave the present only when the visit will go well.
+task("ring", [], || trip(|| {
+    enter_museum();
+    walk_lit("#101");
+    let visit = || {
+        cmd("press button");
+        wait_until(|| peek(50) == 0);
+    };
+    when_lucky(visit, || !ended(), "get out of golden machine", || { board(); cmd("set dial to 776"); });
+    cmds("get ring; open door; w; open wooden door; n; lift seat; hide ring under seat");
+    cmds("get in golden machine; set dial to 948; press button; get out of golden machine");
+    cmds("lift seat; open wooden door; s; open stone door; e; get all; w");
+}));
+
+task("book", [], || trip(|| {
+    enter_museum();
+    walk_lit("#201");
+    cmds("d; press south wall");
+    cmds("e; s; e; e; press south wall; get book; press south wall; press west wall; again; e; e");
+    cmds("n; n; n; n; press east wall; w; s; s; s; s; e; e; n; n; n; press west wall; n; w");
+    cmds("press south wall; e; e; s; s; s; w; w; n; press east wall; w; w; w; n; n; w; n");
+    cmds("press east wall; again; again; s; press south wall; n; e; e; s; press south wall; w");
+    cmds("press west wall; again; s; w; press north wall; again; again; w; n; u");
+}));
+
+// The earthquake breaks the aqueduct from move 71, so the key comes before every task. One crossing
+// brings the torch and the can.
+trip(|| {
     if !in_room("Lake Shore") {
         walk_lit("Lake Shore");
         cmds("turn off lamp; drop lamp");
@@ -102,72 +168,7 @@ task("key", [], || trip(|| {
     swim("Frobozz Magic Grue Repellent", "can", "Southern Shore", "s");
     cmds("s; spray repellant on myself; s; e; get key; move cover; d; n; n; n");
     fetch("torch");
-}));
-
-// The man at the cliff trades the staff for the chest.
-task("staff", ["key"], || trip(|| {
-    walk_lit("Cliff Ledge");
-    wait_until(|| peek(29) == 1);
-    cmd("tie chest to rope");
-    wait_until(|| peek(22) == 1);
-    cmds("grab rope; get chest");
-}));
-
-// The sailor passes only once. Global 6 is set while he does.
-on("sailor", || in_room("Flathead Ocean") && peek(6) == 1 && holder("vial") == "", || cmds("hello sailor; get vial"));
-task("vial", ["key"], || trip(|| {
-    if holder("vial") == "" { walk_lit("Flathead Ocean"); }
-    wait_until(|| holder("vial") != "");
-}));
-
-// The old man opens the door for a piece of waybread.
-task("door", ["key"], || trip(|| {
-    collect("piece of waybread", "bread");
-    while peek(67) != 1 {
-        walk_lit("Engravings Room");
-        cmds(if here("old man") { "wake up old man; give bread to old man" } else { "sw; ne" });
-    }
-}));
-
-task("hood", ["key"], || trip(|| duel()));
-
-task("amulet", [], || trip(|| {
-    walk_lit("Lake Shore");
-    cmd("drop all");
-    swim("golden amulet", "amulet", "Lake Shore", "n");
-}));
-
-task("beam", ["staff", "door"], || trip(|| {
-    collect("chest", "chest");
-    walk_lit("Engravings Room");
-    cmds("open door; n; n; drop chest");
-}));
-
-// Each command typed near the guards of 776 risks one coming in, whatever the command is.
-// Leave the present only when the visit will go well.
-task("ring", ["key"], || trip(|| {
-    enter_museum();
-    walk_lit("#101");
-    let visit = || {
-        cmd("press button");
-        wait_until(|| peek(50) == 0);
-    };
-    when_lucky(visit, || !ended(), "get out of golden machine", || { board(); cmd("set dial to 776"); });
-    cmds("get ring; open door; w; open wooden door; n; lift seat; hide ring under seat");
-    cmds("get in golden machine; set dial to 948; press button; get out of golden machine");
-    cmds("lift seat; open wooden door; s; open stone door; e; get all; w");
-}));
-
-task("book", ["key"], || trip(|| {
-    enter_museum();
-    walk_lit("#201");
-    cmds("d; press south wall");
-    cmds("e; s; e; e; press south wall; get book; press south wall; press west wall; again; e; e");
-    cmds("n; n; n; n; press east wall; w; s; s; s; s; e; e; n; n; n; press west wall; n; w");
-    cmds("press south wall; e; e; s; s; s; w; w; n; press east wall; w; w; w; n; n; w; n");
-    cmds("press east wall; again; again; s; press south wall; n; e; e; s; press south wall; w");
-    cmds("press west wall; again; s; w; press north wall; again; again; w; n; u");
-}));
+});
 
 solve();
 

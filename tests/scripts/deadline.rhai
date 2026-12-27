@@ -4,6 +4,7 @@
 // for people who keep their own times.
 
 story("df14b33428bff5057b6569427da5d9be3ccb92497b6d2d0ea7b1d3821739d629");
+player("#160");
 win("pc=152cd");
 let question = "prompt=6ba2";
 

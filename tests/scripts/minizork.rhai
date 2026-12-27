@@ -4,6 +4,7 @@
 // task waits only for those it names. The treasures can otherwise be collected in any order.
 
 story("c74f01a232e8df4b05d7ebcba14870143f49b3c9a25f194f7a7d2c69e31ea4a6");
+player("#30");
 win("score=350");
 // The Stone Barrow ends the game here.
 win("pc=8639");
@@ -13,8 +14,8 @@ lose(|| peek(91) > 0);
 avoid(|| peek(91) > 0 || within("torch", "thief"), ["wait", "look"]);
 
 // Global 38 is whether the player can see. The torch burns forever and the lamp does not.
-on("dark", || peek(38) == 0 && carry("brass lantern") && !lit("brass lantern"), || cmd("light lamp"));
-on("save", || carry("torch") && carry("brass lantern") && lit("brass lantern"), || cmd("douse lamp"));
+on("dark", || peek(38) == 0 && carry("brass lantern") && !flag("brass lantern", 19), || cmd("light lamp"));
+on("save", || carry("torch") && carry("brass lantern") && flag("brass lantern", 19), || cmd("douse lamp"));
 
 /// Each treasure with the word the parser takes for it.
 fn treasures() {[

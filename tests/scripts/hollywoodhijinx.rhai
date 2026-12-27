@@ -4,6 +4,7 @@
 // it is, uncovers the peg that leads to the end.
 
 story("39845a4c71ed6fd97be3fec337bc49545c8ac7ddd33547128a94bc53ae6c958f");
+player("#52");
 win("pc=15994");
 lose(|| holds("prompt=99b2") && !won());
 

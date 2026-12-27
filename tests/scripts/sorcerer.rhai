@@ -3,6 +3,7 @@
 // Every task starts from anywhere with the glowing spell book and what was found so far.
 
 story("8f8522b06a97414d9f682a6c531cdf868b53518693429310a4089446b6012654");
+player("#223");
 win("pc=16806");
 lose(|| holds("prompt=78ef") && !won());
 

@@ -1,6 +1,6 @@
 # Stoneburner experiments
 
-Stoneburner owns development scheduling, comparisons and promotion decisions. The standalone Rust game solver requires no Python packages. Run from the repository root after the [release build and fixture setup](../README.md). Use Python 3.12+ and the [pystoneburner release](https://pypi.org/project/pystoneburner/) pinned in `requirements.txt`. Start with a clean environment when upgrading from the GitHub archive because both distributions install the same `stoneburner` package. Use a private, fresh output directory on storage with reliable SQLite locking.
+Stoneburner owns development scheduling, comparisons and promotion decisions. The Rust solver requires no Python packages. Its worker, `invisisolver --evaluate SUITE POLICY`, runs one policy (`exact`, `world` or `world-globals`, see [search](search.md#state-keys)) on a suite of cases and prints its measurements. `tools/study.py` pairs two such runs case by case and hands them to Stoneburner. Run from the repository root after the [release build and fixture setup](../README.md). Use Python 3.12+ and the [pystoneburner release](https://pypi.org/project/pystoneburner/) pinned in `requirements.txt`. Use a private, fresh output directory on storage with reliable SQLite locking.
 
 ```sh
 python3 -m venv target/framework-env
@@ -13,14 +13,15 @@ python tools/study.py target/navigation tests/study-stories.json exact world-glo
 
 The first policy is the baseline. Stoneburner schedules the remaining pool with a total attempt budget equal to the number of challengers. Omit `--limit` to run the entire pool. Use `--resume` with the original arguments to dispatch eligible candidates. Failed and expired attempts consume budget. The ledger can retry an arm while budget remains. A retry keeps existing evidence and writes a fresh directory with the policy name as its prefix. Inspect them with `stoneburner --db target/dev/study.sqlite history "$study"` after reading the study ID below.
 
-The runner checks the saved manifest, suite, framework version, executable, story digests and ledger before resuming. Start a fresh study for changed inputs or older archive-based plans. Each run writes a development ledger, frozen plan, suite and per-policy bundles with the complete native [paired study](peers.md) reports. Keep the binary and inputs unchanged during a run. Arm IDs include the executable SHA-256. Cases sharing a story digest count as one sampling unit. A rebuild can change a digest without adding independent evidence.
+The runner checks the saved manifest, suite, framework version, executable, story digests and ledger before resuming. Start a fresh study for changed inputs. Each run writes a development ledger, frozen plan, suite and per-policy bundles with the complete native reports. Keep the binary and inputs unchanged during a run. Arm IDs include the executable SHA-256. Cases sharing a story digest count as one sampling unit. A rebuild can change a digest without adding independent evidence.
 
-See [planner evaluation](planning.md) for generated actions, human solution fixtures and separate local, milestone, joint and terminal results.
-See [hand-pruned IR studies](ir-panel.md) for the three development games, operator removal, directed recovery and independent full-game replays.
+## Suites
+
+A suite is a JSON list of cases. Each has a `name`, `story` path, `seed`, text `goal`, `commands`, `depth` and `budget`, the most commands to run. [tests/study.json](../tests/study.json) has compiled puzzles and [tests/study-stories.json](../tests/study-stories.json) has short goals in Zork I and Suspended. The worker reports for each case the route, which it has replayed from a fresh start, the commands `executed`, the ordered `turns` up to the hit and why it stopped: `goal`, `budget`, `depth` or `frontier`.
 
 ## Direct a repair
 
-Stoneburner 0.5.0 can schedule a candidate to recover cases lost by another candidate. List each parent before its child. For example, compare both world projections against exact search.
+Stoneburner can schedule a candidate to recover cases lost by another candidate. List each parent before its child. For example, compare both world projections against exact search.
 
 ```sh
 python tools/study.py target/repair tests/study.json exact world world-globals \
@@ -32,11 +33,11 @@ jq '.repairs, .arms' target/repair.json
 
 Repeat `--repair PARENT CHILD` for additional interventions. Each child has one parent and is eligible only when that parent misses a baseline solve. If there are no such losses, its budget stays unused. Case names identify replay outcomes and story digests identify clusters. The [Repairs API](https://github.com/anarkiwi/stoneburner/blob/main/docs/usage.md#directed-repairs) ranks eligible interventions before the next exploration. The ledger leases the selected arm and stores the proposal and measurements. Resume reconstructs the history from verified replay witnesses.
 
-Read `restored`, `unresolved`, `sacrificed` and `progress` under the child. Progress requires restoring at least one target while keeping every parent solve. The ordinary paired comparison against the incumbent still governs nomination, including length and protected work. Only development accepts repair options. Start a fresh study after upgrading from 0.1.0.
+Read `restored`, `unresolved`, `sacrificed` and `progress` under the child. Progress requires restoring at least one target while keeping every parent solve. The ordinary paired comparison against the incumbent still governs nomination, including length and protected work. Only development accepts repair options.
 
 ## Compare solver revisions
 
-Save the reference executable before editing the game solver. Both builds must implement the single-policy `--evaluate` interface. Reuse the same fixtures for both builds. For example, after the initial release build and before changing exact search, run
+Save the reference executable before editing the game solver. Reuse the same fixtures for both builds. For example, after the initial release build and before changing exact search, run
 
 ```sh
 cp target/release/invisisolver target/reference
@@ -54,7 +55,7 @@ done
 
 The reference executes only the first policy. The candidate executable defaults to `target/release/invisisolver`. Use `--solver` to change it. The frozen protocol records both executable digests and requires distinct build and policy pairs. Repeat the same executable options during resume or confirmation. Keep each run in its own directory.
 
-The Rust worker emits one policy's observations. The Python adapter checks paired case identities and sends exact measurements to Stoneburner. This replaces the former Rust `--study` scorecard. Use [the policy list](peers.md#evaluate-a-policy) to distinguish game search from diagnostic probe strategies.
+The Rust worker emits one policy's observations. The Python adapter checks paired case identities and sends exact measurements to Stoneburner.
 
 ## Read a decision
 
@@ -67,37 +68,13 @@ jq '.arms, .conflicts, .frontier, .verdict_frontier' target/navigation.json
 
 * `solved` compares replay-verified success on every case. Its witness includes the route, final response and stop reason for each side.
 * `length` minimizes the number of inputs when both policies solve the case.
-* `executed` counts probes including the final parallel batch. It is diagnostic by default. Add `--protect-work` to require no increase on cases both policies solve. Ordered probes up to the first hit appear as `turns` in its witness.
+* `executed` counts commands run, including the rest of the final parallel batch. It is diagnostic by default. Add `--protect-work` to require no increase on cases both policies solve. Ordered commands up to the first hit appear as `turns` in its witness.
 
-When either side misses, Stoneburner records neutral length and work verdicts without deltas. The numeric frontier excludes such incomplete vectors. Use `verdict_frontier` to compare gains, ties and losses across all cases. Raw measurements retain actual probe counts and use `null` for absent route lengths.
+When either side misses, Stoneburner records neutral length and work verdicts without deltas. The numeric frontier excludes such incomplete vectors. Use `verdict_frontier` to compare gains, ties and losses across all cases. Raw measurements retain actual command counts and use `null` for absent route lengths.
 
-Stoneburner verifies exact integer effects and the shared baseline measurements. The solver checks replay in a fresh VM. The runner validates the case inventory, story identity, policy, seed, command vocabulary, goal output and bounds. A failed solver process records an invalid attempt and stops the run.
+Stoneburner verifies exact integer effects and the shared baseline measurements. The solver checks replay in a fresh machine. The runner validates the case inventory, story identity, policy, seed, command vocabulary, goal output and bounds. A failed solver process records an invalid attempt and stops the run.
 
-A nomination needs a gain with no required losses. Check both suites. CI compares `world-globals` to `exact` through Stoneburner, checks that every case is solved and requires an executed-work gain on the timed lock. It tests both probe and game search policies.
-
-## Development finding
-
-On the checked-in cases, the object-only key loses all three synthetic goals. Adding globals recovers the switches and clock. Preserving the VM frames also recovers the signal saved in a local variable. Against exact search, the resulting `world-globals` policy keeps all five verified route lengths and reduces executed probes on the timed lock from 186 to 168. Both navigation cases tie. These are development results. The default remains exact.
-
-## Triage a missed Zork I ending
-
-The [victory search](victory.md) generates commands from the story. Use the development adapter to compare retained-state limits on the same build. For a revision comparison use the same `victory-N` twice with `--baseline-solver`. Both binaries must emit victory triage data.
-
-```sh
-python tools/study.py target/barrow tests/study-victory.json victory-5000 victory-50000 \
-  --protect-work >target/barrow.json
-study=$(jq -er .study target/barrow.json)
-arm=$(jq -er .candidate target/barrow/victory-50000/comparison.json)
-stoneburner --db target/barrow/study.sqlite explain "$study" "$arm" --coordinate barrow score_gap
-jq '.measurements.barrow' target/barrow/victory-50000/evidence.json
-```
-
-Each arm uses release 119, dfrotz seed 1 and two Rayon workers to fix batch size. The executable digest binds the command generator and order. The frozen plan records the story digest, ending, worker count and limits. Keep the evidence private. Confirmation is disabled for this single-story workflow.
-
-* Check `search.triage.stop` first. A `budget` stop means a fresh successor could not be retained. A `frontier` stop means no queued states remain. Only a replayed `goal` counts as solved.
-* `score_gap` subtracts the replayed score from the decoded victory threshold. `deposited` counts treasure IDs in the case on that route. For a win both describe the prompt before the ending command. `rooms` counts distinct room IDs across all retained states including the root.
-* `turns` counts ordered probes. Each retains a non-root state, fails width-one novelty (`novelty_pruned`), loses cumulative base points (`point_losses`), ends without the goal (`terminal`), or triggers the goal or budget stop. `executed` includes the rest of the parallel batch. `since_gain` counts ordered probes since the last strict score improvement, or all probes if none improved. The best score is observed before novelty and capacity checks.
-* These diagnostic coordinates remain visible on misses. Counts depend on the limit. A high rejection count alone cannot identify a discarded winning route. Only solved cases on both sides get route length and work deltas. Partial gains cannot earn a nomination.
+A nomination needs a gain with no required losses. Check both suites. CI compares `world-globals` to `exact` through Stoneburner on both and checks that every case is solved.
 
 ## Confirm a nomination
 

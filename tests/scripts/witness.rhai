@@ -1,6 +1,7 @@
 // The Witness
 
 story("f9114633540afa98c3bb97d1b07ffafd0c0aa20ce179d48aa7e5f46953e0904d");
+player("#79");
 win("pc=16dfc");
 let question = "prompt=f012";
 

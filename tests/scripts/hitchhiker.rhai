@@ -1,6 +1,7 @@
 // The Hitchhiker's Guide to the Galaxy
 
 story("88b968cb0ab1f564fa40183e4e5fe93c41157fe7883a802ca31ae3095769acf6");
+player("#31");
 win("pc=19e29");
 lose(|| holds("prompt=726a") && !won());
 

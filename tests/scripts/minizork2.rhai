@@ -10,6 +10,7 @@
 // Until then a stage that a spell would ruin starts only when none will come.
 
 story("29fb04d8c2cc76ff43a137258c691a59b6e9c01cf593e5f0818d24222c79eeae");
+player("#29");
 // Global 134 counts the treasures paid.
 win("global:134=7");
 win("pc=b917");
@@ -33,13 +34,13 @@ fn spellbound() { peek(83) > 0 }
 
 fn light_lamp() {
     if !carry("lamp") && here("lamp") { cmd("get lamp"); }
-    if carry("lamp") && !lit("lamp") { cmd("turn on lamp"); }
+    if carry("lamp") && !flag("lamp", 20) { cmd("turn on lamp"); }
 }
 
 /// The lamp burns out, so save it while nothing else happens. It must burn when the Wizard
 /// makes the player drop it or flee.
 fn idle() {
-    let burning = carry("lamp") && lit("lamp");
+    let burning = carry("lamp") && flag("lamp", 20);
     let ways = if burning { ["turn off lamp", "wait"] } else { ["wait", "turn on lamp"] };
     if !choose(ways, || carry("lamp") && peek(92) == 0) { cmd("wait"); }
 }
@@ -169,7 +170,7 @@ task("red sphere", ["riddle"], || trip(|| up_well(red, || {
 
 task("lizard", ["candy", "princess"], || trip(|| undisturbed([candy, key], "Guarded Room",
     || cmds("give candy to lizard; unlock door with gold key; open door"),
-    || opened("door"))));
+    || flag("door", 11))));
 
 // Three spheres summon the demon.
 task("demon", ["lizard", "blue sphere", "red sphere"], || trip(|| undisturbed([sword, blue, red], "Wizard's Workshop", || {

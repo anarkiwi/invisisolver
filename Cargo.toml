@@ -4,20 +4,13 @@ version = "0.1.0"
 edition = "2024"
 license = "Apache-2.0"
 
-[features]
-prompt-words = []
-
 [dependencies]
-encrusted-heart = { path = "vm" }
-rayon = "1"
 anyhow = "1"
-serde_json = "1"
-rand = "0.10"
-serde = { version = "1.0.230", features = ["derive"] }
-sha2 = "0.11"
-petgraph = { version = "0.8", default-features = false }
-rusqlite = { version = "0.44.0", features = ["bundled"] }
+dezorkify = { git = "https://github.com/anarkiwi/dezorkify", tag = "v0.2.0" }
+rayon = "1"
 rhai = { version = "1.27.0", features = ["no_module", "no_time", "no_float", "no_custom_syntax"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1"
 
 [dev-dependencies]
 tempfile = "3"

@@ -1,6 +1,7 @@
 // Starcross
 
 story("50e595b07f563318a312b5dd05e7491e4d8bb5fe77786d0f09e909b7eaf846c3");
+player("#239");
 win("pc=104bd");
 lose(|| holds("pc=61e3"));
 watch("pc=61e3");

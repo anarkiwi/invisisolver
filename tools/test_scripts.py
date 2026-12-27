@@ -21,7 +21,7 @@ def run(name, script, seeds, *options):
     story = Path("target/zork1.z3") if name == "zork1" else pinned(name)
     done = subprocess.run(
         ["target/release/invisisolver", story, "--play", script]
-        + [f"--seeds=0-{seeds - 1}", *options],
+        + [f"--seeds=1-{seeds}", *options],
         capture_output=True,
         text=True,
         check=False,

@@ -4,6 +4,7 @@
 // where the urchin does not come to steal, and sets off with what it needs.
 
 story("79f06726be1683509501ec0d31415baa9789b2ff2a4c9993659de2bc21e6bfd7");
+player("#56");
 win("pc=18c59");
 // Global 1 is the score.
 win("global:1=100");
@@ -66,7 +67,7 @@ task("key", [], || trip([], || {
 task("flashlight", [], || trip([], || {
     walk("Second Floor");
     cmd("press down button");
-    wait_until(|| opened("#115"));
+    wait_until(|| flag("#115", 13));
     cmds("s; open panel; get flashlight; open door; n");
 }));
 

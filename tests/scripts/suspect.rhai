@@ -4,6 +4,7 @@
 // evidence. The others act by the clock until then.
 
 story("cdfc32fc1512f2fa89410656d7015204e94efff8aeda93a0c60cbda6eedfc30b");
+player("#99");
 win("pc=1a11e");
 lose(|| holds("pc=178ea"));
 watch("pc=178ea");

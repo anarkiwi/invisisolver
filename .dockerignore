@@ -2,7 +2,7 @@
 .github
 .worktrees
 target
-.deps
-vm/target
-tools/__pycache__
+build
+__pycache__
+.pytest_cache
 .fixturecache
