@@ -6,6 +6,8 @@ pythonpath = ["."]
 behaviour = true
 roots = ["tools"]
 requirements = "requirements.txt"
+strict-roots = true
+strict-reasons = true
 
 [tool.pylint.main]
 source-roots = ["."]
