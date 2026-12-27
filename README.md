@@ -50,4 +50,5 @@ CI runs the same checks in Docker, one build target each: `rust-test`, `test` an
 - [Stoneburner evaluation](docs/stoneburner.md)
 - [Infocom catalog and fixtures](docs/infocom.md)
 - [Survey of the catalog](docs/survey.md)
+- [Shapes the compiler and library leave](docs/premise.md)
 - [Prior research](docs/research.md)

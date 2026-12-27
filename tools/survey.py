@@ -93,11 +93,16 @@ def pcode(path, tool, image):
     row |= {name: ops[name] for name in ("dispatch", "random", "line", "key", "stop")}
     if not image:
         return row
+    return row | analyzed(analysis(text, image))
+
+
+def analysis(text, image):
+    """P-code with its slots promoted and its facts, from the image that has the analysis."""
     run = ["docker", "run", "-i", "--rm", "--ulimit", "core=0", image, "mlir-opt"]
     run += ["--load-dialect-plugin=/dialect/z.so", "--load-pass-plugin=/dialect/z.so"]
     run += [f"--pass-pipeline={PIPELINE}"]
     done = subprocess.run(run, input=text, capture_output=True, text=True, check=True)
-    return row | analyzed(done.stdout)
+    return done.stdout
 
 
 def traces(name, solver, seeds):

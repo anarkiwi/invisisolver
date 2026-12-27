@@ -45,4 +45,4 @@ COPY --from=binary /solver/target/release/invisisolver target/release/
 COPY --from=binary /solver/target/*.z3 target/
 COPY tests/study.json tests/study-stories.json tests/
 COPY tests/scripts/zork1.rhai tests/scripts/
-RUN pytest -p no:pysayme -n auto --dist=worksteal --ignore=tools/test_scripts.py --cov=tools.study --cov=tools.survey --cov-fail-under=86
+RUN pytest -p no:pysayme -n auto --dist=worksteal --ignore=tools/test_scripts.py --cov=tools.study --cov=tools.survey --cov=tools.premise --cov-fail-under=86

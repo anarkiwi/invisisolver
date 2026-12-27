@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from tools import premise
+from tools import premise, survey
 
 PCODE = """module attributes {z.bytes = dense<"0x03"> : tensor<1xi8>, z.version = 3 : i32} {
   func.func @start() -> i16 attributes {z.basis = "decoded"} {
@@ -340,7 +340,7 @@ def test_stories_are_measured_into_files(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(sys, "argv", line + [f"--dezorkify={paths['dezorkify']}"])
     premise.main()
     given = (tmp_path / "given").read_text(encoding="utf-8")
-    assert f"{premise.IMAGE} mlir-opt" in given and premise.PIPELINE in given
+    assert f"{premise.IMAGE} mlir-opt" in given and survey.PIPELINE in given
     rows = {p.stem: json.loads(p.read_text()) for p in (tmp_path / "out").glob("*")}
     assert rows["kept"]["flow"]["lifted"] == 5 and rows["new"]["flow"]["lifted"] == 0
     assert rows["kept"]["flow"]["routines"] > 0 and rows["kept"]["version"] == 3

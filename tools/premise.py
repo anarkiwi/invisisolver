@@ -18,7 +18,7 @@ import networkx as nx
 import numpy as np
 from tqdm import tqdm
 
-from tools.survey import CATALOG, PIPELINE, story, table
+from tools.survey import CATALOG, analysis, story, table
 
 GLOBALS = re.compile(r"z\.globals = \[[^\]]*\](?:, )?")
 BYTES = re.compile(r'dense<"[^"]*">')
@@ -90,13 +90,7 @@ def lifted(name, path, args):
     lift = subprocess.run(
         [args.dezorkify, "pcode", path], capture_output=True, text=True, check=True
     )
-    run = ["docker", "run", "-i", "--rm", "--ulimit", "core=0", args.image, "mlir-opt"]
-    run += ["--load-dialect-plugin=/dialect/z.so", "--load-pass-plugin=/dialect/z.so"]
-    run += [f"--pass-pipeline={PIPELINE}"]
-    done = subprocess.run(
-        run, input=lift.stdout, capture_output=True, text=True, check=True
-    )
-    return done.stdout
+    return analysis(lift.stdout, args.image)
 
 
 def classed(data):
