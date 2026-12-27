@@ -699,8 +699,9 @@ def main():
     parser.add_argument("--infodump", default="infodump")
     parser.add_argument("--report", action="store_true", help="print the tables")
     args = parser.parse_args()
-    catalog = tomllib.loads(CATALOG.read_text("utf-8"))["fixtures"]
-    names = args.names or sorted([*catalog, "zork1"])
+    names = args.names or sorted(
+        [*tomllib.loads(CATALOG.read_text("utf-8"))["fixtures"], "zork1"]
+    )
     todo = [n for n in names if not (args.output / f"{n}.json").exists()]
     for name in tqdm([] if args.report else todo, desc="stories"):
         args.output.mkdir(parents=True, exist_ok=True)
