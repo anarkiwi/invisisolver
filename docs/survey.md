@@ -160,6 +160,50 @@ Each line of the winning play, and each word of the dictionary alone, is typed a
 | zork3 | 77 | 15 | 74 | 13 | 77 | 1 | 86% | 419 |
 
 
+## Object references
+
+Measured once on all 42 stories from the analyzed p-code, with a tool that is not kept. A value is a reference where an operation takes it as an object. Figures are medians with ranges.
+
+| Measure | Value |
+| --- | --- |
+| Object operands made by a constant | 54% (12-77) |
+| Read from a global | 29% (15-53) |
+| The result of a parent, child or sibling | 8% (2-17) |
+| An argument of the routine | 7% (3-24) |
+| Read from a table | 1% (0-6) |
+| Read from a property | 0% (0-2) |
+| Globals that hold references, of 240 | 13.5 (5-32) |
+| Stories with a property that holds references | 13 |
+| Table loads that are used as objects | 20.5 (7-93) |
+| Writers of state that write a reference to the tree, a global or a property | 24% (13-37) |
+| The same with every store to a table counted | 44% (33-67) |
+| Inserts whose object is bounded to valid objects | 80% (20-98) |
+| Inserts whose destination is bounded so | 64% (37-86) |
+| Sets of a reference global whose value is bounded so | 59% (33-84) |
+
+In the 35 winning plays a median of 9 reference globals change, on 81% of turns, and they are 17% of all changes of globals.
+
+- The analysis does not tell which stores to tables carry references.
+- A slot of a table is not a place in the p-code, so tables are counted by their loads.
+
+## What a win needs
+
+Measured once on the 35 stories with a script, at seed 1, with a tool that is not kept. Every byte of a story got one owner (a routine, a string, an object, a word or the shared tables). The winning lines and every word of the dictionary were typed at every prompt of the win, and again in every room that this reached beyond the win. Figures are shares of the story file.
+
+| Share of the file | Median | Range |
+| --- | --- | --- |
+| Run or printed by the win, or an object or word that it uses | 31% | 13-46 |
+| Run or printed by another line at a prompt of the win | 20% | 16-26 |
+| Named by something but never run or printed | 35% | 21-50 |
+| Led to only by rooms that the win never enters | 3.5% | 0-21 |
+| Named by nothing | 0.0% | 0-1.0 |
+
+- Rooms that the win never enters, with what only they lead to, are over 1% of the file in 26 stories and over 5% in 12. The largest are A Mind Forever Voyaging (21%), Deadline (13%) and Border Zone (11%). Nord and Bert, Ballyhoo, Bureaucracy and Hitchhiker have under 0.3%.
+- In 24 stories the win and the play around it reach at least 95% of the rooms. Under 80% are reached in Beyond Zork, Mini-Zork II, Moonmist, Witness and Zork III.
+- A script that knows an answer does not read its clue, so a room that only holds a clue counts as not needed.
+- One win is measured. Another win may need what this one does not.
+- A word of data that equals a packed address counts as a reference, and a string counts as printed when its text is in the output of a turn. Both are approximations.
+
 ## Limits
 
 * The winning plays come from scripts that a person wrote. Shorter or other wins may exist.
