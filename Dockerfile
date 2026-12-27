@@ -44,4 +44,5 @@ RUN black --check tools && pylint tools && pysayme check --behaviour
 COPY --from=binary /solver/target/release/invisisolver target/release/
 COPY --from=binary /solver/target/*.z3 target/
 COPY tests/study.json tests/study-stories.json tests/
-RUN pytest -n auto --dist=worksteal --ignore=tools/test_scripts.py --cov=tools.study --cov-fail-under=86
+COPY tests/scripts/zork1.rhai tests/scripts/
+RUN pytest -n auto --dist=worksteal --ignore=tools/test_scripts.py --cov=tools.study --cov=tools.survey --cov-fail-under=86
