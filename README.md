@@ -49,4 +49,5 @@ CI runs the same checks in Docker, one build target each: `rust-test`, `test` an
 - [Scripts](docs/scripts.md)
 - [Stoneburner evaluation](docs/stoneburner.md)
 - [Infocom catalog and fixtures](docs/infocom.md)
+- [Survey of the catalog](docs/survey.md)
 - [Prior research](docs/research.md)
