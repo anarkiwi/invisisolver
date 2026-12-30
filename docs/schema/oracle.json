@@ -17,7 +17,7 @@
   "then": {
     "properties": {
       "milestones": {"items": {
-        "not": {"anyOf": [{"required": ["strategy_after"]}, {"required": ["execution"]}, {"required": ["before"]}]},
+        "not": {"anyOf": [{"required": ["strategy_after"]}, {"required": ["execution"]}, {"required": ["before"]}, {"required": ["live"]}]},
         "properties": {"after": {"$ref": "#/$defs/gate"}}
       }},
       "rules": {"items": {"not": {"required": ["budget"]}}}
@@ -80,6 +80,7 @@
         "reach": {"$ref": "#/$defs/predicate"},
         "execution": {"$ref": "#/$defs/execution"},
         "after": {"$ref": "#/$defs/after"},
+        "live": {"type": "boolean"},
         "before": {"$ref": "#/$defs/predicate"},
         "strategy_after": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/id"}},
         "strict": {"type": "boolean"},

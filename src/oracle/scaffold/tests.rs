@@ -269,3 +269,26 @@ fn prior_state_is_a_live_target_even_without_an_ordering_edge() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+#[ignore = "requires fixtures"]
+fn defer_live_return_while_a_machine_uses_the_item() -> Result<()> {
+    let (story, model, oracle) = case(
+        "world",
+        json!([{"command":"ada, put coin in pouch","requires":["in=coin:Ada"],"effects":["in=coin:pouch"]}]),
+        json!({"milestones":[
+            {"id":"stored","live":true,"reach":"in=coin:pouch"},
+            {"id":"deliver","reach":"in=coin:box","execution":{"initial":"fetch","states":[
+                {"id":"fetch","target":"in=coin:Ada","transitions":[{"when":"in=coin:Ada","to":"deliver"}]},
+                {"id":"deliver","target":"in=Ada:Hub"}
+            ]}}
+        ],"require":["stored","deliver"],"win":"in=coin:pouch"}),
+    )?;
+    let run = json!({"seed":1,"inputs":["ada, east","ada, open hatch","ada, north","ada, open chest","ada, open pouch","ada, take coin","ada, south"]});
+    let report = super::audit::explain(&story, &model, &oracle.to_string(), &run.to_string())?;
+    let inputs = &report["inputs"];
+    assert_eq!(inputs[5]["live_missing"], json!(["stored"]));
+    assert_eq!(inputs[6]["conflicts"][0]["goal"], "stored", "{report}");
+    assert_eq!(inputs[6]["conflicts"][0]["prefer_first"], "deliver");
+    Ok(())
+}

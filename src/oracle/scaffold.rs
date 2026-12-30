@@ -53,15 +53,22 @@ fn targets(test: &Predicate, neg: bool, out: &mut Vec<Leaf>) {
 
 impl Gate {
     fn possible(&self, live: &BTreeSet<&str>) -> bool {
-        match self {
-            Self::Id(id) | Self::Earlier { earlier: id } => live.contains(id.as_str()),
-            Self::All(v) => v.iter().all(|g| g.possible(live)),
-            Self::Any { any } => any.iter().any(|g| g.possible(live)),
-        }
+        self.matches(&|id, _| live.contains(id))
     }
 
-    fn needed<'a>(&'a self, h: &History, live: &BTreeSet<&str>, out: &mut BTreeSet<&'a str>) {
-        if self.met(&h.times, usize::MAX) || !self.possible(live) {
+    fn needed<'a>(
+        &'a self,
+        h: &History,
+        live: &BTreeSet<&str>,
+        current: bool,
+        out: &mut BTreeSet<&'a str>,
+    ) {
+        let met = if current {
+            self.current(h)
+        } else {
+            self.met(&h.times, usize::MAX)
+        };
+        if met || !self.possible(live) {
             return;
         }
         match self {
@@ -70,7 +77,7 @@ impl Gate {
             }
             Self::All(v) | Self::Any { any: v } => {
                 for g in v {
-                    g.needed(h, live, out)
+                    g.needed(h, live, current, out)
                 }
             }
         }
@@ -198,7 +205,7 @@ impl Goals {
             }
         }
         let mut needed = BTreeSet::new();
-        m.model.require.needed(h, &live, &mut needed);
+        m.model.require.needed(h, &live, true, &mut needed);
         if needed.is_empty() {
             result.push(Job::Win)
         }
@@ -210,7 +217,7 @@ impl Goals {
             if let Some(g) = &step.after
                 && !g.met(&h.times, usize::MAX)
             {
-                g.needed(h, &live, &mut needed);
+                g.needed(h, &live, false, &mut needed);
             } else {
                 result.push(Job::Step(i));
             }
@@ -228,7 +235,9 @@ struct Node<'a> {
 type Priority = (bool, bool, usize, usize, bool, Reverse<usize>, usize);
 type Signature<'a> = (
     usize,
+    Option<(usize, u16)>,
     Vec<&'a str>,
+    BTreeSet<&'a str>,
     Vec<&'a str>,
     Vec<bool>,
     Vec<bool>,
@@ -244,7 +253,13 @@ enum Position {
         commands: Vec<usize>,
     },
 }
-type Projection<'a> = (Position, Vec<bool>, Vec<&'a str>, Vec<(usize, usize)>);
+type Projection<'a> = (
+    Position,
+    Vec<bool>,
+    Vec<&'a str>,
+    BTreeSet<&'a str>,
+    Vec<(usize, usize)>,
+);
 type Branch<'a> = (std::rc::Rc<Node<'a>>, std::vec::IntoIter<usize>);
 
 // Exact snapshots deduplicate branches with equivalent obligations. The smaller
@@ -274,9 +289,16 @@ impl<'a> Frontier<'a> {
         let left = self.depth - n;
         let index = self.index;
         let state = vm.state();
+        let missed = self
+            .scheduler
+            .as_ref()
+            .and_then(|_| path.last())
+            .and_then(|&id| index.world.missed_pickup(vm.memory(), id));
         let signature = (
             n,
+            missed,
             h.times.keys().copied().collect::<Vec<_>>(),
+            h.live_missing.clone(),
             h.early.keys().copied().collect::<Vec<_>>(),
             h.previous.clone(),
             h.prepared.clone(),
@@ -303,14 +325,14 @@ impl<'a> Frontier<'a> {
         let ranks = self
             .scheduler
             .as_ref()
-            .map(|s| s.rank(&view, &h, &ready, left, n));
+            .map(|s| s.rank(&view, &h, &ready, left, n, missed));
         let mut distance = None;
         let mut commands: BTreeSet<_> = prep.iter().copied().collect();
         let mut repeat = false;
         let mut recovery = BTreeSet::new();
         for job in ready {
             let (facts, via) = self.goals.target(job, self.monitor, &h);
-            if facts.is_empty() {
+            if facts.is_empty() && ranks.is_none() {
                 continue;
             }
             if let Some(cost) = index.distance(vm, facts, left) {
@@ -333,6 +355,9 @@ impl<'a> Frontier<'a> {
                     .as_ref()
                     .is_some_and(|target| !target.holds(&view))
             {
+                recovery.extend(suggestions.iter().copied());
+            }
+            if ranks.as_ref().is_some_and(|s| s.borrowers.contains(&job)) {
                 recovery.extend(suggestions.iter().copied());
             }
             commands.extend(suggestions);
@@ -364,6 +389,7 @@ impl<'a> Frontier<'a> {
                     .map(|l| l.holds(&view))
                     .collect::<Vec<_>>(),
                 h.times.keys().copied().collect::<Vec<_>>(),
+                h.live_missing.clone(),
                 h.cursors
                     .iter()
                     .filter_map(|(&i, c)| c.map(|c| (i, c.state)))
@@ -392,7 +418,7 @@ impl<'a> Frontier<'a> {
                 let priority = (
                     productive,
                     fresh || repeat,
-                    node.history.times.len(),
+                    node.history.progress(),
                     node.history.achieved.len(),
                     repeat,
                     Reverse(n + distance + usize::from(!prep.is_empty())),
@@ -464,16 +490,16 @@ pub(crate) fn solve(
             if trace {
                 eprintln!(
                     "{}",
-                    json!({"path":path.iter().map(|&i|&index.commands[i]).collect::<Vec<_>>(),"response":turn.text,"met":h.times})
+                    json!({"path":path.iter().map(|&i|&index.commands[i]).collect::<Vec<_>>(),"response":turn.text,"met":h.times,"live_missing":h.live_missing})
                 );
             }
             if h.failure.is_some() || goal::death_banner(&turn.text) {
                 pruned += 1;
             } else if let Some(ready) = Goals::jobs(&monitor, &h) {
-                won = oracle.require.met(&h.times, n + 1)
+                won = oracle.require.current(&h)
                     && h.rules.iter().all(|r| r.start.is_none())
                     && monitor.win.holds(&view);
-                let progress = (h.times.len(), h.achieved.len());
+                let progress = (h.progress(), h.achieved.len());
                 if won || progress > score {
                     score = progress;
                     best = path.clone();

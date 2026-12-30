@@ -68,7 +68,7 @@ pub(crate) struct Index {
     pub(crate) commands: Vec<String>,
     timers: Vec<(Option<usize>, ir::Timer)>,
     protections: ir::Safety,
-    world: ir::World,
+    pub(crate) world: ir::World,
     writers: Vec<Writer>,
     effects: Vec<Vec<(usize, Leaf)>>,
     producers: HashMap<Leaf, Vec<usize>>,

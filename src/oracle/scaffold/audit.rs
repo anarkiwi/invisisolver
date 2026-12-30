@@ -57,6 +57,7 @@ impl<'a> Advice<'a> {
         view: &View,
         left: usize,
         n: usize,
+        input: &Value,
     ) -> Self {
         if history.failure.is_some()
             || view.ended
@@ -71,7 +72,14 @@ impl<'a> Advice<'a> {
         let index = scheduler.index;
         let mut commands: BTreeSet<_> = index.preparations(view.vm, left).into_iter().collect();
         let names = |i: usize| index.commands[i].as_str();
-        let schedule = scheduler.rank(view, history, &ready, left, n);
+        let last = input.as_str().and_then(|s| {
+            index
+                .commands
+                .iter()
+                .position(|c| c.eq_ignore_ascii_case(s.trim()))
+        });
+        let missed = last.and_then(|id| index.world.missed_pickup(view.vm.memory(), id));
+        let schedule = scheduler.rank(view, history, &ready, left, n, missed);
         let model = scheduler.monitor.model;
         let name = |job: Job| match job {
             Job::Step(i) => model.milestones[i].id.as_str(),
@@ -119,7 +127,7 @@ impl<'a> Advice<'a> {
         let suggested = matches(input, candidates);
         let gap = if !ready {
             Some("not_ready")
-        } else if facts.is_empty() {
+        } else if facts.is_empty() && candidates.is_empty() {
             Some("no_direct_target")
         } else if !selected {
             Some("not_selected")
@@ -161,7 +169,7 @@ fn confirms<'a>(
     let mut branch = prior.clone();
     monitor.observe(&mut branch, &view, n, None);
     branch.failure.is_none()
-        && completed.iter().all(|id| branch.times.get(id) == Some(&n))
+        && completed.iter().all(|id| branch.current(id))
         && Goals::jobs(monitor, &branch).is_some()
 }
 
@@ -216,7 +224,9 @@ pub(crate) fn explain(story: &[u8], model: &str, oracle: &str, run: &str) -> Res
         let completed: Vec<_> = h
             .times
             .iter()
-            .filter_map(|(&id, &at)| (at == n).then_some(id))
+            .filter_map(|(&id, &at)| {
+                (at == n || (prior.live_missing.contains(id) && h.current(id))).then_some(id)
+            })
             .collect();
         let simultaneous: BTreeSet<_> = oracle
             .milestones
@@ -238,7 +248,8 @@ pub(crate) fn explain(story: &[u8], model: &str, oracle: &str, run: &str) -> Res
             if eligible[i].is_none() && s.eligible(&h.times, n) {
                 eligible[i] = Some(n);
             }
-            let met = h.times.get(id) == Some(&n);
+            let restored = prior.live_missing.contains(id) && h.current(id);
+            let met = h.times.get(id) == Some(&n) || restored;
             let early = oracle.version == 2 && !s.rising && h.early.get(id) == Some(&n);
             if !met && !early {
                 continue;
@@ -253,12 +264,13 @@ pub(crate) fn explain(story: &[u8], model: &str, oracle: &str, run: &str) -> Res
             let job = Job::Step(i);
             let target = scheduler.goals.target(job, scheduler.monitor, &prior);
             let mut detail = previous.transition(i, target, input, ready);
-            if s.before.is_some() {
+            if !restored && s.before.is_some() {
                 detail["prepared"] = json!(prior.prepared[i]);
             }
             detail["id"] = json!(id);
             detail["at"] = json!(n);
-            if let Some(log) = execution.get(id)
+            if !restored
+                && let Some(log) = execution.get(id)
                 && let Some(state) = log
                     .iter()
                     .rev()
@@ -314,7 +326,15 @@ pub(crate) fn explain(story: &[u8], model: &str, oracle: &str, run: &str) -> Res
                 "none"
             };
             detail["coverage"] = json!(coverage);
-            milestones[i] = detail;
+            if restored {
+                let row = &mut milestones[i];
+                if row["restorations"].is_null() {
+                    row["restorations"] = json!([]);
+                }
+                row["restorations"].as_array_mut().unwrap().push(detail);
+            } else {
+                milestones[i] = detail;
+            }
         }
         if n > 0 {
             let hit = matches(input, &previous.commands);
@@ -325,7 +345,7 @@ pub(crate) fn explain(story: &[u8], model: &str, oracle: &str, run: &str) -> Res
                     route_gaps.push(n);
                 }
             }
-            steps.push(json!({"at":n,"input":input,"candidates":previous.commands,"conflicts":previous.conflicts,"threats":previous.threats,"suggested":hit,"completed":completed,"early":premature}));
+            steps.push(json!({"at":n,"input":input,"candidates":previous.commands,"conflicts":previous.conflicts,"threats":previous.threats,"suggested":hit,"completed":completed,"early":premature,"live_missing":h.live_missing}));
             if n % 100 == 0 || n == total {
                 eprintln!(
                     "explain {n}/{total} {:.1} inputs/s",
@@ -335,11 +355,11 @@ pub(crate) fn explain(story: &[u8], model: &str, oracle: &str, run: &str) -> Res
         }
         if n == total {
             passed = monitor.win.holds(&view)
-                && oracle.require.met(&h.times, n + 1)
+                && oracle.require.current(&h)
                 && h.failure.is_none()
                 && h.rules.iter().all(|r| r.start.is_none());
         } else {
-            previous = Advice::new(&scheduler, &h, &view, total - n, n);
+            previous = Advice::new(&scheduler, &h, &view, total - n, n, input);
         }
     }
     for (i, step) in oracle.milestones.iter().enumerate() {
@@ -348,6 +368,9 @@ pub(crate) fn explain(story: &[u8], model: &str, oracle: &str, run: &str) -> Res
         row["eligible_at"] = json!(eligible[i]);
         row["first_at"] = json!(h.first.get(id));
         row["met_at"] = json!(h.times.get(id));
+        if step.live == Some(true) {
+            row["live_missing"] = json!(h.live_missing.contains(id));
+        }
         if row["met_at"].is_null() && row["gap"].is_null() {
             row["gap"] = json!(if eligible[i].is_some() {
                 "unreached"
@@ -362,10 +385,10 @@ pub(crate) fn explain(story: &[u8], model: &str, oracle: &str, run: &str) -> Res
     Ok(
         json!({"passed":passed,"seed":seed,"prerequisites":prerequisites,"summary":{
         "inputs":total,"suggested":suggested,"route_inputs":routes,"route_suggested":routes-route_gaps.len(),
-        "milestones":milestones.len(),"met":h.times.len(),"transitions":transitions,"target_suggested":literal,
+        "milestones":milestones.len(),"met":h.progress(),"transitions":transitions,"target_suggested":literal,
         "target_alternative":alternatives,"target_shared":shared,"target_verified":transitions-missed.len(),"alternative_checks":checks
     },"inputs":steps,"milestones":milestones,"missed_transitions":missed,"route_gaps":route_gaps,
-    "execution":execution,"violation":h.failure}),
+    "execution":execution,"violation":h.failure,"live_missing":h.live_missing}),
     )
 }
 
@@ -389,6 +412,54 @@ mod tests {
             &oracle.to_string(),
             &inputs.to_string(),
         )
+    }
+
+    #[test]
+    #[ignore = "requires fixtures"]
+    fn lost_live_target_reopens_and_replay_checks_its_restoration() -> Result<()> {
+        let story = std::fs::read("target/scheduled.z3")?;
+        let digest = Game::new(&story)?.program.story().sha256();
+        let oracle = json!({"version":2,"story_sha256":digest,"milestones":[
+            {"id":"active","reach":"global:5=1","live":true,"before":"global:12=0"},
+            {"id":"later","reach":"global:5=3","after":{"earlier":"active"}}],
+            "require":["active","later"],"win":"global:8>=2"})
+        .to_string();
+        let mut model = json!({"story_sha256":digest,"rules":[
+            {"command":"fetch","requires":[],"effects":["global:5=1"]},
+            {"command":"rest","requires":[],"effects":["global:5=3"]}]});
+        for mode in [Mode::Scaffold, Mode::Execute, Mode::Causal] {
+            let run = solve(&story, &model.to_string(), &oracle, 3, 1, 3, mode)?;
+            assert_eq!(run["inputs"], json!(["fetch", "rest", "fetch"]), "{run}");
+            assert_eq!(run["passed"], true);
+        }
+        let audit = |model: &Value, inputs: Value| {
+            explain(
+                &story,
+                &model.to_string(),
+                &oracle,
+                &json!({"seed":1,"inputs":inputs}).to_string(),
+            )
+        };
+        let lost = audit(&model, json!(["fetch", "rest"]))?;
+        assert_eq!(lost["passed"], false);
+        assert_eq!(lost["live_missing"], json!(["active"]));
+        assert_eq!(lost["summary"]["met"], 1);
+        let recovered = json!(["fetch", "rest", "pause"]);
+        let restored = audit(&model, recovered.clone())?;
+        assert_eq!(restored["passed"], true);
+        assert_eq!(restored["summary"]["transitions"], 3);
+        let step = &restored["milestones"][0];
+        assert_eq!(step["met_at"], 1);
+        assert_eq!(step["restorations"][0]["at"], 3);
+        assert_eq!(step["restorations"][0]["alternative"], "fetch");
+        assert_eq!(restored["inputs"][2]["completed"], json!(["active"]));
+        model["rules"][0]["command"] = json!("rest");
+        let wrong = audit(&model, recovered)?;
+        assert_eq!(
+            wrong["milestones"][0]["restorations"][0]["coverage"],
+            "none"
+        );
+        Ok(())
     }
 
     #[test]

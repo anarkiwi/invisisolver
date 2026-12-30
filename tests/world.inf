@@ -44,6 +44,8 @@ Array tokens -> 34;
                     'box': if (room == Hub && box in room) give box opened;
                 }
             }
+            if (verb == 'drop' && noun == 'coin' && coin in actor)
+                move coin to room;
             if (verb == 'take' && noun == 'coin' && room == Vault &&
                 chest has opened && pouch has opened && coin in pouch) {
                 move coin to actor;
