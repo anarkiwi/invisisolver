@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "story_sha256": "e274e4ea6da1224eeb1ad2050bf55c3998426b4de49daa2d04f0fccbd9f987ae",
+  "win": "pc=92fe",
+  "never": {"all": ["prompt=b4bd", {"not": "pc=92fe"}]},
+  "milestones": [
+    {"id": "blorple", "reach": "in=blorple spell:spell book"},
+    {"id": "caskly", "reach": "in=caskly spell:spell book", "after": ["blorple"]},
+    {"id": "throck", "reach": "in=throck spell:spell book", "after": ["blorple"]},
+    {"id": "liskon", "reach": "in=liskon spell:spell book", "after": ["caskly", "throck"]},
+    {"id": "tinsot", "reach": "in=tinsot spell:spell book", "after": ["liskon"]},
+    {"id": "snavig", "reach": "in=snavig spell:spell book", "after": ["tinsot"]},
+    {"id": "key", "reach": "within=wrought iron key:#52", "after": ["tinsot"]}
+  ],
+  "require": ["blorple", "caskly", "throck", "liskon", "tinsot", "snavig", "key"]
+}

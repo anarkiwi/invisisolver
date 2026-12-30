@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "story_sha256": "3ca0810d1132de6fcd41ecb2c616f5f60c029ee1264e8757fcc274972af069b2",
+  "win": {"all": ["pc=1cc3e", "global:1=25"]},
+  "never": {"all": ["prompt=78e9", {"not": {"all": ["pc=1cc3e", "global:1=25"]}}]},
+  "milestones": [
+    {"id": "clothes", "reach": "within=breeches:#192"},
+    {"id": "bottle", "reach": "within=leather bottle:#192"},
+    {"id": "dagger", "reach": "within=dagger:#192", "after": ["clothes"]},
+    {"id": "garter", "reach": "within=garter:#192", "after": ["bottle", "dagger"]},
+    {"id": "gown", "reach": "within=beautiful ball gown:#192", "after": ["garter"]},
+    {"id": "key", "reach": "within=large key:#192", "after": ["gown"]},
+    {"id": "horn", "reach": "within=powder horn:#192", "after": ["gown"]},
+    {"id": "pistol", "reach": "within=pistol:#192", "after": ["key", "horn"]}
+  ],
+  "require": ["clothes", "bottle", "dagger", "garter", "gown", "key", "horn", "pistol"]
+}

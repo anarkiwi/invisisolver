@@ -1,0 +1,443 @@
+//! Independent evaluation of partial-order hand solutions on fresh VM runs.
+mod predicate;
+
+use crate::{
+    goal::{Expr, View},
+    script::Input,
+    vm::{Game, Vm},
+};
+use anyhow::{Context, Result, bail, ensure};
+use predicate::Predicate;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, BTreeSet, VecDeque},
+    fs, io,
+    time::Instant,
+};
+
+#[derive(Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+enum Gate {
+    Id(String),
+    All(Vec<Gate>),
+    Any { any: Vec<Gate> },
+}
+
+impl Gate {
+    fn references<'a>(&'a self, ids: &mut BTreeSet<&'a str>) -> Result<()> {
+        match self {
+            Self::Id(id) => {
+                ids.insert(id);
+            }
+            Self::All(parts) | Self::Any { any: parts } => {
+                ensure!(!parts.is_empty(), "empty dependency group");
+                for part in parts {
+                    part.references(ids)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn met(&self, times: &BTreeMap<&str, usize>, before: usize) -> bool {
+        match self {
+            Self::Id(id) => times.get(id.as_str()).is_some_and(|&t| t < before),
+            Self::All(parts) => parts.iter().all(|p| p.met(times, before)),
+            Self::Any { any } => any.iter().any(|p| p.met(times, before)),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Milestone {
+    id: String,
+    after: Option<Gate>,
+    #[serde(default)]
+    strict: bool,
+    #[serde(default)]
+    rising: bool,
+    reach: Expr,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Rule {
+    id: String,
+    when: Expr,
+    ensure: Expr,
+    within: usize,
+    #[serde(rename = "while")]
+    keep: Option<Expr>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Model {
+    version: u32,
+    story_sha256: String,
+    milestones: Vec<Milestone>,
+    require: Gate,
+    win: Expr,
+    never: Option<Expr>,
+    #[serde(default)]
+    rules: Vec<Rule>,
+}
+
+impl Model {
+    fn order(&self) -> Result<Vec<usize>> {
+        let mut names = BTreeMap::new();
+        for (i, m) in self.milestones.iter().enumerate() {
+            ensure!(
+                !m.id.trim().is_empty() && names.insert(m.id.as_str(), i).is_none(),
+                "invalid or duplicate milestone {:?}",
+                m.id
+            );
+            ensure!(!m.strict || m.after.is_some(), "strict needs prerequisites");
+        }
+        let mut ids = BTreeSet::new();
+        self.require.references(&mut ids)?;
+        for id in ids {
+            ensure!(names.contains_key(id), "unknown required milestone {id}");
+        }
+        let mut rules = BTreeSet::new();
+        for r in &self.rules {
+            ensure!(
+                !r.id.trim().is_empty()
+                    && rules.insert(&r.id)
+                    && !names.contains_key(r.id.as_str()),
+                "invalid or duplicate rule {:?}",
+                r.id
+            );
+        }
+        let mut edges = vec![vec![]; names.len()];
+        let mut counts = vec![0; names.len()];
+        let mut ready = VecDeque::new();
+        for (i, m) in self.milestones.iter().enumerate() {
+            if let Some(after) = &m.after {
+                let mut deps = BTreeSet::new();
+                after.references(&mut deps)?;
+                for id in deps {
+                    let &j = names
+                        .get(id)
+                        .with_context(|| format!("unknown prerequisite {id}"))?;
+                    edges[j].push(i);
+                    counts[i] += 1;
+                }
+            } else {
+                ready.push_back(i);
+            }
+        }
+        let mut order = vec![];
+        while let Some(i) = ready.pop_front() {
+            order.push(i);
+            for &j in &edges[i] {
+                counts[j] -= 1;
+                if counts[j] == 0 {
+                    ready.push_back(j);
+                }
+            }
+        }
+        ensure!(order.len() == names.len(), "cyclic milestone dependencies");
+        Ok(order)
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+enum Action {
+    Line(String),
+    Key { key: String },
+    Tick { tick: bool },
+}
+
+impl Action {
+    fn give(self, vm: &mut Vm) -> Result<()> {
+        match self {
+            Self::Line(s) => Input::Line(s),
+            Self::Key { key } => Input::key(&key)?,
+            Self::Tick { tick: true } => Input::Tick,
+            Self::Tick { tick: false } => bail!("expected tick=true"),
+        }
+        .give(vm)
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Run {
+    seed: u32,
+    inputs: Vec<Action>,
+}
+
+struct Obligation<'a> {
+    spec: &'a Rule,
+    when: Predicate,
+    ensure: Predicate,
+    keep: Option<Predicate>,
+    start: Option<usize>,
+    count: usize,
+}
+
+impl Obligation<'_> {
+    fn check(&mut self, view: &View, turn: usize) -> Option<Value> {
+        if self.when.holds(view) {
+            self.start.get_or_insert(turn);
+        }
+        let start = self.start?;
+        if self.ensure.holds(view) {
+            self.start = None;
+            self.count += 1;
+            return None;
+        }
+        let reason = if self.keep.as_ref().is_some_and(|p| !p.holds(view)) {
+            "while"
+        } else if turn - start >= self.spec.within {
+            "deadline"
+        } else {
+            return None;
+        };
+        Some(json!({"rule":self.spec.id,"triggered":start,"at":turn,"reason":reason}))
+    }
+}
+
+fn judge(story: &[u8], model: &Model, run: Run) -> Result<Value> {
+    let game = Game::new(story)?;
+    ensure!(model.version == 1, "unsupported oracle version");
+    ensure!(
+        model.story_sha256 == game.program.story().sha256(),
+        "oracle story mismatch"
+    );
+    let order = model.order()?;
+    let mut vm = Vm::new(&game, run.seed);
+    let mut watch = BTreeSet::new();
+    let mut compile = |expr: &Expr| -> Result<Predicate> {
+        let test = Predicate::parse(expr, story, &vm)?;
+        test.addresses(&mut watch);
+        Ok(test)
+    };
+    let win = compile(&model.win)?;
+    let never = model.never.as_ref().map(&mut compile).transpose()?;
+    let tests = model
+        .milestones
+        .iter()
+        .map(|m| compile(&m.reach).with_context(|| format!("milestone {}", m.id)))
+        .collect::<Result<Vec<_>>>()?;
+    let mut rules = model
+        .rules
+        .iter()
+        .map(|r| {
+            Ok(Obligation {
+                spec: r,
+                when: compile(&r.when)?,
+                ensure: compile(&r.ensure)?,
+                keep: r.keep.as_ref().map(&mut compile).transpose()?,
+                start: None,
+                count: 0,
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let mut previous = vec![false; tests.len()];
+    let mut early = BTreeMap::new();
+    let mut times = BTreeMap::new();
+    let mut failure = None;
+    let mut won = false;
+    let total = run.inputs.len();
+    let started = Instant::now();
+    for (n, action) in std::iter::once(None)
+        .chain(run.inputs.into_iter().map(Some))
+        .enumerate()
+    {
+        if let Some(action) = action {
+            action.give(&mut vm).with_context(|| format!("input {n}"))?;
+        }
+        let turn = vm.run(&watch).with_context(|| format!("turn {n}"))?;
+        let view = View {
+            vm: &vm,
+            text: &turn.text,
+            visited: &turn.visited,
+            ended: turn.ended,
+        };
+        if failure.is_none() && never.as_ref().is_some_and(|p| p.holds(&view)) {
+            failure = Some(json!({"at":n,"reason":"never"}));
+        }
+        for rule in &mut rules {
+            if let Some(error) = rule.check(&view, n) {
+                failure.get_or_insert(error);
+            }
+        }
+        for &i in &order {
+            let m = &model.milestones[i];
+            if times.contains_key(m.id.as_str()) {
+                continue;
+            }
+            let holds = tests[i].holds(&view);
+            let reached = holds && (!m.rising || !previous[i]);
+            previous[i] = holds;
+            if reached {
+                if m.after
+                    .as_ref()
+                    .is_none_or(|g| g.met(&times, n + usize::from(!m.strict)))
+                {
+                    times.insert(m.id.as_str(), n);
+                } else {
+                    early.entry(m.id.as_str()).or_insert(n);
+                }
+            }
+        }
+        if n == total {
+            won = win.holds(&view);
+        }
+        if n > 0 && (n % 250 == 0 || n == total) {
+            eprintln!(
+                "oracle {n}/{total} {:.1} inputs/s",
+                n as f64 / started.elapsed().as_secs_f64()
+            );
+        }
+    }
+    let required = model.require.met(&times, total + 1);
+    let mut pending = BTreeMap::new();
+    let mut responses = BTreeMap::new();
+    for r in rules {
+        responses.insert(&r.spec.id, r.count);
+        if let Some(start) = r.start {
+            pending.insert(&r.spec.id, start);
+        }
+    }
+    let mut ready = vec![];
+    let mut blocked = vec![];
+    for m in &model.milestones {
+        if times.contains_key(m.id.as_str()) {
+            continue;
+        }
+        if m.after.as_ref().is_none_or(|g| g.met(&times, total + 1)) {
+            ready.push(&m.id);
+        } else {
+            blocked.push(&m.id);
+        }
+    }
+    Ok(json!({
+        "passed":won && required && failure.is_none() && pending.is_empty(),
+        "seed":run.seed,"inputs":total,"win":won,"required":required,"met_at":times,
+        "early_at":early,"ready":ready,"blocked":blocked,"violation":failure,"pending":pending,"responses":responses
+    }))
+}
+
+pub(crate) fn run(story: &[u8], model: &str, run: &str) -> Result<()> {
+    let model = serde_json::from_str(&fs::read_to_string(model)?)?;
+    let inputs = if run == "-" {
+        serde_json::from_reader(io::stdin().lock())?
+    } else {
+        serde_json::from_str(&fs::read_to_string(run)?)?
+    };
+    let verdict = judge(story, &model, inputs)?;
+    println!("{verdict}");
+    ensure!(verdict["passed"] == true, "oracle failed");
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn play(story: &[u8], mut model: Value, inputs: Value) -> Result<Value> {
+        model["version"] = json!(1);
+        model["story_sha256"] = json!(Game::new(story)?.program.story().sha256());
+        judge(
+            story,
+            &serde_json::from_value(model)?,
+            serde_json::from_value(json!({"seed":1,"inputs":inputs}))?,
+        )
+    }
+
+    #[test]
+    #[ignore = "requires tests/fixtures.sh"]
+    fn prerequisites_and_transitions() -> Result<()> {
+        let story = fs::read("target/timed.z3")?;
+        let mut model = json!({"milestones":[
+            {"id":"both","after":["blue","red"],"reach":"global:4=1"},
+            {"id":"blue","reach":"global:4=1"},
+            {"id":"red","reach":"global:3=1"},
+            {"id":"other","reach":"global:5>1"}],
+            "require":{"any":["other",["both","red"]]},"win":"global:3=1"});
+        for route in [json!(["red", "blue"]), json!(["blue", "red"])] {
+            let row = play(&story, model.clone(), route)?;
+            assert_eq!(row["passed"], true);
+            assert_eq!(row["met_at"]["both"], 2);
+        }
+        let partial = play(&story, model.clone(), json!(["red"]))?;
+        assert_eq!(partial["win"], true);
+        assert_eq!(partial["passed"], false);
+        assert_eq!(partial["blocked"], json!(["both"]));
+        model["milestones"][0]["rising"] = json!(true);
+        let early = play(&story, model.clone(), json!(["blue", "red", "wait"]))?;
+        assert_eq!(early["early_at"]["both"], 1);
+        assert_eq!(early["required"], false);
+        model["milestones"][0]["rising"] = json!(false);
+        model["milestones"][0]["strict"] = json!(true);
+        assert_eq!(
+            play(&story, model.clone(), json!(["blue", "red"]))?["passed"],
+            false
+        );
+        assert_eq!(
+            play(&story, model.clone(), json!(["blue", "red", "wait"]))?["passed"],
+            true
+        );
+        model["never"] = json!("global:4=1");
+        assert_eq!(
+            play(&story, model, json!(["blue", "red", "wait"]))?["violation"]["at"],
+            1
+        );
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires tests/fixtures.sh"]
+    fn responses_do_not_renew_their_own_deadline() -> Result<()> {
+        let story = fs::read("target/windows.z5")?;
+        let mut model = json!({"milestones":[{"id":"start","reach":"status=Ticks 0"}],
+            "require":"start","win":{"not":"key"},
+            "rules":[{"id":"answer","when":"key","ensure":{"not":"key"},"within":2}]});
+        let answer = json!({"key":"enter"});
+        let tick = json!({"tick":true});
+        let pass = play(
+            &story,
+            model.clone(),
+            json!(["key", tick, answer, "key", answer]),
+        )?;
+        assert_eq!(pass["passed"], true);
+        assert_eq!(pass["responses"]["answer"], 2);
+        let fail = play(&story, model.clone(), json!(["key", tick, tick, answer]))?;
+        assert_eq!(fail["violation"]["reason"], "deadline");
+        assert_eq!(fail["violation"]["triggered"], 1);
+        assert_eq!(fail["violation"]["at"], 3);
+        assert_eq!(fail["passed"], false);
+        let open = play(&story, model.clone(), json!(["key"]))?;
+        assert_eq!(open["pending"]["answer"], 1);
+        model["rules"][0]["while"] = json!("global:0=0");
+        let broken = play(&story, model.clone(), json!(["key", tick, answer]))?;
+        assert_eq!(broken["violation"]["reason"], "while");
+        assert!(play(&story, model, json!([{"tick":false}])).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn reject_bad_graphs() -> Result<()> {
+        let base = json!({"version":1,"story_sha256":"","milestones":[
+            {"id":"a","reach":"ended"},{"id":"b","reach":"ended","after":["a"]}],
+            "require":["b"],"win":"ended"});
+        for gate in [json!([]), json!("b"), json!({"any":["a","missing"]})] {
+            let mut model = base.clone();
+            model["milestones"][0]["after"] = gate;
+            assert!(serde_json::from_value::<Model>(model)?.order().is_err());
+        }
+        for id in ["", "b"] {
+            let mut model = base.clone();
+            model["milestones"][0]["id"] = json!(id);
+            assert!(serde_json::from_value::<Model>(model)?.order().is_err());
+        }
+        assert!(serde_json::from_value::<Action>(json!({"key":"enter","tick":true})).is_err());
+        Ok(())
+    }
+}

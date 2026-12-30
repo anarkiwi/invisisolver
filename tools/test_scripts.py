@@ -9,6 +9,8 @@ from fixturecache import Manifest
 
 from tools.stories import pinned
 
+ORACLES = Path("tests/oracles")
+UNWINNABLE = {"hypochondriac", "minizork2"}
 SCRIPTS = Path("tests/scripts")
 SEEDS = 5
 REVERSED_SEEDS = 8
@@ -16,9 +18,14 @@ NAMES = sorted(path.stem for path in SCRIPTS.glob("*.rhai"))
 COLOURS = ["red", "blue", "green"]
 
 
+def story_path(name):
+    """Return the exact release used by the solution."""
+    return Path("target/zork1.z3") if name == "zork1" else pinned(name)
+
+
 def run(name, script, seeds, *options):
     """Run a script on its pinned story and return its rows and messages."""
-    story = Path("target/zork1.z3") if name == "zork1" else pinned(name)
+    story = story_path(name)
     done = subprocess.run(
         ["target/release/invisisolver", story, "--play", script]
         + [f"--seeds=1-{seeds}", *options],
@@ -31,9 +38,33 @@ def run(name, script, seeds, *options):
 
 def play(name, script, *options):
     """Play a script and return the seeds that fail."""
-    rows, messages = run(name, script, SEEDS, *options)
+    rows, messages = run(name, script, SEEDS, *options, "--trace")
     assert len(rows) == SEEDS, messages
-    return [row for row in rows if not row["passed"]]
+    for row in rows:
+        if row["passed"] and name not in UNWINNABLE:
+            check_oracle(name, row)
+    return [row["error"] or row["seed"] for row in rows if not row["passed"]]
+
+
+def check_oracle(name, row):
+    """Only the seed and typed inputs cross into the oracle process."""
+    inputs = [turn["input"] for turn in row["turns"][1:]]
+    assert len(inputs) == row["commands"]
+    result = subprocess.run(
+        [
+            "target/release/invisisolver",
+            story_path(name),
+            "--oracle",
+            ORACLES / f"{name}.json",
+            "-",
+        ],
+        input=json.dumps({"seed": row["seed"], "inputs": inputs}),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout or result.stderr
+    assert json.loads(result.stdout)["passed"]
 
 
 def test_every_story_has_a_solution():
@@ -44,6 +75,7 @@ def test_every_story_has_a_solution():
         if entry.filename.endswith((".z3", ".z4", ".z5"))
     }
     assert {path.stem for path in SCRIPTS.iterdir()} == stories | {"zork1"}
+    assert {path.stem for path in ORACLES.glob("*.json")} == set(NAMES) - UNWINNABLE
 
 
 @pytest.mark.parametrize("name", NAMES)

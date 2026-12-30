@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "story_sha256": "f9114633540afa98c3bb97d1b07ffafd0c0aa20ce179d48aa7e5f46953e0904d",
+  "win": "pc=16dfc",
+  "milestones": [
+    {"id": "shot", "reach": "within=muddy handgun:office path"},
+    {"id": "motive", "reach": "global:146!=0", "after": ["shot"]},
+    {"id": "gun", "reach": "within=hidden handgun:#79", "after": ["shot"]},
+    {"id": "arrest", "reach": "pc=16dfc", "after": ["gun", "motive"]}
+  ],
+  "require": ["shot", "motive", "gun", "arrest"]
+}

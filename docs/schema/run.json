@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Candidate solution",
+  "type": "object", "additionalProperties": false,
+  "required": ["seed", "inputs"],
+  "properties": {
+    "seed": {"type": "integer", "minimum": 0, "maximum": 4294967295},
+    "inputs": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {"type": "string"},
+          {
+            "type": "object", "additionalProperties": false, "required": ["key"],
+            "properties": {"key": {"type": "string", "pattern": "^(enter|escape|delete|up|down|left|right|space|f([1-9]|1[0-2])|[!-~])$"}}
+          },
+          {
+            "type": "object", "additionalProperties": false, "required": ["tick"],
+            "properties": {"tick": {"const": true}}
+          }
+        ]
+      }
+    }
+  }
+}

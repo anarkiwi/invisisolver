@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "story_sha256": "7deefcd1e4f335dfd7b446f0d6a1dd7e8cd40d71f135fe7c5b788ecbd4749b19",
+  "win": {"all": ["pc=bc0c", "global:187=1", "global:166=8"]},
+  "milestones": [
+    {"id": "waldo", "reach": "within=#155:Middle Supply Room"},
+    {"id": "supply", "reach": "within=#155:Main Supply Room", "after": ["waldo"]},
+    {"id": "iris", "reach": "within=#158:Main Supply Room"},
+    {"id": "camera", "reach": "within=camera:#146"},
+    {"id": "fuse", "reach": "within=FUSE:#158", "after": ["supply", "iris"]},
+    {"id": "secondary", "reach": "within=#155:Secondary Channel", "after": ["fuse"]},
+    {"id": "gamma", "reach": "within=#152:Gamma Repair"},
+    {"id": "cable", "reach": "within=sixteen-inch cable:#158", "after": ["secondary"]},
+    {"id": "code", "reach": "global:187=1", "after": ["camera", "cable", "gamma"]}
+  ],
+  "require": ["waldo", "supply", "iris", "camera", "fuse", "secondary", "gamma", "cable", "code"]
+}

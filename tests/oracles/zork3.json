@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "story_sha256": "62ced461c650265ea55b17e7f0e368724e0b43bf92af6f1a3d566e82c7608be2",
+  "win": "pc=bac1",
+  "rules": [
+    {"id": "leave-lake", "when": {"any": ["room=On the Lake", "room=Underwater"]},
+     "ensure": {"not": {"any": ["room=On the Lake", "room=Underwater"]}}, "within": 7}
+  ],
+  "milestones": [
+    {"id": "key", "reach": {"all": ["within=strange key:#202", "turns<=70"]}},
+    {"id": "door", "reach": "global:67=1", "after": ["key"]},
+    {"id": "beam", "reach": "in=chest:Beam Room", "after": ["staff", "door"], "rising": true},
+    {"id": "cloak", "reach": "within=cloak:#202", "after": ["hood"]},
+    {"id": "audience", "reach": {"all": ["room=Button Room", "within=torch:#202", "within=hood:#202", "within=cloak:#202", "within=strange key:#202", "within=wooden staff:#202", "within=vial:#202", "within=very ancient book:#202", "within=golden ring:#202", "within=golden amulet:#202"]}, "after": ["beam", "amulet", "cloak", "ring", "book", "vial"]},
+    {"id": "staff", "reach": "within=wooden staff:#202", "after": ["key"]},
+    {"id": "vial", "reach": "within=vial:#202", "after": ["key"]},
+    {"id": "hood", "reach": "within=hood:#202", "after": ["key"]},
+    {"id": "amulet", "reach": "within=golden amulet:#202", "after": ["key"]},
+    {"id": "ring", "reach": "within=golden ring:#202", "after": ["key"]},
+    {"id": "book", "reach": "within=very ancient book:#202", "after": ["key"]}
+  ],
+  "require": ["audience"]
+}

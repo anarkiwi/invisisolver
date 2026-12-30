@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "story_sha256": "7b163a675a494a6373fc98742d02c11dc11d6e4178c3caeaadf6f250c90c5e1a",
+  "win": "pc=110c6",
+  "never": {"all": ["prompt=9638", {"not": "pc=110c6"}]},
+  "milestones": [
+    {"id": "plan", "reach": "global:17>=4"},
+    {"id": "savings", "reach": "global:75!=0", "after": ["plan"]},
+    {"id": "lighthouse", "reach": "global:15>=4", "after": ["plan"]},
+    {"id": "lookout", "reach": "global:14>=1", "after": ["savings", "lighthouse"]},
+    {"id": "envelope", "reach": "within=envelope:#184"},
+    {"id": "depart", "reach": "within=cretin:bunk", "after": ["envelope", "lookout"]},
+    {"id": "coins", "reach": {"all": ["global:184=1", {"any": ["within=#28:#184", "within=#90:#184"]}]}, "after": ["depart"]},
+    {"id": "stamps", "reach": {"all": ["global:184!=1", "within=glass case:#184"]}, "after": ["depart"]}
+  ],
+  "require": {"any": ["coins", "stamps"]}
+}

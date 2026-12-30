@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "story_sha256": "8f8522b06a97414d9f682a6c531cdf868b53518693429310a4089446b6012654",
+  "win": "pc=16806",
+  "never": {"all": ["prompt=78ef", {"not": "pc=16806"}]},
+  "milestones": [
+    {"id": "book", "reach": "within=spell book:#223"},
+    {"id": "meef", "reach": "in=meef spell:spell book", "after": ["book"]},
+    {"id": "fweep", "reach": "in=fweep spell:spell book", "after": ["meef"]},
+    {"id": "swanzo", "reach": "in=swanzo spell:spell book", "after": ["fweep"]},
+    {"id": "malyon", "reach": "in=malyon spell:spell book", "after": ["swanzo"]},
+    {"id": "suit", "reach": "within=grue suit:#223", "after": ["malyon"]}
+  ],
+  "require": ["book", "meef", "fweep", "swanzo", "malyon", "suit"]
+}

@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "story_sha256": "cb3e868ac0d06e41ccd2522ba8e49842134146d822dec23b47dedd39070588d6",
+  "win": {"all": ["pc=18107", "global:154=100"]},
+  "milestones": [
+    {"id": "umbrella", "reach": "within=umbrella:#103"},
+    {"id": "bird", "reach": "within=paper bird:#103"},
+    {"id": "gnomon", "reach": "within=gnomon:#103"},
+    {"id": "crumbs", "reach": "within=bag of crumbs:#103"},
+    {"id": "spade", "reach": "within=spade:#103", "after": ["umbrella", "bird", "gnomon", "crumbs"]},
+    {"id": "garlic", "reach": "within=clove of garlic:#103"},
+    {"id": "lemming", "reach": "within=lemming:#103"},
+    {"id": "honey", "reach": "within=handful of honey:#103"},
+    {"id": "emerald", "reach": "within=emerald:#103", "after": ["garlic", "honey"]},
+    {"id": "ruby", "reach": "within=ruby:#103", "after": ["emerald", "spade", "lemming"]},
+    {"id": "key", "reach": "within=steel key:#103", "after": ["ruby"]}
+  ],
+  "require": ["umbrella", "bird", "gnomon", "crumbs", "spade", "garlic", "lemming", "honey", "emerald", "ruby", "key"]
+}

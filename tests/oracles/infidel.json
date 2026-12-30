@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "story_sha256": "739570dd8c998a7e9bc9fd4e016139e2c5679e47d6feab2daeb1bca0bc0c23b7",
+  "win": "pc=db23",
+  "never": "pc=7d02",
+  "milestones": [
+    {"id": "map", "reach": "within=ancient map:#223"},
+    {"id": "light", "reach": "within=bronze torch:#223", "after": ["map"]},
+    {"id": "gold", "reach": "within=golden chalice:#223", "after": ["light"]},
+    {"id": "silver", "reach": "within=silver chalice:#223", "after": ["light"]},
+    {"id": "beam", "reach": "within=wooden beam:#223", "after": ["light"]},
+    {"id": "ruby", "reach": "within=ruby cluster:#223", "after": ["light"]},
+    {"id": "emerald", "reach": "within=emerald cluster:#223", "after": ["light"]},
+    {"id": "opal", "reach": "within=opal cluster:#223", "after": ["light"]},
+    {"id": "diamond", "reach": "within=diamond cluster:#223", "after": ["light"]},
+    {"id": "book", "reach": {"any": ["within=#147:#223", "within=#149:#223"]}, "after": ["beam"]},
+    {"id": "scarab", "reach": "within=scarab:#223", "after": ["book"]}
+  ],
+  "require": ["map", "light", "gold", "silver", "beam", "ruby", "emerald", "opal", "diamond", "book", "scarab"]
+}

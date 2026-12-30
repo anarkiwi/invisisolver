@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "story_sha256": "55983c43da044e4b49206012c0fe536fbcd9aa1f291f60431d02b836e8cc9094",
+  "win": "pc=18042",
+  "never": {"all": ["prompt=9391", {"not": "pc=18042"}]},
+  "milestones": [
+    {"id": "headlamp", "reach": "within=headlamp:#218"},
+    {"id": "star", "reach": "within=seven-pointed star:#218"},
+    {"id": "detonator", "reach": "within=detonator:#218", "after": ["star"]},
+    {"id": "zapgun", "reach": "within=fusor-beam zapgun:#218"},
+    {"id": "coin", "reach": "within=coin:#218", "after": ["zapgun"]},
+    {"id": "nip", "reach": "within=stick of ostrich nip:#218"},
+    {"id": "timer", "reach": "within=timer:#218", "after": ["coin", "nip"]},
+    {"id": "jammer", "reach": "within=jammer:#218", "after": ["headlamp"]},
+    {"id": "suit", "reach": "within=space suit:#218"},
+    {"id": "charge", "reach": "within=explosive:#218", "after": ["timer", "detonator"]}
+  ],
+  "require": ["headlamp", "star", "detonator", "zapgun", "coin", "nip", "timer", "jammer", "suit", "charge"]
+}

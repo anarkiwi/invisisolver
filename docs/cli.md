@@ -4,6 +4,7 @@
 invisisolver STORY GOAL DEPTH [SEED [--world|--world-globals] [--states=N] [--from=FILE] COMMAND ...]
 invisisolver STORY --plan MODEL GOAL DEPTH SEED BUDGET
 invisisolver STORY --audit IR COMMANDS SEED [PROBES] [--watch=HEX,...]
+invisisolver STORY --oracle MODEL RUN
 invisisolver STORY --play SCRIPT [--seeds=A-B] [--trace] [--shuffle] [--order]
 invisisolver STORY --check GOALS COMMANDS
 invisisolver --evaluate SUITE POLICY
@@ -63,3 +64,7 @@ target/release/invisisolver target/zork1.z3 goals=tests/goals/mailbox.json 4 1 '
 ## Differential audit
 
 See [V3 model audit](audit.md) for input formats and coverage reports.
+
+## Hand solution oracle
+
+`--oracle MODEL RUN` checks a candidate against a [partial-order hand solution](oracle.md). Use `-` for a run on standard input.

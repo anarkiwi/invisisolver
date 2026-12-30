@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "story_sha256": "58bee822373119873a42d4a074ebbf495c4834365c27b0426561324ec505897e",
+  "win": "pc=2059f",
+  "milestones": [
+    {"id": "contact", "reach": "pc=1bb57"},
+    {"id": "crossing", "reach": "pc=12940", "after": ["contact"]},
+    {"id": "last-chapter", "reach": "pc=2059f", "after": ["crossing"]}
+  ],
+  "require": ["contact", "crossing", "last-chapter"]
+}

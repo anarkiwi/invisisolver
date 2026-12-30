@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "story_sha256": "88b968cb0ab1f564fa40183e4e5fe93c41157fe7883a802ca31ae3095769acf6",
+  "win": "pc=19e29",
+  "never": {"all": ["prompt=726a", {"not": "pc=19e29"}]},
+  "milestones": [
+    {"id": "gown", "reach": "within=your gown:#31"},
+    {"id": "towel", "reach": "within=towel:#31", "after": ["gown"]},
+    {"id": "fish", "reach": "within=babel fish:#31", "after": ["towel"]},
+    {"id": "plotter", "reach": "within=atomic vector plotter:#31", "after": ["fish"]},
+    {"id": "pincer", "reach": "within=molecular hyperwave pincer:#31", "after": ["plotter"]},
+    {"id": "drive", "reach": "within=spare Improbability Drive:#31", "after": ["plotter"]}
+  ],
+  "require": ["gown", "towel", "fish", "plotter", "pincer", "drive"]
+}

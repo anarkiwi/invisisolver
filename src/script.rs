@@ -37,7 +37,7 @@ fn raise<T>(result: Result<T>) -> Outcome<T> {
 
 /// What a script gives the story when it stops.
 #[derive(Clone)]
-enum Input {
+pub(crate) enum Input {
     Line(String),
     Key(String, u8),
     /// Time that passes until the timer of the prompt runs.
@@ -45,7 +45,7 @@ enum Input {
 }
 
 impl Input {
-    fn key(name: &str) -> Result<Self> {
+    pub(crate) fn key(name: &str) -> Result<Self> {
         let named = match name {
             "enter" => Some(13),
             "escape" => Some(27),
@@ -67,6 +67,14 @@ impl Input {
         };
         let key = named.with_context(|| format!("unknown key {name:?}"))?;
         Ok(Self::Key(name.to_owned(), key))
+    }
+
+    pub(crate) fn give(&self, vm: &mut Vm) -> Result<()> {
+        match self {
+            Self::Line(text) => vm.line(text),
+            Self::Key(name, key) => vm.key(name, *key),
+            Self::Tick => vm.tick(),
+        }
     }
 
     fn label(&self) -> String {
@@ -288,11 +296,7 @@ impl Player {
                 self.turns.len() <= COMMANDS,
                 "gave up after {COMMANDS} commands"
             );
-            match input {
-                Input::Line(text) => self.vm.line(text)?,
-                Input::Key(name, key) => self.vm.key(name, *key)?,
-                Input::Tick => self.vm.tick()?,
-            }
+            input.give(&mut self.vm)?;
         }
         let turn = self.vm.run(&self.watch)?;
         (self.text, self.visited, self.ended) = (turn.text, turn.visited, turn.ended);
@@ -321,6 +325,11 @@ impl Player {
         self.turns.push(json!({
             "task": self.task,
             "command": input.map(Input::label),
+            "input": input.map(|step| match step {
+                Input::Line(text)=>json!(text),
+                Input::Key(name,_)=>json!({"key":name}),
+                Input::Tick=>json!({"tick":true}),
+            }),
             "room": (!self.ended).then(|| self.name(self.here())),
             "moved": moved,
             "flags": flags,
