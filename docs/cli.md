@@ -34,7 +34,7 @@ target/release/invisisolver target/zork1.z3 goals=tests/goals/mailbox.json 4 1 '
 
 ## Plan from rules
 
-`--plan MODEL GOAL DEPTH SEED BUDGET` runs the [experimental planner](zil.md#experimental-planner). Give a JSON model, a state atom or `goals=FILE`, a route length limit, the seed and a total search command limit. A fresh replay checks the route.
+`--plan MODEL GOAL DEPTH SEED BUDGET` runs the [experimental planner](zil.md#experimental-planner). Give a dezorkify ZIL IR sidecar or a handwritten JSON model, a state atom or `goals=FILE`, a route length limit, the seed and a total search command limit. A fresh replay checks the route.
 
 ## Play a script
 

@@ -1,24 +1,35 @@
 # Planning from recovered ZIL
 
-Use [dezorkify's recovered ZIL](https://github.com/anarkiwi/dezorkify/blob/0cafccf/docs/zil.md) to answer two questions at a prompt. Which story operations could establish the next [declared goal](goals.md)? Which words could cause the parser to invoke them? Search still executes commands on the original story. The experimental planner consumes grounded rules. Automatic extraction from [dezorkify IR](https://github.com/anarkiwi/dezorkify/issues/84) is pending. The runtime still pins dezorkify v0.3.0.
-
-Start with **one missing effect**. A blocked exit gives us an object and a bit. Look up writes to that bit, bind helper parameters at their callers, follow dispatch back to syntax, and try the resulting commands from the current snapshot. Keep the command and its actual successor together. Use the same process for a missing guard. A second implementation of the parser or VM would have to duplicate all the interactions below.
+The experimental planner reads [dezorkify ZIL recovery data](https://github.com/anarkiwi/dezorkify/blob/ee3df49/docs/zil-ir.md). It links writes to candidate inputs, executes them in the original story and replays a solution from a fresh start. The player supplies a goal. The planner supplies the commands.
 
 ## Experimental planner
 
-Run both goals against the same [handwritten example](../tests/plans/house.json) after [building and preparing fixtures](../README.md#build).
+[Build the solver and prepare the fixtures](../README.md#build). Separately install dezorkify with `zil --ir` and its [matching MLIR plugin](https://github.com/anarkiwi/dezorkify/blob/ee3df49/docs/zil.md#mlir-setup). The runtime dependency pinned by Cargo provides the VM. Only offline recovery requires the newer CLI and plugin.
 
 ```sh
+umask 077
+dezorkify zil target/zork1.z3 --ir target/zork1.json >target/zork1.zil
+dezorkify zil target/suspended.z3 --ir target/suspended.json >target/suspended.zil
 solver=target/release/invisisolver
-"$solver" target/zork1.z3 --plan tests/plans/house.json room=Kitchen 4 1 4
-"$solver" target/zork1.z3 --plan tests/plans/house.json goals=tests/goals/mailbox.json 3 1 3
+"$solver" target/zork1.z3 --plan target/zork1.json room=Kitchen 4 1 100
+"$solver" target/zork1.z3 --plan target/zork1.json goals=tests/goals/mailbox.json 3 1 100
+"$solver" target/suspended.z3 --plan target/suspended.json global:190=3 1 1 100
 ```
 
-The last three arguments limit route length, select the seed and limit VM commands spent searching across all phases. Replay is separate. The two examples exercise navigation and a final condition that requires undoing an earlier action.
+The last three arguments limit route length, select the seed and limit VM commands across all search phases. Replay is separate. Keep the JSON and ZIL private. The solver checks schema major 1, VM version and story SHA-256. It reads the JSON alone and uses original IDs throughout.
 
-### Input to the planner
+### What the adapter recovers
 
-The JSON model is an invisisolver fixture format. A future adapter can construct the same rules directly from recovered syntax and effects. Bind `story_sha256` to the original binary. Each entry of `rules` describes one possible effect path.
+* V3 movement uses the status room global. Direct and attribute-gated exits supply possible directions and destinations. For a gate, the adapter follows the dispatcher's direct-object property into a handler and a single helper. It matches the object's argument with the local reaching the write and intersects positive action tests in caller and callee. A one-object syntax line supplies the verb.
+* V3 attribute and inventory goals also use default handlers. The adapter recognizes direct attribute writes and moves from the direct object to the actor, including a move in a called helper. A conditional refusal on the parent's attribute can introduce a container prerequisite. Scope and ownership use the opening snapshot.
+* For literal global writes in syntax handlers, the adapter walks incoming control flow to find actor and direct-object equalities, including alternatives before a join. It generates zero-object commands and addressed one-object commands with recovered prepositions. A returned success value alone never satisfies a global goal.
+* A property vector of dictionary addresses supplies candidate nouns. The first matching prefix of a short-name word takes precedence. Commands can therefore contain accepted dictionary abbreviations such as `mailbo`. The VM resolves the actual object.
+
+Recovery is partial. It needs a selected dispatcher. It can miss other vocabulary, computed targets, deeper calls and changes in scope. Candidate rules omit unrecognized guards, earlier interceptions, side effects and scheduling. The examples exercise small goals. In Planetfall 39 the pod bulkhead opens during a scheduled callback, which this planner cannot yet arrange.
+
+### Handwritten models
+
+For isolated planner tests, use a [handwritten JSON model](../tests/plans/house.json) instead of the sidecar. Bind `story_sha256` to the original binary. Each entry of `rules` describes one possible effect path.
 
 | Field | Meaning |
 | --- | --- |
@@ -32,9 +43,9 @@ Use separate rules for alternative guards. Effects and requirements match by par
 
 At each prompt, walk backwards from unsatisfied targets through the index of writers. Queue missing guards breadth first so a cycle cannot displace a shorter dependency path. Stop a path when it needs more commands than remain. Try enabled writers once per distinct input line in model order. The [breadth-first search](search.md) keeps exact VM states, evaluates guards again at each successor and checks the full route from a fresh start.
 
-This can miss solutions when a guard is too strict, a writer is absent, a useful detour has no modeled effect or a command establishes several successive dependencies at once. An incorrect prediction can waste work, but cannot mark a goal as reached. Failure reports exhaustion of the modeled search within its limits. The examples test rule selection and replay. They supply the commands and dependencies by hand and do not measure recovery accuracy.
+This can miss solutions when a guard is too strict, a writer is absent, a useful detour has no modeled effect or a command establishes several successive dependencies at once. An incorrect prediction can waste work, but cannot mark a goal as reached. Failure reports exhaustion of the modeled search within its limits.
 
-## What the writer exposes
+## Earlier survey of ZIL text
 
 I inspected the dezorkify predicates quality run alongside revision `0cafccf`. Of 48 recovered files, 41 target V3–V5. These are builds, including variants, and differ from the [catalog](infocom.md). Count each file once per row by the presence of top-level declarations.
 
@@ -92,18 +103,8 @@ I matched the report hashes to [the two fixture hashes](../tests/fixtures.sh) an
 
 The second way to connect Whiz matters for planning. V-HELP contains another write of 3 when Whiz is in 143 and disconnected, subject to an earlier operational check. Indexing every writer of a goal finds a candidate a search starting from synonyms of PLUG would miss. Equal G190 does not imply equal successor states.
 
-## Requests for dezorkify, in delivery order
+## Remaining work
 
-1. **Export the recovery result beside the ZIL.** Offer a versioned Rust value and a JSON serialization from the same recovery pass. The current `zil` entry point returns text. Include story digest, release, serial, version, producer revision, recovery options and emitted file digest. Map form spans to original instruction ranges or data offsets, allowing many-to-many relationships and synthetic forms. Expose original object, property, attribute, global slot, dictionary, routine and action IDs separately from display names and relocated indices. A consumer should be able to join the OPEN test, its three syntax lines and a VM trace after a writer rename.
-2. **Expose bindings and ordered dispatch.** For each syntax alternative include aliases, prepositions, arity, slot search flags, preaction and action. Link object vocabulary, scope lists and routine properties to their readers. Report actor, room and argument candidates separately, with supporting stores, loads, call arguments, phase and short-circuit edges. Keep alternatives when recognition is partial. A Suspended test should distinguish the two Whiz objects and expose where G127 is bound even if no PRSO label is printed.
-3. **Link structured conditions and effects to existing evidence.** Reuse [facts](https://github.com/anarkiwi/dezorkify/blob/0cafccf/docs/facts.md) and [idioms](https://github.com/anarkiwi/dezorkify/blob/0cafccf/docs/idioms.md) for target sets, table origins and exit readers. Supply ordered branches, taken polarity, joins, calls, returns, reads and writes with base, index, width and value operands. Mark unresolved indirect calls and possible clobbers. Preserve raw property bytes when a typed exit cannot render. Test that Sherlock's west record survives and that the Zork I helper's set and clear have different guards.
-4. **Recover recurring table operations.** Connect registration, ticking, indirect invocation, replacement and cancellation through the same record fields. Include units only where established. Planetfall should link R7664 to the scan and R7B24, retaining the random delay and repeat sentinel. Report unsupported patterns explicitly.
+[The first IR export](https://github.com/anarkiwi/dezorkify/pull/85) supplies identities, dispatch candidates, control flow and effects. Further work includes following longer call chains, identifying vocabulary through parser reads, resolving scope at each prompt and linking callback registration, ticking and cancellation through table fields. In Planetfall the useful link is from R7664 to the scan and R7B24.
 
-Each record needs its evidence and whether it is established, a candidate or unresolved. Start by exporting identities and origins for a single dispatch path. This lets invisisolver check the bindings against VM observations while the broader recognizers mature.
-
-## Work in invisisolver
-
-* Recover once offline per story and producer configuration. Reject mismatched digests. Read the emitted subset of ZIL as structured forms, retaining spans and unknown forms. Use the export for identity and control flow. Keep LLVM and the recovery plugin out of the per-turn loop.
-* Build a reverse index from a fact such as `attribute(243,11)=true` to guarded writes, then to callers and command frames. Preserve alternatives, earlier exits and side effects. Bound recursive expansion by revisited fact and binding pairs. Stop at unknowns and try the candidate in the VM. Keep literal commands available.
-* At a prompt, evaluate known guards against the snapshot, generate scoped phrases and actor prefixes, then record the actual binding, effect and next prompt. A handled command can refuse, a callback can undo a write and a clarification can consume another input. Use exact states and fresh replay for verdicts. Leave key and timed input to native tests until search supports them.
-* Measure binding accuracy, candidate coverage of held-out commands by effect, false predicted effects and VM commands to a verified goal separately. Include alternate writers, wrong actors, closed exits and different queue states. Keep scripts as evaluation evidence. For a policy experiment freeze both [Stoneburner suites](stoneburner.md) with `--protect-work`, compare ordering on identical commands against exact search and inspect each loss. Test generation separately with the target phrase withheld. Changing the command set changes the search problem.
+Compare literal search builds on both [Stoneburner suites](stoneburner.md) with `--protect-work`. Test generation separately with no input commands. Check alternate writers, wrong actors, closed exits and different queue states. Measure candidate coverage and false predicted effects independently of replay success.
