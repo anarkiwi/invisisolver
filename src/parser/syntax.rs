@@ -180,6 +180,18 @@ impl Syntax {
         }
     }
 
+    pub(crate) fn distinct(&self, id: u16) -> Option<String> {
+        self.objects
+            .names(id)
+            .filter(|n| self.objects.ids(n).count() == 1)
+            .min_by_key(|n| (n.len(), *n))
+            .cloned()
+    }
+
+    pub(super) fn movement(&self, action: u16) -> bool {
+        self.movement.contains(&action)
+    }
+
     pub(super) fn supports(&self, action: u16) -> bool {
         self.forms.contains_key(&action)
     }
@@ -321,6 +333,8 @@ mod tests {
             ]}
         }));
         assert_eq!(index.actions(), 3);
+        assert_eq!(index.distinct(11).as_deref(), Some("red box"));
+        assert_eq!(index.distinct(22), None);
         let place = Intent {
             actor: Some(23),
             action: 4,

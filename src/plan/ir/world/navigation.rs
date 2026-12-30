@@ -32,6 +32,35 @@ impl Observer for Crossings {
 }
 
 impl Crossings {
+    pub(super) fn observed_child(&self, vm: &Vm, holder: u16) -> Option<u16> {
+        let layout = vm.game.program.story().layout();
+        let mem = vm.memory();
+        let at = objects::child_address(mem, holder);
+        self.tests.iter().find_map(|&(pc, byte, child)| {
+            (child != 0
+                && byte as usize == at
+                && decode(mem, layout, pc).is_ok_and(|op| op.op == Op::GetChild))
+            .then_some(child.into())
+        })
+    }
+
+    pub(crate) fn attributes(&self, vm: &Vm) -> BTreeSet<(u16, u8, bool)> {
+        let mem = vm.memory();
+        let layout = vm.game.program.story().layout();
+        self.tests
+            .iter()
+            .filter_map(|&(pc, at, value)| {
+                let op = decode(mem, layout, pc).ok()?;
+                if op.op != Op::TestAttr {
+                    return None;
+                }
+                let bit = u8::try_from(op.operands()[1].constant()?).ok()?;
+                let id = objects::flag_object(mem, at as usize, bit, vm.game.objects())?;
+                Some((id, bit, value & (128 >> (bit % 8)) != 0))
+            })
+            .collect()
+    }
+
     fn tested(&self, vm: &Vm, (id, bit, set): Gate) -> bool {
         let mem = vm.memory();
         let byte = objects::flag_byte(mem, id, bit);

@@ -7,7 +7,7 @@ use crate::{
     vm::Vm,
 };
 use anyhow::{Context, Result, bail, ensure};
-pub(crate) use ir::{Crossings, Step, derive};
+pub(crate) use ir::{Barrier, Crossings, Step, derive};
 use serde::Deserialize;
 use std::collections::{BTreeSet, HashMap, VecDeque};
 
@@ -93,6 +93,16 @@ impl Index {
         inventory: bool,
     ) -> Result<Self> {
         let model = ir::load(source, vm, spec, inventory)?;
+        Self::ground_model(model, vm, spec)
+    }
+
+    pub(crate) fn destination(
+        ir: &serde_json::Value,
+        vm: &mut Vm,
+        spec: &Spec,
+        syntax: &crate::parser::Syntax,
+    ) -> Result<Self> {
+        let model = ir::build(ir, vm, spec, true, Some(syntax))?;
         Self::ground_model(model, vm, spec)
     }
 

@@ -1,6 +1,32 @@
 //! Compare grammar hypotheses with live dispatches and whole-turn changes.
 use super::*;
-use crate::vm::{Delta, Turn};
+use crate::{
+    search::Inputs,
+    vm::{Delta, Turn},
+};
+use dezorkify::Mask;
+use std::rc::Rc;
+
+// A branch inherits only refusals with an unchanged input and output footprint.
+#[derive(Clone, Default)]
+pub(crate) struct Blocked(BTreeMap<usize, Rc<Inputs>>);
+
+impl Blocked {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub(crate) fn contains(&self, id: usize) -> bool {
+        self.0.contains_key(&id)
+    }
+
+    fn wake(&mut self, before: &[u8], after: &[u8], volatile: bool) -> usize {
+        let count = self.0.len();
+        self.0
+            .retain(|_, deps| !volatile && deps.unchanged(before, after, true));
+        count - self.0.len()
+    }
+}
 
 struct Capture<'a> {
     watch: Watch<'a>,
@@ -115,6 +141,8 @@ struct Counts {
     moved: usize,
     flags_changed: usize,
     globals_changed: usize,
+    stable_refusals: usize,
+    reactivated: usize,
 }
 
 #[derive(Default, serde::Serialize)]
@@ -122,17 +150,23 @@ struct Issue {
     #[serde(flatten)]
     counts: BTreeMap<&'static str, usize>,
     requests: BTreeSet<String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    prerequisites: BTreeMap<String, BTreeSet<String>>,
 }
 
 pub(crate) struct Grounding {
     dispatch: Dispatch,
-    syntax: Syntax,
+    pub(crate) syntax: Syntax,
     candidates: BTreeMap<usize, Vec<Intent>>,
     observed: BTreeSet<Intent>,
     actions: BTreeSet<u16>,
     counts: Counts,
     unresolved: BTreeMap<String, Issue>,
     before: Vec<u8>,
+    control: Mask,
+    pub(crate) blocked: Blocked,
+    pub(crate) refused: Vec<Intent>,
+    pub(crate) hit: Option<Intent>,
 }
 
 impl Grounding {
@@ -146,6 +180,13 @@ impl Grounding {
             counts: Counts::default(),
             unresolved: BTreeMap::new(),
             before: vec![],
+            control: Mask::new(
+                std::slice::from_ref(&(0..game.program.story().layout().static_base)),
+                false,
+            ),
+            blocked: Blocked::default(),
+            refused: vec![],
+            hit: None,
         })
     }
 
@@ -163,9 +204,18 @@ impl Grounding {
         self.before.clear();
         self.before
             .extend_from_slice(&mem[..vm.game.program.story().layout().static_base as usize]);
+        let previous = vm.state();
         vm.line(line)?;
-        let (turn, (capture, observer)) =
-            vm.observed(watch, (Capture::new(&self.dispatch), observer))?;
+        let (turn, ((capture, inputs), observer)) = vm.observed(
+            watch,
+            (
+                (
+                    Capture::new(&self.dispatch),
+                    crate::search::Inputs::default(),
+                ),
+                observer,
+            ),
+        )?;
         let changes = Delta::between(&self.before, vm.memory(), vm.game.objects());
         let intents = self
             .candidates
@@ -190,6 +240,13 @@ impl Grounding {
         }
         counts.modeled += usize::from(!intents.is_empty());
         counts.ambiguous += usize::from(intents.len() > 1);
+        self.hit = bindings
+            .iter()
+            .find(|b| {
+                actor.is_none_or(|a| Some(a) == b.intent.actor)
+                    && intents.iter().any(|i| i.matches(b))
+            })
+            .map(|b| b.intent);
         let issue = if intents.is_empty() {
             Some("unmodeled")
         } else if bindings.is_empty() {
@@ -200,15 +257,38 @@ impl Grounding {
         {
             counts.unverifiable += 1;
             Some("unverifiable")
-        } else if bindings.iter().any(|b| {
-            actor.is_none_or(|a| Some(a) == b.intent.actor) && intents.iter().any(|i| i.matches(b))
-        }) {
+        } else if self.hit.is_some() {
             counts.matched += 1;
             None
         } else {
             counts.mismatched += 1;
             Some("mismatched")
         };
+        self.refused.clear();
+        let failed = matches!(issue, Some("mismatched" | "undispatched"))
+            && actor.is_none()
+            && intents
+                .iter()
+                .any(|i| i.direct != 0 && !self.syntax.movement(i.action));
+        if failed || !self.blocked.is_empty() {
+            let volatile = turn.random
+                || inputs.reset
+                || turn.ended
+                || vm.asks_key()
+                || !previous
+                    .snapshot()
+                    .same_without(vm.state().snapshot(), &self.control);
+            let after = vm.memory();
+            counts.reactivated += self.blocked.wake(&self.before, after, volatile);
+            if failed {
+                self.refused
+                    .extend(intents.iter().filter(|i| !self.syntax.movement(i.action)));
+                if !volatile && inputs.unchanged(&self.before, after, false) {
+                    self.blocked.0.insert(id, Rc::new(inputs));
+                    counts.stable_refusals += 1;
+                }
+            }
+        }
         if let Some(reason) = issue {
             let failure = self.unresolved.entry(line.to_owned()).or_default();
             *failure.counts.entry(reason).or_default() += 1;
@@ -233,6 +313,21 @@ impl Grounding {
         Ok((turn, observer))
     }
 
+    pub(crate) fn prerequisites(
+        &mut self,
+        line: &str,
+        gate: String,
+        missing: impl Iterator<Item = String>,
+    ) {
+        self.unresolved
+            .get_mut(line)
+            .unwrap()
+            .prerequisites
+            .entry(gate)
+            .or_default()
+            .extend(missing);
+    }
+
     pub(crate) fn report(&self) -> Value {
         let mut report = json!(self.counts);
         report["unresolved"] = json!(self.unresolved);
@@ -240,5 +335,30 @@ impl Grounding {
         report["grammar_actions"] = self.syntax.actions().into();
         report["observed_actions"] = self.actions.len().into();
         report
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retries_follow_dependencies_on_each_branch() {
+        let mut inputs = Inputs::default();
+        inputs.write(1, 1, 1, 0, 1);
+        inputs.read(2, 0, 2, 1);
+        inputs.read(2, 9, 1, 0);
+        let before = [0, 0, 0];
+        assert!(inputs.unchanged(&before, &[0, 1, 0], false));
+        assert!(!inputs.unchanged(&before, &[1, 0, 0], false));
+        let mut blocked = Blocked::default();
+        blocked.0.insert(7, Rc::new(inputs));
+        assert_eq!(blocked.wake(&before, &[0, 0, 1], false), 0);
+        for (state, volatile) in [([1, 0, 0], false), ([0, 1, 0], false), (before, true)] {
+            let mut fork = blocked.clone();
+            assert_eq!(fork.wake(&before, &state, volatile), 1);
+            assert!(!fork.contains(7));
+            assert!(blocked.contains(7));
+        }
     }
 }

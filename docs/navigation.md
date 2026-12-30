@@ -47,7 +47,7 @@ for game in zork1 suspended; do
 done
 ```
 
-[Parser diagnostics](parser.md#observe-a-destination-search) expose dispatches and unresolved commands under `search.parser`.
+[Parser diagnostics](parser.md#observe-a-destination-search) expose dispatches and unresolved commands under `search.parser`. [Refusal recovery](parser.md#recover-from-a-refusal) uses VM observations to propose prerequisites and reports skipped retries under `search.recovery`.
 
 `search.navigation` counts observations across the full search, including abandoned branches.
 

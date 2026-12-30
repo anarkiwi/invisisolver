@@ -102,7 +102,7 @@ The `changes` object contains net parent changes in `moves`, attribute changes a
 
 ## Observe a destination search
 
-With recovered IR and usable dispatch metadata, [destination routing](navigation.md) records `search.parser` during the existing VM probes. This includes abandoned branches and excludes startup and final replay. Missing dispatch metadata disables the observation. The planner keeps its search order and probe budget.
+With recovered IR and usable dispatch metadata, [destination routing](navigation.md) records `search.parser` during the existing VM probes. This includes abandoned branches and excludes startup and final replay. The planner uses these observations to order repairs and suppress redundant retries within the same probe budget. Missing dispatch metadata disables parser observation and recovery.
 
 | Fields | Meaning |
 | --- | --- |
@@ -114,19 +114,53 @@ With recovered IR and usable dispatch metadata, [destination routing](navigation
 | `matched`, `mismatched` | Modeled commands with a compatible dispatch and those with only incompatible dispatches |
 | `undispatched`, `unverifiable` | Modeled commands with no dispatch or with a required actor that cannot be checked |
 | `moved`, `flags_changed`, `globals_changed` | Turns changing at least one parent, attribute or global respectively |
+| `stable_refusals`, `reactivated` | Refusals eligible for suppression and inherited entries invalidated on a branch |
 | `unresolved` | Counts by command and reason, including unmodeled commands, with candidate `requests` for `--bind` |
 
 A match means that at least one grammatical interpretation agrees with a dispatch. A planned route additionally checks the intended actor. Ambiguous names can still select an unintended object. Navigation independently verifies movement and gate effects.
 
 Set `INVISISOLVER_TRACE=1` for private per-turn records of grammar candidates, dispatches and changes. To investigate an unresolved command, use its preceding path as the prefix file and the same seed. Pass a value from `requests` to `--bind`. The inverse probes run only on this explicit request. Failure at one prompt does not rule out a spelling after a change of location, inventory or parser history.
 
+## Recover from a refusal
+
+With recovered V3 IR, `--navigate` and `--destination` can investigate a failed object command. The VM must have tested a clear attribute on a local container enclosing a candidate argument. The planner looks for an action that sets that attribute, including an action on a separate control. It schedules any missing conditions first. If a placement dispatches but the actor keeps the item, an observed check of the destination's current child can suggest removing that child. Another actor in the same room can help. Speculative repairs keep the original command as a fallback.
+
+The planner indexes controls for containers enclosing objective items at startup. Each branch rechecks the live containment chain, location and attribute. `search.parser.unresolved[command].prerequisites` maps each candidate attribute to the union of missing conditions seen across possible actions and branches. An empty list means no missing condition was identified for that attribute. The VM can still refuse the action.
+
+For a modeled object command with incompatible or absent dispatch, a branch can skip an immediate repeat when the VM returned to the same control state and all dynamic bytes read before being written are unchanged. A later change to any byte read or written by the command enables it again. Randomness, reset, termination, a key prompt or a control state change also invalidate suppression. Route steps use the navigator's separate verification.
+
+`search.recovery` counts events across branches, including abandoned branches. The same condition can open many times.
+
+| Field | Meaning |
+| --- | --- |
+| `suppressed` | Candidates skipped while a refusal stayed valid |
+| `deferred` | Commands queued behind proposed repairs |
+| `clearing` | Placement deferrals with a candidate pickup of the occupant |
+| `opened` | Tracked access conditions observed set after a probe |
+
+```sh
+jq '.search | {recovery, unresolved: .parser.unresolved}' target/waldo.json
+```
+
 ### Development measurement
 
-Using the [destination comparison](navigation.md#development-comparison) protocol, the 18 paired runs reproduced the reference search and replay measurements with the observer enabled. At 10,000 probes per run the three seeds gave the following counts, in order.
+With the observation-only revision `bf61f17`, using the [destination comparison](navigation.md#development-comparison) protocol, the 18 paired runs reproduced the reference search and replay measurements with the observer enabled. At 10,000 probes per run the three seeds gave the following counts, in order.
 
 | Story | Compatible dispatch | Incompatible dispatch | No observed dispatch |
 | --- | --- | --- | --- |
 | Zork I | 9,956 / 9,903 / 9,886 | 0 / 0 / 0 | 44 / 97 / 114 |
 | Suspended | 4,941 / 4,941 / 4,941 | 5,059 / 5,059 / 5,059 | 0 / 0 / 0 |
 
-Every incompatible turn in Suspended came from the attempt to acquire the fuse. At the first such prompt on seed 1, after 23 inputs, the two candidate actor IDs yielded the same 1,152 distinct spellings. Of these, 640 reached actor selection alone and 512 reached no observed handler. None moved the fuse. This identifies a prompt where the planner needs to investigate scope and prerequisites before retrying.
+Every incompatible turn in Suspended came from the attempt to acquire the fuse. At the first such prompt on seed 1, after 23 inputs, the two candidate actor IDs yielded the same 1,152 distinct spellings. Of these, 640 reached actor selection alone and 512 reached no observed handler. None moved the fuse.
+
+With refusal recovery enabled, all 18 paired runs retained the same milestone counts and scores as `bf61f17`. Each Suspended seed gave these results at 10,000 probes.
+
+| Measure | Observer only | Recovery |
+| --- | ---: | ---: |
+| Compatible dispatches | 4,941 | 8,740 |
+| Incompatible dispatches | 5,059 | 1,260 |
+| Incompatible fuse attempts | 5,059 | 256 |
+| Distinct bindings | 23 | 44 |
+| Retained milestones | 4 of 9 | 4 of 9 |
+
+Recovery skipped 72 candidates and deferred 5,904. On seed 1 a branch at probe 3,810 installed both replacement chips and opened the machine. A fresh replay confirmed those conditions at input 44 with no death. At that prompt none of the 1,152 candidate spellings for Iris acquired the fuse. The next diagnostic is to trace which objects enter the actor's parser scope after the machine opens.

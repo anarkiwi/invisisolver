@@ -45,6 +45,10 @@ pub(crate) fn count(mem: &[u8]) -> u16 {
     id
 }
 
+pub(crate) fn child_address(mem: &[u8], id: u16) -> usize {
+    entry(mem, id) + if wide(mem) { 10 } else { 6 }
+}
+
 pub(crate) fn parent(mem: &[u8], id: u16) -> u16 {
     if id == 0 {
         return 0;
@@ -59,6 +63,16 @@ pub(crate) fn parent(mem: &[u8], id: u16) -> u16 {
 
 pub(crate) fn flag_byte(mem: &[u8], id: u16, bit: u8) -> usize {
     entry(mem, id) + usize::from(bit / 8)
+}
+
+pub(crate) fn flag_object(mem: &[u8], byte: usize, bit: u8, count: u16) -> Option<u16> {
+    if bit >= attributes(mem) {
+        return None;
+    }
+    let offset = byte.checked_sub(flag_byte(mem, 1, bit))?;
+    let size = entry(mem, 2) - entry(mem, 1);
+    let id = u16::try_from(1 + offset / size).ok()?;
+    (id <= count && offset.is_multiple_of(size)).then_some(id)
 }
 
 pub(crate) fn flag(mem: &[u8], id: u16, bit: u8) -> bool {

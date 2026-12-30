@@ -41,36 +41,39 @@ fn exit_uses_dispatch_property_argument_origin_and_action() {
     assert_eq!(ground(&ir).len(), 2);
 }
 
-#[test]
-#[ignore = "requires fixtures"]
-fn inventory_uses_parent_test_and_replays() -> Result<()> {
+fn mailbox_fixture() -> Result<(Vec<u8>, Value)> {
     let story = fs::read("target/zork1.z3")?;
     let mut vm = goal::boot(&story, 1)?;
     begin(&mut vm, &[])?;
     let find = |name| objects::resolve(name, &vm);
     let item = find("leaflet")?;
     let holder = find("small mailbox")?;
-    let player = find("cretin")?;
-    let actor = (16..=255u8)
-        .find(|v| goal::global(vm.memory(), v - 16) as u16 == player)
-        .unwrap();
-    let mut ir = json!({
+    let ir = json!({
         "schema":[1,4],"version":3,"story":{"sha256":vm.game.program.story().sha256()},
-        "dispatch":{"perform":5,"candidates":[{"routine":5,"direct":[25],"actor":[actor]}]},
-        "objects":[{"id":item,"properties":[{"data":[0,1]}]},{"id":holder,"properties":[{"data":[0,2]}]}],
-        "dictionary":[{"address":1,"text":"leaflet"},{"address":2,"text":"mailbox"}],
+        "dispatch":{"perform":22830,"candidates":[{"routine":22830,"action":[102],"direct":[88],"indirect":[158],"actor":[146],
+            "stages":[{"pc":22957,"sources":[{"phase":"actor"}]}]}]},
+        "objects":[{"id":item,"properties":[{"id":18,"data":[0,1]}]},{"id":holder,"properties":[{"id":18,"data":[0,2]}]}],
+        "dictionary":[{"address":1,"text":"leaflet","data":[128]},{"address":2,"text":"mailbox","data":[128]}],
         "syntax":{"alternatives":[
-            {"arity":1,"slots":[{"preposition":null}],"aliases":[{"text":"get"}],"handler":{"address":6}},
-            {"arity":1,"slots":[{"preposition":null}],"aliases":[{"text":"open"}],"handler":{"address":7}}]},
+            {"action":96,"arity":1,"slots":[{}],"aliases":[{"text":"get"}],"handler":{"address":6}},
+            {"action":46,"arity":1,"slots":[{}],"aliases":[{"text":"open"}],"handler":{"address":7}}]},
         "routines":[{"id":6,"instructions":[{"call":{"targets":[8]}}]},
-            {"id":7,"instructions":[{"effects":[{"kind":"attribute","object":{"variable":25},"attribute":{"small":11},"value":true}]}]},
+            {"id":7,"instructions":[{"effects":[{"kind":"attribute","object":{"variable":88},"attribute":{"small":11},"value":true}]}]},
             {"id":8,"instructions":[
-            {"pc":11,"op":"get_parent","operands":[{"variable":25}]},
+            {"pc":11,"op":"get_parent","operands":[{"variable":88}]},
             {"pc":12,"op":"test_attr","operands":[{},{"small":18}],"origins":[[{"result":11}]]},
             {"pc":13,"op":"test_attr","operands":[{},{"small":11}],"origins":[[{"result":11}]],
              "guards":[{"pc":12,"when":true}],"branch":{"to":"rfalse","when":false}},
-            {"effects":[{"kind":"move","object":{"variable":25},"parent":{"variable":actor}}]}]}]
+            {"effects":[{"kind":"move","object":{"variable":88},"parent":{"variable":146}}]}]},
+            {"id":22830,"entry":22845}]
     });
+    Ok((story, ir))
+}
+
+#[test]
+#[ignore = "requires fixtures"]
+fn inventory_uses_parent_test_and_replays() -> Result<()> {
+    let (story, mut ir) = mailbox_fixture()?;
     let solve =
         |ir: &Value| super::super::solve(&story, &ir.to_string(), "in=leaflet:cretin", 2, 1, 2);
     assert_eq!(solve(&ir)?, ["open mailbox", "get leaflet"]);
@@ -87,6 +90,63 @@ fn inventory_uses_parent_test_and_replays() -> Result<()> {
     assert!(solve(&ir).unwrap_err().to_string().contains("schema"));
     ir["schema"] = json!([2, 0]);
     assert!(solve(&ir).unwrap_err().to_string().contains("schema"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires fixtures"]
+fn refused_pickup_discovers_the_hidden_container_guard() -> Result<()> {
+    use crate::oracle::scaffold::{Mode, solve};
+    let (story, mut ir) = mailbox_fixture()?;
+    ir["routines"][2]["instructions"]
+        .as_array_mut()
+        .unwrap()
+        .drain(..3);
+    let goal = "in=leaflet:cretin";
+    let oracle = json!({"version":2,"story_sha256":ir["story"]["sha256"],
+        "milestones":[{"id":"take","reach":goal}],"require":"take","win":goal});
+    let run = |ir: &Value, mode, budget| {
+        solve(
+            &story,
+            &ir.to_string(),
+            &oracle.to_string(),
+            3,
+            1,
+            budget,
+            mode,
+        )
+    };
+    assert_eq!(run(&ir, Mode::Causal, 3)?["passed"], false);
+    assert_eq!(run(&ir, Mode::Destination, 2)?["passed"], false);
+    let repaired = run(&ir, Mode::Destination, 3)?;
+    assert_eq!(repaired["passed"], true, "{repaired}");
+    assert_eq!(repaired["executed"], 3);
+    assert_eq!(
+        repaired["inputs"],
+        json!(["get leaflet", "open mailbox", "get leaflet"])
+    );
+    assert_eq!(repaired["search"]["parser"]["undispatched"], 1);
+    assert_eq!(repaired["search"]["parser"]["matched"], 2);
+    assert_eq!(repaired["search"]["recovery"]["opened"], 1);
+    let gate = "/search/parser/unresolved/get leaflet/prerequisites/set=#230,11";
+    assert_eq!(repaired.pointer(gate), Some(&json!([])));
+
+    ir["dispatch"]["candidates"][0]["stages"][0]["sources"] =
+        json!([{"phase":"direct","property":9}]);
+    ir["objects"][1]["fields"] = json!([{"property":9,"candidate_routine":9}]);
+    ir["routines"].as_array_mut().unwrap().push(json!({"id":9,"instructions":[
+        {"pc":91,"op":"je","operands":[{"variable":102},{"small":46}]},
+        {"pc":92,"op":"jin","operands":[{"small":76},{"small":44}]},
+        {"pc":93,"guards":[{"pc":91,"when":true},{"pc":92,"when":true}],
+         "effects":[{"kind":"attribute","object":{"small":230},"attribute":{"small":11},"value":true}]}
+    ]}));
+    let guarded = run(&ir, Mode::Destination, 3)?;
+    assert_eq!(
+        guarded.pointer(gate),
+        Some(&json!(["in=#76:#44"])),
+        "{guarded}"
+    );
+    assert_eq!(guarded["passed"], false);
     Ok(())
 }
 
