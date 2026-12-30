@@ -63,8 +63,8 @@ impl Window {
     }
 }
 
-struct Index {
-    commands: Vec<String>,
+pub(crate) struct Index {
+    pub(crate) commands: Vec<String>,
     timers: Vec<(usize, ir::Timer)>,
     protections: ir::Safety,
     world: ir::World,
@@ -84,12 +84,69 @@ fn persistent(leaf: &Leaf) -> Result<()> {
 }
 
 impl Index {
+    pub(crate) fn ground(text: &str, vm: &mut Vm, spec: &Spec) -> Result<Self> {
+        let model = ir::load(text, vm, spec)?;
+        let mut index = Self::compile(vm, model)?;
+        let phases = spec.phases();
+        let mut facts = vec![];
+        for phase in &phases {
+            roots(&phase.test, &mut facts)?;
+        }
+        index.link_comparisons(facts);
+        Ok(index)
+    }
+
+    pub(crate) fn produces(&self, id: usize, fact: &Leaf) -> bool {
+        self.producers
+            .get(fact)
+            .is_some_and(|writers| writers.iter().any(|&i| self.writers[i].command == id))
+    }
+
+    pub(crate) fn distance(&self, vm: &Vm, roots: &[Leaf], left: usize) -> Option<usize> {
+        roots
+            .iter()
+            .flat_map(|f| self.world.routes(vm.memory(), f, left))
+            .filter(|p| !p.is_empty())
+            .map(|p| p.len())
+            .min()
+    }
+
+    pub(crate) fn preparations(&self, vm: &Vm, left: usize) -> Vec<usize> {
+        let view = View {
+            vm,
+            text: "",
+            visited: &BTreeSet::new(),
+            ended: false,
+        };
+        self.protections
+            .activations
+            .iter()
+            .filter(|(held, on)| held.holds(&view) && !on.holds(&view))
+            .flat_map(|(_, on)| self.candidates(vm, &[on], left, true, &mut false))
+            .collect()
+    }
+
+    pub(crate) fn suggestions(
+        &self,
+        vm: &Vm,
+        roots: &[Leaf],
+        left: usize,
+        prefer: bool,
+    ) -> Vec<usize> {
+        let mut facts: Vec<_> = roots.iter().collect();
+        facts.sort_by_key(|fact| self.world.arrival(fact));
+        self.candidates(vm, &facts, left, prefer, &mut false)
+    }
+
     fn compile(vm: &Vm, model: Model) -> Result<Self> {
         ensure!(
             model.story_sha256 == vm.game.program.story().sha256(),
             "model is for another story"
         );
         let atom = |s: &String| {
+            if let Some(name) = s.strip_prefix("out=") {
+                return Ok(Leaf::Parent(crate::objects::resolve(name, vm)?, 0));
+            }
             let Test::Leaf(leaf, _) = Test::atom(s, vm.game.story(), vm)? else {
                 unreachable!()
             };
@@ -123,7 +180,8 @@ impl Index {
                 rule.command
             );
             let command = intern(rule.command)?;
-            let guards = rule.requires.iter().map(atom).collect::<Result<_>>()?;
+            let mut guards = rule.requires.iter().map(atom).collect::<Result<Vec<_>>>()?;
+            guards.sort_by_key(|leaf| matches!(leaf, Leaf::Global(0, ..) | Leaf::Room(_)));
             for effect in &rule.effects {
                 index
                     .producers
@@ -137,11 +195,11 @@ impl Index {
             let id = intern(timer.command.clone())?;
             index.timers.push((id, timer));
         }
-        index.link_comparisons();
+
         Ok(index)
     }
 
-    fn link_comparisons(&mut self) {
+    fn link_comparisons<'a>(&'a mut self, facts: Vec<&'a Leaf>) {
         let mut writes = HashMap::<u8, Vec<(i16, usize)>>::new();
         for (effect, ids) in &self.producers {
             if let Leaf::Global(slot, goal::Compare::Eq, value) = *effect {
@@ -155,6 +213,7 @@ impl Index {
             .writers
             .iter()
             .flat_map(|w| &w.guards)
+            .chain(facts)
             .collect::<BTreeSet<_>>()
         {
             if let Leaf::Global(slot, op, b) = *guard
@@ -338,8 +397,7 @@ pub(crate) fn solve(
     let mut spec = Spec::load(goal, story, Some(seed))?;
     spec.forbid_death();
     let mut probe = goal::boot(story, seed)?;
-    let model = ir::load(model, &mut probe, &spec)?;
-    let index = Index::compile(&probe, model)?;
+    let index = Index::ground(model, &mut probe, &spec)?;
     goal::search_phases(
         story,
         &spec,

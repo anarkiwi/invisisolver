@@ -6,6 +6,7 @@ invisisolver STORY --plan MODEL GOAL DEPTH SEED BUDGET
 invisisolver STORY --audit IR COMMANDS SEED [PROBES] [--watch=HEX,...]
 invisisolver STORY --derive IR
 invisisolver STORY --compare ORACLE GRAPH
+invisisolver STORY --scaffold MODEL ORACLE DEPTH SEED BUDGET
 invisisolver STORY --oracle MODEL RUN
 invisisolver STORY --play SCRIPT [--seeds=A-B] [--trace] [--shuffle] [--order]
 invisisolver STORY --check GOALS COMMANDS
@@ -66,6 +67,10 @@ target/release/invisisolver target/zork1.z3 goals=tests/goals/mailbox.json 4 1 '
 ## Differential audit
 
 See [V3 model audit](audit.md) for input formats and coverage reports.
+
+## Planning with a milestone graph
+
+`--scaffold MODEL ORACLE DEPTH SEED BUDGET` runs the [experimental milestone planner](zil.md#milestone-search). It accepts the same model and limits as `--plan`. The oracle supplies the objectives. A partial route has a JSON verdict and exit status 1.
 
 ## Hand solution oracle
 

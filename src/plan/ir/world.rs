@@ -1,6 +1,7 @@
 //! Actor-specific movement and access through the live containment tree.
 use super::{
-    Code, Leaf, Vm, aliases, container_gate, goal, guards, literal, nouns, objects, role, rows,
+    Code, Leaf, Rule, Vm, aliases, container_gate, goal, guards, literal, nouns, objects, role,
+    rows,
 };
 use anyhow::Result;
 use serde_json::Value;
@@ -13,11 +14,85 @@ struct Pickup {
     tests: Vec<Gate>,
 }
 
+// Count a chain of child/sibling reads whose final nonzero branch shares
+// a rejection with a required possession test.
+fn capacity(body: &[Value], site: &Value, actor: u64) -> Option<usize> {
+    let mut lengths = HashMap::new();
+    for ins in body {
+        let n = match ins["op"].as_str() {
+            Some("get_child") if ins["operands"][0]["variable"] == actor => 1,
+            Some("get_sibling") => {
+                let [o] = rows(&ins["origins"][0]) else {
+                    continue;
+                };
+                let Some(n) = o["result"].as_u64().and_then(|pc| lengths.get(&pc)) else {
+                    continue;
+                };
+                n + 1
+            }
+            _ => continue,
+        };
+        lengths.insert(ins["pc"].as_u64()?, n);
+        if n > 1
+            && ins["branch"]["when"] == true
+            && ins["branch"]["to"].is_u64()
+            && guards(body, site).any(|(g, w)| {
+                w && g["op"] == "jin"
+                    && g["operands"][1]["variable"] == actor
+                    && g["branch"]["when"] == false
+                    && g["branch"]["to"] == ins["branch"]["to"]
+            })
+        {
+            return Some(n - 1);
+        }
+    }
+    None
+}
+
+fn release_verb<'a>(code: &Code<'a>, actor: u64, direct: u64) -> Option<&'a str> {
+    for row in code.unary() {
+        let flags = rows(&row["slots"][0]["search_flags"]);
+        if !flags.iter().any(|s| s == "HELD") || !flags.iter().any(|s| s == "HAVE") {
+            continue;
+        }
+        let Some(handler) = row["handler"]["address"]
+            .as_u64()
+            .and_then(|id| code.bodies.get(&id))
+        else {
+            continue;
+        };
+        let callees = handler.iter().filter_map(|call| {
+            let [target] = rows(&call["call"]["targets"]) else {
+                return None;
+            };
+            code.bodies.get(&target.as_u64()?).copied()
+        });
+        for body in std::iter::once(*handler).chain(callees) {
+            if body.iter().any(|s|s["op"]=="insert_obj" && s["operands"][0]["variable"]==direct &&
+                matches!(rows(&s["origins"][1]),[origin] if body.iter().any(|r|r["op"]=="get_parent" &&
+                    r["operands"][0]["variable"]==actor && r["pc"]==origin["result"]))){
+                return aliases(row).next();
+            }
+        }
+    }
+    None
+}
+
+struct Return {
+    from: u16,
+    to: u16,
+    rule: usize,
+    held: Vec<u16>,
+    capacity: Option<usize>,
+}
+
 struct Edge {
     to: u16,
     direction: usize,
     gate: Option<Gate>,
     intercepted: Option<u16>,
+    capacity: Option<usize>,
+    checks: Vec<(Leaf, Option<usize>)>,
 }
 
 #[derive(Default)]
@@ -30,6 +105,8 @@ pub(super) struct Actor {
 pub(crate) struct World {
     pub(super) rooms: BTreeSet<u16>,
     exits: BTreeMap<u16, Vec<Edge>>,
+    returns: Vec<Return>,
+    release: BTreeMap<u16, usize>,
     pub(super) actors: BTreeMap<u16, Actor>,
     words: BTreeMap<String, usize>,
     names: HashMap<String, u16>,
@@ -72,7 +149,144 @@ impl World {
             direction,
             gate,
             intercepted,
+            capacity: None,
+            checks: vec![],
         });
+    }
+
+    pub(super) fn record_global(&mut self, code: &Code, exit: &Value, rule: usize) {
+        if let Some(from @ 1..=255) = exit["object"].as_u64()
+            && let Some(to @ 1..=255) = exit["to"].as_u64()
+            && interception(code, exit).is_none()
+        {
+            self.returns.push(Return {
+                from: from as u16,
+                to: to as u16,
+                rule,
+                held: vec![],
+                capacity: None,
+            });
+        }
+    }
+
+    // A positive containment test on the actor implies a successful get_child.
+    // Omit exits with guards that cannot be checked on the route.
+    pub(super) fn record_return(
+        &mut self,
+        code: &Code,
+        exit: &Value,
+        body: &[Value],
+        site: &Value,
+        rule: usize,
+        mut known: usize,
+    ) {
+        let Some(actor) = role(code.dispatcher, "actor") else {
+            return;
+        };
+        let mut held = vec![];
+        let mut has_child = 0;
+        for (test, when) in guards(body, site) {
+            if !when {
+                continue;
+            }
+            let args = &test["operands"];
+            if test["op"] == "jin"
+                && args[1]["variable"] == actor
+                && let Some(id @ 1..=255) = literal(&args[0])
+            {
+                held.push(id as u16);
+            } else if test["op"] == "get_child" && args[0]["variable"] == actor {
+                has_child += 1;
+            }
+        }
+        if !held.is_empty() {
+            known += held.len() + has_child;
+        }
+        if known == rows(&site["guards"]).len()
+            && let Some(from @ 1..=255) = exit["object"].as_u64()
+            && let Some(to @ 1..=255) = literal(&site["operands"][0])
+            && interception(code, exit).is_none()
+        {
+            self.returns.push(Return {
+                from: from as u16,
+                to: to as u16,
+                rule,
+                held,
+                capacity: capacity(body, site, actor),
+            });
+        }
+    }
+
+    pub(super) fn bind_returns(
+        &mut self,
+        code: &Code,
+        vm: &Vm,
+        exits: &mut [Rule],
+        actions: &[Rule],
+    ) -> Result<()> {
+        let Some(actor) = role(code.dispatcher, "actor") else {
+            return Ok(());
+        };
+        let who = goal::global(vm.memory(), (actor - 16) as u8) as u16;
+        if !(1..=vm.game.objects()).contains(&who) {
+            return Ok(());
+        }
+        let atom = |s: &str| -> Result<Leaf> {
+            let goal::Test::Leaf(leaf, _) = goal::Test::atom(s, vm.game.story(), vm)? else {
+                unreachable!()
+            };
+            Ok(leaf)
+        };
+        for Return {
+            from,
+            to,
+            rule,
+            held,
+            capacity,
+        } in std::mem::take(&mut self.returns)
+        {
+            let rule = &mut exits[rule];
+            rule.requires
+                .extend(held.into_iter().map(|id| format!("in=#{id}:#{who}")));
+            let scope = format!("global:0={from}");
+            let mut checks = vec![];
+            for s in &rule.requires {
+                let leaf = atom(s)?;
+                let mut setup = None;
+                if let Leaf::Global(slot, op, n) = leaf
+                    && slot != 0
+                {
+                    // Only a local writer whose other guards follow from the
+                    // missing test can be inserted as a single route step.
+                    for action in actions {
+                        if !action.requires.contains(&scope) {
+                            continue;
+                        }
+                        let mut valid = true;
+                        for g in action.requires.iter().filter(|g| **g != scope) {
+                            valid &= matches!(atom(g)?,Leaf::Global(k,goal::Compare::Eq,v)
+                                if k == slot && op == goal::Compare::Ne && v == n);
+                        }
+                        if valid && action.effects.iter().any(|e| matches!(atom(e),Ok(Leaf::Global(k,goal::Compare::Eq,v)) if k == slot && op.holds(v,n))) {
+                            setup = Some(self.word(action.command.clone()));
+                            break;
+                        }
+                    }
+                }
+                checks.push((leaf, setup));
+            }
+            self.rooms.extend([from, to]);
+            let direction = self.word(rule.command.clone());
+            self.exits.entry(from).or_default().push(Edge {
+                to,
+                direction,
+                gate: None,
+                intercepted: None,
+                checks,
+                capacity,
+            });
+        }
+        Ok(())
     }
 
     pub(crate) fn compile(
@@ -151,8 +365,29 @@ impl World {
             .flatten()
             .filter_map(|e| e.gate)
             .collect();
+        for edge in self.exits.values().flatten() {
+            for (leaf, _) in &edge.checks {
+                if let Leaf::Flag(id, bit, set) = *leaf {
+                    gates.insert((id, bit, set));
+                }
+            }
+        }
         if !targets.is_empty() {
             self.inventory(code, vm, targets, actor, direct);
+            if self
+                .exits
+                .values()
+                .flatten()
+                .any(|edge| edge.capacity.is_some())
+                && let Some(verb) = release_verb(code, actor, direct)
+            {
+                for &(item, _) in targets {
+                    if let Some(noun) = noun(code, item) {
+                        let cmd = self.word(format!("{verb} {noun}"));
+                        self.release.insert(item, cmd);
+                    }
+                }
+            }
         }
         gates.extend(self.containers.values().copied());
         for gate @ (id, bit, set) in gates {
@@ -282,7 +517,7 @@ impl World {
     }
 
     // Dijkstra with one command per exit and one for an unmet gate.
-    fn route(&self, mem: &[u8], actor: u16, from: u16, to: u16) -> Option<Vec<usize>> {
+    fn route(&self, mem: &[u8], actor: u16, from: u16, to: u16, cargo: u16) -> Option<Vec<usize>> {
         if from == to {
             return Some(vec![]);
         }
@@ -296,18 +531,80 @@ impl World {
             if dist[&room] != cost {
                 continue;
             }
-            for edge in self.exits.get(&room).into_iter().flatten() {
+            'edge: for edge in self.exits.get(&room).into_iter().flatten() {
                 if edge.intercepted == Some(actor) {
                     continue;
                 }
-                let gate = edge.gate.filter(|&g| !holds(mem, g));
-                if gate.is_some_and(|g| !self.gates.contains_key(&g)) {
+                let mut steps = vec![];
+                if let Some(g) = edge.gate.filter(|&g| !holds(mem, g)) {
+                    let holder = objects::parent(mem, g.0);
+                    if holder != room && self.rooms.contains(&holder) {
+                        continue;
+                    }
+                    let Some(&cmd) = self.gates.get(&g) else {
+                        continue;
+                    };
+                    steps.push(cmd);
+                }
+                if !edge.checks.is_empty() && !self.actors[&actor].prefix.is_empty() {
                     continue;
                 }
-                let next = cost + 1 + usize::from(gate.is_some());
+                for (test, setup) in &edge.checks {
+                    let cmd = match *test {
+                        Leaf::Global(slot, op, n) => {
+                            let v = if slot == 0 {
+                                room as i16
+                            } else {
+                                goal::global(mem, slot)
+                            };
+                            if op.holds(v, n) {
+                                continue;
+                            }
+                            *setup
+                        }
+                        Leaf::Flag(id, bit, set) => {
+                            let g = (id, bit, set);
+                            if holds(mem, g) {
+                                continue;
+                            }
+                            self.gates.get(&g).copied()
+                        }
+                        Leaf::Parent(child, parent) if objects::parent(mem, child) == parent => {
+                            continue;
+                        }
+                        _ => None,
+                    };
+                    let Some(cmd) = cmd else { continue 'edge };
+                    steps.push(cmd);
+                }
+                if let Some(max) = edge.capacity {
+                    let load = (1..=objects::count(mem))
+                        .filter(|&id| objects::parent(mem, id) == actor)
+                        .count();
+                    let excess = load.saturating_sub(max);
+                    let spare = self
+                        .release
+                        .iter()
+                        .filter(|&(&item, _)| {
+                            item != cargo
+                                && objects::parent(mem, item) == actor
+                                && !edge
+                                    .checks
+                                    .iter()
+                                    .any(|(g, _)| *g == Leaf::Parent(item, actor))
+                        })
+                        .map(|(_, cmd)| *cmd)
+                        .take(excess);
+                    let before = steps.len();
+                    steps.extend(spare);
+                    if steps.len() - before != excess {
+                        continue;
+                    }
+                }
+                let next = cost + 1 + steps.len();
                 if dist.get(&edge.to).is_none_or(|&d| next < d) {
                     dist.insert(edge.to, next);
-                    prev.insert(edge.to, (room, edge.direction, gate));
+                    prev.insert(edge.to, (room, edge.direction, steps));
                     pending.push(Reverse((next, edge.to)));
                 }
             }
@@ -315,11 +612,9 @@ impl World {
         let mut path = vec![];
         let mut room = to;
         while room != from {
-            let &(parent, step, gate) = prev.get(&room)?;
+            let (parent, step, steps) = prev.remove(&room)?;
             path.push(step);
-            if let Some(g) = gate {
-                path.push(self.gates[&g]);
-            }
+            path.extend(steps.into_iter().rev());
             room = parent;
         }
         path.reverse();
@@ -327,7 +622,7 @@ impl World {
     }
 
     // Trace outward to the actor or a room, then open containers from outside in.
-    fn access(&self, mem: &[u8], actor: u16, mut holder: u16) -> Option<Vec<usize>> {
+    fn access(&self, mem: &[u8], actor: u16, mut holder: u16, cargo: u16) -> Option<Vec<usize>> {
         let mut open = vec![];
         let mut seen = BTreeSet::new();
         while holder != actor && !self.rooms.contains(&holder) {
@@ -344,7 +639,7 @@ impl World {
         let mut path = if holder == actor {
             vec![]
         } else {
-            self.route(mem, actor, objects::parent(mem, actor), holder)?
+            self.route(mem, actor, objects::parent(mem, actor), holder, cargo)?
         };
         path.extend(open.into_iter().rev());
         Some(path)
@@ -357,6 +652,7 @@ impl World {
                 who,
                 objects::parent(mem, who),
                 dest,
+                0,
             )?]);
         }
         let put = self.insert.get(&(item, dest));
@@ -373,15 +669,15 @@ impl World {
             if let Some(&(gate, target, cmd)) = self.reveal.get(&item)
                 && !holds(mem, gate)
             {
-                let mut path = self.access(mem, who, objects::parent(mem, target))?;
+                let mut path = self.access(mem, who, objects::parent(mem, target), 0)?;
                 path.push(cmd);
                 return Some(vec![path]);
             }
-            let mut path = self.access(mem, who, holder)?;
+            let mut path = self.access(mem, who, holder, 0)?;
             path.push(pickup.command);
             return Some(vec![path]);
         }
-        let path = self.access(mem, who, dest)?;
+        let path = self.access(mem, who, dest, item)?;
         Some(
             put?.iter()
                 .map(|&cmd| {
@@ -407,7 +703,7 @@ impl World {
         if let Some(to) = destination {
             if self.rooms.contains(&to)
                 && let Some((&id, actor)) = self.actors.iter().find(|(_, a)| a.prefix.is_empty())
-                && let Some(path) = self.route(mem, id, goal::global(mem, 0) as u16, to)
+                && let Some(path) = self.route(mem, id, goal::global(mem, 0) as u16, to, 0)
                 && path.len() <= left
             {
                 return vec![path.into_iter().map(|i| actor.commands[i]).collect()];
@@ -621,5 +917,33 @@ impl World {
         for (actor, cargo) in items {
             output.push(serde_json::json!({"transfer":{"actor":actor,"items":cargo,"destinations":destinations}}));
         }
+    }
+}
+
+#[cfg(test)]
+mod load_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn sibling_limit_and_release_require_matching_origins() {
+        let ir = json!({"syntax":{"alternatives":[{"arity":1,"handler":{"address":1},"aliases":[{"text":"release"}],"slots":[{"search_flags":["HELD","HAVE"]}]}]},
+            "handler":[{"call":{"targets":[2]}}],
+            "release":[{"op":"get_parent","pc":10,"operands":[{"variable":42}]},{"op":"insert_obj","operands":[{"variable":60},{}],"origins":[[],[{"result":10}]]}],
+            "exit":[{"op":"get_child","pc":1,"operands":[{"variable":42}]},
+              {"op":"get_sibling","pc":2,"origins":[[{"result":1}]]},
+              {"op":"get_sibling","pc":3,"origins":[[{"result":2}]],"branch":{"when":true,"to":9}},
+              {"op":"jin","pc":4,"operands":[{"small":11},{"variable":42}],"branch":{"when":false,"to":9}},
+              {"op":"ret","pc":5,"guards":[{"pc":4,"when":true}]}]});
+        let code = Code {
+            ir: &ir,
+            dispatcher: &Value::Null,
+            bodies: HashMap::from([(1, rows(&ir["handler"])), (2, rows(&ir["release"]))]),
+        };
+        assert_eq!(release_verb(&code, 42, 60), Some("release"));
+        assert_eq!(release_verb(&code, 43, 60), None);
+        let body = rows(&ir["exit"]);
+        assert_eq!(capacity(body, &body[4], 42), Some(2));
+        assert_eq!(capacity(body, &body[4], 43), None);
     }
 }

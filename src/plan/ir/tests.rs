@@ -515,3 +515,127 @@ fn exit_callback_regresses_through_nonzero_and_attribute_tests() -> Result<()> {
     assert!(super::super::solve(&story, &ir.to_string(), "room=Hall", 1, 1, 1).is_err());
     Ok(())
 }
+
+#[test]
+#[ignore = "requires fixtures"]
+fn route_through_callback_checks_live_actor_and_local_writer() -> Result<()> {
+    let story = fs::read("target/world.z3")?;
+    let mut vm = goal::boot(&story, 1)?;
+    begin(&mut vm, &[])?;
+    let find = |name| objects::resolve(name, &vm);
+    let (hub, hall, vault, player, coin) = (
+        find("Hub")?,
+        find("Hall")?,
+        find("Vault")?,
+        find("player")?,
+        find("coin")?,
+    );
+    let ir = json!({
+        "objects":[{"id":hall,"name":"Hall"},{"id":vault,"name":"Vault"}],
+        "exits":{"directions":[{"number":1,"words":["east"]},{"number":2,"words":["north"]}],
+            "exits":[{"object":hub,"direction":1,"kind":"routine","routine":7,"returns":[hall]},
+                     {"object":hall,"direction":2,"kind":"routine","routine":8,"returns":[vault]}]},
+        "gate":[
+            {"pc":1,"op":"jz","operands":[{"variable":17}]},
+            {"pc":2,"op":"ret","operands":[{"small":hall}],"guards":[{"pc":1,"when":false}]}
+        ],
+        "carry":[
+            {"pc":3,"op":"get_child","operands":[{"variable":19}]},
+            {"pc":4,"op":"jin","operands":[{"small":coin},{"variable":19}]},
+            {"pc":5,"op":"ret","operands":[{"small":vault}],"guards":[{"pc":3,"when":true},{"pc":4,"when":true}]}
+        ]
+    });
+    let dispatcher = json!({"actor":[19],"direct":[20]});
+    let code = Code {
+        ir: &ir,
+        dispatcher: &dispatcher,
+        bodies: HashMap::from([(7, rows(&ir["gate"])), (8, rows(&ir["carry"]))]),
+    };
+    let mut rules = vec![];
+    let mut world = code.exits(&mut rules);
+    let writer = |id| Rule {
+        command: format!("enable {id}"),
+        requires: vec![format!("global:0={id}"), "global:1=0".into()],
+        effects: vec!["global:1=1".into()],
+    };
+    world.bind_returns(&code, &vm, &mut rules, &[writer(hall), writer(hub)])?;
+    assert!(rules[1].requires.contains(&format!("in=#{coin}:#{player}")));
+    world.bind(&code, &vm, &BTreeSet::new());
+    let mut words = vec![];
+    world.compile(&mut |word| {
+        words.push(word);
+        Ok(words.len() - 1)
+    })?;
+    let route = |name: &str, left| world.routes(vm.memory(), &Leaf::Room(name.into()), left);
+    assert!(route("Hall", 1).is_empty());
+    let path = route("Hall", 2);
+    assert_eq!(
+        path[0]
+            .iter()
+            .map(|&id| words[id].clone())
+            .collect::<Vec<_>>(),
+        [format!("enable {hub}"), "east".into()]
+    );
+    assert!(route("Vault", 3).is_empty());
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires fixtures"]
+fn carried_activation_and_removal_follow_value_origins() -> Result<()> {
+    let story = fs::read("target/world.z3")?;
+    let mut vm = goal::boot(&story, 1)?;
+    begin(&mut vm, &[])?;
+    let player = objects::resolve("player", &vm)?;
+    let box_id = objects::resolve("box", &vm)?;
+    let chest = objects::resolve("chest", &vm)?;
+    let ir = json!({
+        "objects":[
+            {"id":box_id,"name":"box","properties":[{"data":[0,1]}]},
+            {"id":chest,"name":"chest","properties":[{"data":[0,2]}]}
+        ],
+        "dictionary":[{"address":1,"text":"box"},{"address":2,"text":"chest"}],
+        "syntax":{"alternatives":[
+            {"arity":1,"handler":{"address":1},"slots":[{"find":0}],"aliases":[{"text":"open"}]},
+            {"arity":2,"handler":{"address":4},"slots":[{},{"preposition":1,"aliases":[{"text":"with"}]}],"aliases":[{"text":"remove"}]}
+        ]},
+        "bodies":[
+          [{"op":"set_attr","operands":[{"variable":20},{"small":1}],"effects":[{"kind":"attribute","object":{"variable":20},"attribute":{"small":1},"value":true}]},
+           {"store":23,"call":{"arguments":[{"variable":16}],"targets":[2]}}],
+          [{"op":"test_attr","operands":[{"variable":1},{"small":1}]}],
+          [{"pc":10,"store":23,"call":{"arguments":[{"variable":16}],"targets":[2]}},
+           {"pc":11,"op":"jz","origins":[[{"result":10}]]},{"op":"random","guards":[{"pc":11,"when":true}]}],
+          [{"pc":20,"op":"jin","operands":[{"variable":21},{"variable":19}]},
+           {"pc":21,"op":"test_attr","operands":[{"variable":20},{"small":0}]},
+           {"pc":22,"op":"test_attr","operands":[{"variable":21},{"small":0}]},
+           {"call":{"targets":[5]},"guards":[{"pc":20,"when":true},{"pc":21,"when":true},{"pc":22,"when":true}]}],
+          [{"call":{"targets":[6]},"origins":[[],[{"variable":20}]]}],
+          [{"op":"remove_obj","origins":[[{"variable":1}]]}]
+        ]
+    });
+    let dispatcher = json!({"actor":[19],"direct":[20],"indirect":[21]});
+    let code = Code {
+        ir: &ir,
+        dispatcher: &dispatcher,
+        bodies: rows(&ir["bodies"])
+            .iter()
+            .enumerate()
+            .map(|(i, b)| (i as u64 + 1, rows(b)))
+            .collect(),
+    };
+    let mut rules = vec![];
+    let spec = Spec::grounding(1, &BTreeSet::new(), None);
+    let safe = safety::derive(&code, &vm, &spec, &mut rules);
+    assert!(
+        safe.activations
+            .contains(&(Leaf::Parent(box_id, player), Leaf::Flag(box_id, 1, true)))
+    );
+    assert!(rules.iter().any(
+        |r| r.command == "open box" && r.requires.contains(&format!("in=#{box_id}:#{player}"))
+    ));
+    handlers::removals(&code, &vm, &BTreeSet::from([chest]), &mut rules);
+    assert!(rules.iter().any(|r| r.command == "remove chest with box"
+        && r.effects == [format!("out=#{chest}")]
+        && r.requires.contains(&format!("in=#{box_id}:#{player}"))));
+    Ok(())
+}

@@ -18,6 +18,7 @@ const USAGE: &str = "usage: invisisolver STORY GOAL DEPTH [SEED [--world|--world
        invisisolver STORY --compare ORACLE GRAPH
        invisisolver STORY --oracle MODEL RUN
        invisisolver STORY --audit IR COMMANDS SEED [PROBES] [--watch=HEX,...]
+       invisisolver STORY --scaffold MODEL ORACLE DEPTH SEED BUDGET
        invisisolver STORY --plan MODEL GOAL DEPTH SEED BUDGET
        invisisolver STORY --play SCRIPT [--seeds=A-B] [--trace] [--shuffle] [--order]
        invisisolver STORY --check GOALS COMMANDS
@@ -145,6 +146,22 @@ pub fn cli() -> Result<()> {
         [file, flag, model, run] if flag == "--oracle" => oracle::run(&fs::read(file)?, model, run),
         [file, flag, ir, commands, seed, rest @ ..] if flag == "--audit" => {
             audit::run(file, ir, commands, seed, rest)
+        }
+        [file, flag, model, oracle, depth, seed, budget] if flag == "--scaffold" => {
+            let report = oracle::scaffold::solve(
+                &fs::read(file)?,
+                &fs::read_to_string(model)?,
+                &fs::read_to_string(oracle)?,
+                depth.parse()?,
+                seed.parse()?,
+                budget.parse()?,
+            )?;
+            println!("{report}");
+            ensure!(
+                report["passed"] == true,
+                "scaffold did not reach a verified win"
+            );
+            Ok(())
         }
         [file, flag, model, goal, depth, seed, budget] if flag == "--plan" => {
             let route = plan::solve(

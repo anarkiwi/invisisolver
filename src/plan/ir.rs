@@ -252,6 +252,7 @@ impl<'a> Code<'a> {
         scope: &str,
         output: &mut Vec<Rule>,
         doors: &mut BTreeSet<(u64, u64, bool, String)>,
+        world: &mut World,
     ) {
         let Some(body) = exit["routine"].as_u64().and_then(|id| self.bodies.get(&id)) else {
             return;
@@ -269,6 +270,7 @@ impl<'a> Code<'a> {
                 continue;
             };
             let mut requires = facts::requirements(self, body, site);
+            world.record_return(self, exit, body, site, output.len(), requires.len());
             requires.push(scope.to_owned());
             for (test, when) in guards(body, site) {
                 if test["op"] == "test_attr"
@@ -313,7 +315,7 @@ impl<'a> Code<'a> {
             };
             let scope = format!("global:0={from}");
             if e["kind"] == "routine" {
-                self.return_edges(e, word, &scope, output, &mut doors);
+                self.return_edges(e, word, &scope, output, &mut doors, &mut world);
                 continue;
             }
             let Some(to) = e["to"].as_u64() else { continue };
@@ -342,7 +344,9 @@ impl<'a> Code<'a> {
                 }
                 _ => continue,
             };
-            if e["kind"] != "global" {
+            if e["kind"] == "global" {
+                world.record_global(self, e, output.len());
+            } else {
                 world.edge(from, to, word, gate, world::interception(self, e));
             }
             let mut effects = vec![format!("global:0={to}")];
@@ -375,7 +379,7 @@ pub(super) fn load(text: &str, vm: &mut Vm, spec: &Spec) -> Result<Model> {
     ensure!(!dispatcher.is_null(), "missing unique dispatcher");
     let story_sha256 = vm.game.program.story().sha256();
     let mut rules = vec![];
-    globals::rules(&ir, dispatcher, &mut rules);
+    globals::rules(&code, &mut rules);
     let mut timers = vec![];
     let mut protections = Safety::default();
     let mut world = World::default();
@@ -383,7 +387,10 @@ pub(super) fn load(text: &str, vm: &mut Vm, spec: &Spec) -> Result<Model> {
         timers = timer::discover(&code);
         world = code.exits(&mut rules);
         begin(vm, &[])?;
+        let handlers = rules.len();
         handlers::rules(&code, vm, &mut rules)?;
+        let (exits, actions) = rules.split_at_mut(handlers);
+        world.bind_returns(&code, vm, exits, actions)?;
         protections = safety::derive(&code, vm, spec, &mut rules);
         let phases = spec.phases();
         let mut targets = BTreeSet::new();
@@ -397,6 +404,11 @@ pub(super) fn load(text: &str, vm: &mut Vm, spec: &Spec) -> Result<Model> {
                 }
             }
         }
+        let detached = targets
+            .iter()
+            .filter_map(|&(item, dest)| (dest == 0).then_some(item))
+            .collect();
+        handlers::removals(&code, vm, &detached, &mut rules);
         for guard in rules.iter().flat_map(|rule| &rule.requires) {
             if guard.starts_with("in=")
                 && let goal::Test::Leaf(Leaf::Parent(item, dest), _) =
@@ -509,7 +521,7 @@ pub(crate) fn derive(story: &[u8], text: &str) -> Result<Value> {
     let mut grounded = vec![];
     let mut rules = vec![];
     if !code.dispatcher.is_null() {
-        globals::rules(&ir, code.dispatcher, &mut grounded);
+        globals::rules(&code, &mut grounded);
     }
     if vm.game.version() == 3 {
         begin(&mut vm, &[])?;

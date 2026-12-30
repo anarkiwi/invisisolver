@@ -1,6 +1,7 @@
 //! Independent evaluation of partial-order hand solutions on fresh VM runs.
 mod compare;
 mod predicate;
+pub(crate) mod scaffold;
 pub(crate) use compare::compare;
 
 use crate::{
@@ -192,6 +193,7 @@ struct Run {
     inputs: Vec<Action>,
 }
 
+#[derive(Clone)]
 struct Obligation<'a> {
     spec: &'a Rule,
     when: Predicate,
@@ -223,47 +225,132 @@ impl Obligation<'_> {
     }
 }
 
+struct Monitor<'a> {
+    model: &'a Model,
+    order: Vec<usize>,
+    watch: BTreeSet<usize>,
+    win: Predicate,
+    never: Option<Predicate>,
+    tests: Vec<Predicate>,
+}
+
+#[derive(Clone)]
+struct History<'a> {
+    previous: Vec<bool>,
+    first: BTreeMap<&'a str, usize>,
+    early: BTreeMap<&'a str, usize>,
+    times: BTreeMap<&'a str, usize>,
+    failure: Option<Value>,
+    rules: Vec<Obligation<'a>>,
+}
+
+impl<'a> Monitor<'a> {
+    fn new(model: &'a Model, vm: &Vm) -> Result<(Self, History<'a>)> {
+        let game = &vm.game;
+        let story = game.story();
+        ensure!(
+            model.story_sha256 == game.program.story().sha256(),
+            "oracle story mismatch"
+        );
+        let order = model.order()?;
+
+        let mut watch = BTreeSet::new();
+        let mut compile = |expr: &Expr| -> Result<Predicate> {
+            let test = Predicate::parse(expr, story, vm)?;
+            test.addresses(&mut watch);
+            Ok(test)
+        };
+        let win = compile(&model.win)?;
+        let never = model.never.as_ref().map(&mut compile).transpose()?;
+        let tests = model
+            .milestones
+            .iter()
+            .map(|m| compile(&m.reach).with_context(|| format!("milestone {}", m.id)))
+            .collect::<Result<Vec<_>>>()?;
+        let rules = model
+            .rules
+            .iter()
+            .map(|r| {
+                Ok(Obligation {
+                    spec: r,
+                    when: compile(&r.when)?,
+                    ensure: compile(&r.ensure)?,
+                    keep: r.keep.as_ref().map(&mut compile).transpose()?,
+                    start: None,
+                    count: 0,
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+
+        let history = History {
+            previous: vec![false; tests.len()],
+            first: BTreeMap::new(),
+            early: BTreeMap::new(),
+            times: BTreeMap::new(),
+            failure: None,
+            rules,
+        };
+        Ok((
+            Self {
+                model,
+                order,
+                watch,
+                win,
+                never,
+                tests,
+            },
+            history,
+        ))
+    }
+
+    fn observe(&self, h: &mut History<'a>, view: &View, n: usize) {
+        let History {
+            rules,
+            previous,
+            times,
+            first,
+            early,
+            failure,
+        } = h;
+        let model = self.model;
+        if failure.is_none() && self.never.as_ref().is_some_and(|p| p.holds(view)) {
+            *failure = Some(json!({"at":n,"reason":"never"}));
+        }
+        for rule in rules {
+            if let Some(error) = rule.check(view, n) {
+                failure.get_or_insert(error);
+            }
+        }
+        for &i in &self.order {
+            let m = &model.milestones[i];
+            if times.contains_key(m.id.as_str()) {
+                continue;
+            }
+            let holds = self.tests[i].holds(view);
+            let reached = holds && (!m.rising || !previous[i]);
+            previous[i] = holds;
+            if reached {
+                let observed = first.entry(m.id.as_str()).or_insert(n);
+                if model.version == 2 && !m.rising && *observed < n {
+                    continue;
+                }
+                if m.after
+                    .as_ref()
+                    .is_none_or(|g| g.met(times, n + usize::from(!m.strict)))
+                {
+                    times.insert(m.id.as_str(), n);
+                } else {
+                    early.entry(m.id.as_str()).or_insert(n);
+                }
+            }
+        }
+    }
+}
 fn judge(story: &[u8], model: &Model, run: Run) -> Result<Value> {
     let game = Game::new(story)?;
 
-    ensure!(
-        model.story_sha256 == game.program.story().sha256(),
-        "oracle story mismatch"
-    );
-    let order = model.order()?;
     let mut vm = Vm::new(&game, run.seed);
-    let mut watch = BTreeSet::new();
-    let mut compile = |expr: &Expr| -> Result<Predicate> {
-        let test = Predicate::parse(expr, story, &vm)?;
-        test.addresses(&mut watch);
-        Ok(test)
-    };
-    let win = compile(&model.win)?;
-    let never = model.never.as_ref().map(&mut compile).transpose()?;
-    let tests = model
-        .milestones
-        .iter()
-        .map(|m| compile(&m.reach).with_context(|| format!("milestone {}", m.id)))
-        .collect::<Result<Vec<_>>>()?;
-    let mut rules = model
-        .rules
-        .iter()
-        .map(|r| {
-            Ok(Obligation {
-                spec: r,
-                when: compile(&r.when)?,
-                ensure: compile(&r.ensure)?,
-                keep: r.keep.as_ref().map(&mut compile).transpose()?,
-                start: None,
-                count: 0,
-            })
-        })
-        .collect::<Result<Vec<_>>>()?;
-    let mut previous = vec![false; tests.len()];
-    let mut first = BTreeMap::new();
-    let mut early = BTreeMap::new();
-    let mut times = BTreeMap::new();
-    let mut failure = None;
+    let (monitor, mut history) = Monitor::new(model, &vm)?;
     let mut won = false;
     let total = run.inputs.len();
     let started = Instant::now();
@@ -274,46 +361,18 @@ fn judge(story: &[u8], model: &Model, run: Run) -> Result<Value> {
         if let Some(action) = action {
             action.give(&mut vm).with_context(|| format!("input {n}"))?;
         }
-        let turn = vm.run(&watch).with_context(|| format!("turn {n}"))?;
+        let turn = vm
+            .run(&monitor.watch)
+            .with_context(|| format!("turn {n}"))?;
         let view = View {
             vm: &vm,
             text: &turn.text,
             visited: &turn.visited,
             ended: turn.ended,
         };
-        if failure.is_none() && never.as_ref().is_some_and(|p| p.holds(&view)) {
-            failure = Some(json!({"at":n,"reason":"never"}));
-        }
-        for rule in &mut rules {
-            if let Some(error) = rule.check(&view, n) {
-                failure.get_or_insert(error);
-            }
-        }
-        for &i in &order {
-            let m = &model.milestones[i];
-            if times.contains_key(m.id.as_str()) {
-                continue;
-            }
-            let holds = tests[i].holds(&view);
-            let reached = holds && (!m.rising || !previous[i]);
-            previous[i] = holds;
-            if reached {
-                let observed = first.entry(m.id.as_str()).or_insert(n);
-                if model.version == 2 && !m.rising && *observed < n {
-                    continue;
-                }
-                if m.after
-                    .as_ref()
-                    .is_none_or(|g| g.met(&times, n + usize::from(!m.strict)))
-                {
-                    times.insert(m.id.as_str(), n);
-                } else {
-                    early.entry(m.id.as_str()).or_insert(n);
-                }
-            }
-        }
+        monitor.observe(&mut history, &view, n);
         if n == total {
-            won = win.holds(&view);
+            won = monitor.win.holds(&view);
         }
         if n > 0 && (n % 250 == 0 || n == total) {
             eprintln!(
@@ -322,6 +381,14 @@ fn judge(story: &[u8], model: &Model, run: Run) -> Result<Value> {
             );
         }
     }
+    let History {
+        rules,
+        times,
+        first,
+        early,
+        failure,
+        ..
+    } = history;
     let required = model.require.met(&times, total + 1);
     let mut pending = BTreeMap::new();
     let mut responses = BTreeMap::new();
