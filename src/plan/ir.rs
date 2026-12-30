@@ -2,7 +2,9 @@
 mod facts;
 mod globals;
 mod handlers;
+mod moves;
 mod safety;
+mod sums;
 mod timer;
 mod world;
 pub(super) use safety::Safety;
@@ -516,6 +518,7 @@ pub(crate) fn derive(story: &[u8], text: &str) -> Result<Value> {
     }
     rules.extend(grounded.into_iter().map(|r| json!(r)));
     let mut unresolved = 0;
+    let moves = moves::Index::new(&code);
     for routine in rows(&ir["routines"]) {
         let body = rows(&routine["instructions"]);
         for site in body {
@@ -528,6 +531,11 @@ pub(crate) fn derive(story: &[u8], text: &str) -> Result<Value> {
                     Some("attribute" | "move" | "property" | "variable")
                 ) {
                     unresolved += 1;
+                    if e["kind"] == "move"
+                        && let Some(id) = routine["id"].as_u64()
+                    {
+                        moves.derive(&code, id, site, &mut rules);
+                    }
                 }
             }
             if !effects.is_empty() {
@@ -537,6 +545,6 @@ pub(crate) fn derive(story: &[u8], text: &str) -> Result<Value> {
     }
     Ok(json!({
         "version":1,"story_sha256":vm.game.program.story().sha256(),
-        "dispatcher":code.dispatcher["routine"],"rules":rules,"unresolved_writes":unresolved
+        "dispatcher":code.dispatcher["routine"],"rules":rules,"sums":sums::derive(&ir),"unresolved_writes":unresolved
     }))
 }
