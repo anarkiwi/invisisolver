@@ -1,15 +1,18 @@
 {
-  "version": 1,
+  "version": 2,
   "story_sha256": "1ef017bf8895620586bb6000d18f1c39fcf22e136e1364260ec8974fb5255315",
   "win": {"all": ["pc=156b9", "global:155=100"]},
   "never": {"all": ["prompt=11594", {"not": {"all": ["pc=156b9", "global:155=100"]}}]},
   "milestones": [
     {"id": "lamp", "reach": "within=lamp:you"},
-    {"id": "pipe", "reach": "within=pipe:you", "after": ["lamp"]},
+    {"id": "pipe", "reach": "within=pipe:you", "strategy_after": ["lamp"]},
     {"id": "telescope", "reach": "within=telescope:you", "after": ["lamp"]},
     {"id": "oar", "reach": "within=Captain Bligh's oar:you", "after": ["lamp"]},
     {"id": "opal", "reach": "within=opal:you", "after": ["oar"]},
-    {"id": "topaz", "reach": "within=topaz:you", "after": ["opal", "pipe", "telescope"]},
+    {"id": "ruby", "reach": "within=#181:you", "after": ["telescope"]},
+    {"id": "emerald", "reach": "within=#224:you", "after": ["pipe"]},
+    {"id": "sapphire", "reach": "within=#242:you", "after": ["lamp"]},
+    {"id": "topaz", "reach": "within=topaz:you", "after": ["opal", "ruby", "emerald", "sapphire"]},
     {"id": "garnet", "reach": "within=garnet:you", "after": ["topaz"]},
     {"id": "jewels", "reach": "within=the Crown Jewels:you", "after": ["garnet"]}
   ],

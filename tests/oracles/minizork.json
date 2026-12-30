@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "story_sha256": "c74f01a232e8df4b05d7ebcba14870143f49b3c9a25f194f7a7d2c69e31ea4a6",
   "win": {"all": ["score=350", "pc=8639"]},
   "never": "global:91>0",
@@ -13,16 +13,16 @@
     {"id": "chalice", "reach": "in=chalice:trophy case"},
     {"id": "painting", "reach": "in=painting:trophy case"},
     {"id": "trunk of jewels", "reach": "in=trunk of jewels:trophy case", "after": ["drain"]},
-    {"id": "crystal skull", "reach": "in=crystal skull:trophy case", "after": ["light"]},
-    {"id": "gold coffin", "reach": "in=gold coffin:trophy case", "after": ["light"]},
-    {"id": "sceptre", "reach": "in=sceptre:trophy case", "after": ["light"]},
+    {"id": "crystal skull", "reach": "in=crystal skull:trophy case", "strategy_after": ["light"]},
+    {"id": "gold coffin", "reach": "in=gold coffin:trophy case", "strategy_after": ["light"]},
+    {"id": "sceptre", "reach": "in=sceptre:trophy case", "strategy_after": ["light"]},
     {"id": "pot of gold", "reach": "in=pot of gold:trophy case", "after": ["rainbow"]},
     {"id": "large emerald", "reach": "in=large emerald:trophy case", "after": ["rainbow", "drain"]},
     {"id": "beautiful jeweled scarab", "reach": "in=beautiful jeweled scarab:trophy case", "after": ["rainbow"]},
-    {"id": "huge diamond", "reach": "in=huge diamond:trophy case", "after": ["light", "drain"]},
+    {"id": "huge diamond", "reach": "in=huge diamond:trophy case", "after": ["drain"], "strategy_after": ["light"]},
     {"id": "sapphire-encrusted bracelet", "reach": "in=sapphire-encrusted bracelet:trophy case"},
     {"id": "jade figurine", "reach": "in=jade figurine:trophy case"},
     {"id": "torch", "reach": "in=torch:trophy case", "after": ["light"]}
   ],
-  "require": ["jeweled egg", "leather bag of coins", "chalice", "painting", "trunk of jewels", "crystal skull", "gold coffin", "sceptre", "pot of gold", "large emerald", "beautiful jeweled scarab", "huge diamond", "sapphire-encrusted bracelet", "jade figurine", "torch"]
+  "require": ["light", "jeweled egg", "leather bag of coins", "chalice", "painting", "trunk of jewels", "crystal skull", "gold coffin", "sceptre", "pot of gold", "large emerald", "beautiful jeweled scarab", "huge diamond", "sapphire-encrusted bracelet", "jade figurine", "torch"]
 }

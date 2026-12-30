@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "story_sha256": "da4f072f7ba694b237cbc0969842919a53b79d4d7f1568c3b222483d3a1369ec",
   "win": {"all": ["pc=23420", "property:#26:45=property:#26:46", "property:#249:45=property:#249:46", "property:#56:45=property:#56:46", "property:#38:45=property:#38:46", "property:#162:45=property:#162:46", "property:#133:45=property:#133:46", "property:#227:45=property:#227:46", "property:#279:45=property:#279:46"]},
   "milestones": [

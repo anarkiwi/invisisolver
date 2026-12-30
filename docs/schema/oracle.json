@@ -5,7 +5,7 @@
   "additionalProperties": false,
   "required": ["version", "story_sha256", "milestones", "require", "win"],
   "properties": {
-    "version": {"const": 1},
+    "version": {"enum": [1, 2]},
     "story_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
     "milestones": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/milestone"}},
     "require": {"$ref": "#/$defs/gate"},
@@ -13,6 +13,8 @@
     "never": {"$ref": "#/$defs/predicate"},
     "rules": {"type": "array", "items": {"$ref": "#/$defs/rule"}}
   },
+  "if": {"properties": {"version": {"const": 1}}},
+  "then": {"properties": {"milestones": {"items": {"not": {"required": ["strategy_after"]}}}}},
   "$defs": {
     "id": {"type": "string", "pattern": "\\S"},
     "gate": {
@@ -47,6 +49,7 @@
         "id": {"$ref": "#/$defs/id"},
         "reach": {"$ref": "#/$defs/predicate"},
         "after": {"$ref": "#/$defs/gate"},
+        "strategy_after": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/id"}},
         "strict": {"type": "boolean"},
         "rising": {"type": "boolean"}
       },

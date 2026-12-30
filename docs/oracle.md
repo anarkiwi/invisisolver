@@ -23,6 +23,9 @@ The checker returns JSON and exits successfully only for a passing run. Validati
 | --- | --- |
 | `win` | Final state and last input reached the selected ending |
 | `required` | The milestone expression succeeded |
+| `first_at` | First observation of each milestone, independent of ordering |
+| `missed` | Milestones whose first observation came too early to count in version 2 |
+| `strategy_deviations` | Suggested predecessor and milestone pairs observed in reverse order or with the predecessor absent |
 | `met_at` | First eligible observation of each reached milestone |
 | `early_at` | First observation before prerequisites were satisfied |
 | `ready`, `blocked` | Outstanding milestones with and without satisfied prerequisites, including unused alternatives |
@@ -33,11 +36,11 @@ A win with missing milestones may reveal an alternative strategy. Inspect the ru
 
 ## Model
 
-The [version 1 JSON Schema](schema/oracle.json) describes the file format. The checker also validates the story digest, predicates, unique names, references and acyclicity. For example, this complete model covers the three endings of Border Zone.
+The [JSON Schema](schema/oracle.json) describes the file format. The checker also validates the story digest, predicates, unique names, references and acyclicity. For example, this complete model covers the three endings of Border Zone.
 
 ```json
 {
-  "version": 1,
+  "version": 2,
   "story_sha256": "58bee822373119873a42d4a074ebbf495c4834365c27b0426561324ec505897e",
   "milestones": [
     {"id": "contact", "reach": "pc=1bb57"},
@@ -51,12 +54,42 @@ The [version 1 JSON Schema](schema/oracle.json) describes the file format. The c
 
 ### History and ordering
 
-A milestone latches once. `after` and `require` take an ID, a nonempty array requiring all its members, or `{"any":[...]}` for alternatives. Nest them to express complete alternative routes, such as `{"any":[["suit","coins"],["tank","stamps"]]}`. A milestone without prerequisites is eligible from the opening. Only the dependencies constrain order. The checker evaluates the graph in topological order and allows forward references.
+Write new models with `version: 2`. A milestone latches once. The checker processes prerequisites before dependents and allows forward references. List order carries no scheduling information.
 
-- By default a prerequisite and its dependent can be satisfied by the same input. A persistent state that already held can count once the prerequisites hold.
-- `strict: true` requires the prerequisites at an earlier boundary.
-- `rising: true` requires a false-to-true transition at an eligible boundary. The initial value before the opening is false. Combine both flags to require a later event.
-- A latched milestone survives subsequent state changes. Require simultaneous facts in a single predicate when they must hold together.
+| Field | Meaning |
+| --- | --- |
+| `require` | Which milestones must count for a solution to pass. Requiring two milestones together leaves their relative order free. |
+| `after` | Which milestones must already count when this milestone first occurs. The same input boundary is allowed. |
+| `strict: true` | All prerequisites for this milestone must count on earlier boundaries. |
+| `rising: true` | Allow a later false-to-true transition if an earlier occurrence was premature. The value before opening is false. |
+| `strategy_after` | IDs normally observed first in the hand strategy. These never affect eligibility, required membership or the verdict. |
+
+Both `after` and `require` take an ID, a nonempty array requiring all its members, or `{"any":[...]}` for alternatives. Nest them to express complete alternative routes, such as `{"any":[["suit","coins"],["tank","stamps"]]}`. An early milestone disqualifies that branch only. A different branch may still succeed. The checker validates references and rejects cycles including contradictory strategy preferences.
+
+For example, the following ordering fragment requires both tasks. Either may come first. The dam must be enabled before or on the input that opens it.
+
+```json
+{
+  "milestones": [
+    {"id": "defeat-thief", "reach": "global:13=1"},
+    {"id": "enable-dam", "reach": "global:88=1", "strategy_after": ["defeat-thief"]},
+    {"id": "open-dam", "reach": "global:56=1", "after": ["enable-dam"]}
+  ],
+  "require": ["defeat-thief", "open-dam"]
+}
+```
+
+A latched milestone survives subsequent state changes. Require simultaneous facts in a single predicate when they must hold together. Separate independent actions when only one enables a later step. For example, opening the trophy case enables deposits independently of acquiring the sword.
+
+Version 1 remains readable. Its default counts a persistent fact again when its prerequisites become eligible. To migrate, compare `first_at` with `met_at` and inspect `early_at`. Remove accidental ordering, move preferences to `strategy_after`, or require a fresh transition with `rising`. Include independently required milestones in `require` when removing their last dependency path.
+
+### Auditing order
+
+Use a winning counterexample to disprove a proposed order. The [playback regressions](../tools/test_scripts.py) open the dam before defeating the thief in Zork I, retrieve the amulet before the timed key in Zork III, and repair communications before fetching the shuttle card in Planetfall. Each asserts that the original VM reaches the win and the recorded observations retain their order.
+
+In Suspect the folder is acquired before retrieving the paper. In Suspended the robot passes through Main Supply on its way to Middle Supply. Its later return is a distinct event, modeled with `rising`. Sherlock names all four gems needed for the bribe. The order among their independent acquisition routes is free.
+
+A strategy preference can also record an unverified scheduling choice. Treat remaining hard edges as claims about the modeled hand solution. Successful replays alone cannot establish necessity across all ways of winning.
 
 ### State and events
 

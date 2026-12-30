@@ -56,6 +56,7 @@ impl Gate {
 struct Milestone {
     id: String,
     after: Option<Gate>,
+    strategy_after: Option<Vec<String>>,
     #[serde(default)]
     strict: bool,
     #[serde(default)]
@@ -89,6 +90,7 @@ struct Model {
 
 impl Model {
     fn order(&self) -> Result<Vec<usize>> {
+        ensure!(matches!(self.version, 1 | 2), "unsupported oracle version");
         let mut names = BTreeMap::new();
         for (i, m) in self.milestones.iter().enumerate() {
             ensure!(
@@ -117,9 +119,26 @@ impl Model {
         let mut counts = vec![0; names.len()];
         let mut ready = VecDeque::new();
         for (i, m) in self.milestones.iter().enumerate() {
+            let mut deps = BTreeSet::new();
             if let Some(after) = &m.after {
-                let mut deps = BTreeSet::new();
                 after.references(&mut deps)?;
+            }
+            if let Some(strategy) = &m.strategy_after {
+                ensure!(
+                    self.version == 2 && !strategy.is_empty(),
+                    "strategy_after needs version 2 and at least one ID"
+                );
+                for parent in strategy {
+                    ensure!(
+                        names.contains_key(parent.as_str())
+                            && parent != &m.id
+                            && deps.insert(parent.as_str()),
+                        "invalid or duplicate strategy predecessor {parent} for {}",
+                        m.id
+                    );
+                }
+            }
+            if !deps.is_empty() {
                 for id in deps {
                     let &j = names
                         .get(id)
@@ -206,7 +225,7 @@ impl Obligation<'_> {
 
 fn judge(story: &[u8], model: &Model, run: Run) -> Result<Value> {
     let game = Game::new(story)?;
-    ensure!(model.version == 1, "unsupported oracle version");
+
     ensure!(
         model.story_sha256 == game.program.story().sha256(),
         "oracle story mismatch"
@@ -241,6 +260,7 @@ fn judge(story: &[u8], model: &Model, run: Run) -> Result<Value> {
         })
         .collect::<Result<Vec<_>>>()?;
     let mut previous = vec![false; tests.len()];
+    let mut first = BTreeMap::new();
     let mut early = BTreeMap::new();
     let mut times = BTreeMap::new();
     let mut failure = None;
@@ -278,6 +298,10 @@ fn judge(story: &[u8], model: &Model, run: Run) -> Result<Value> {
             let reached = holds && (!m.rising || !previous[i]);
             previous[i] = holds;
             if reached {
+                let observed = first.entry(m.id.as_str()).or_insert(n);
+                if model.version == 2 && !m.rising && *observed < n {
+                    continue;
+                }
                 if m.after
                     .as_ref()
                     .is_none_or(|g| g.met(&times, n + usize::from(!m.strict)))
@@ -307,9 +331,22 @@ fn judge(story: &[u8], model: &Model, run: Run) -> Result<Value> {
             pending.insert(&r.spec.id, start);
         }
     }
+    let mut missed = vec![];
+    let mut deviations = vec![];
     let mut ready = vec![];
     let mut blocked = vec![];
     for m in &model.milestones {
+        if let Some(at) = first.get(m.id.as_str()) {
+            for parent in m.strategy_after.iter().flatten() {
+                if first.get(parent.as_str()).is_none_or(|t| t > at) {
+                    deviations.push((parent, &m.id));
+                }
+            }
+            if model.version == 2 && !m.rising && early.contains_key(m.id.as_str()) {
+                missed.push(&m.id);
+                continue;
+            }
+        }
         if times.contains_key(m.id.as_str()) {
             continue;
         }
@@ -322,6 +359,7 @@ fn judge(story: &[u8], model: &Model, run: Run) -> Result<Value> {
     Ok(json!({
         "passed":won && required && failure.is_none() && pending.is_empty(),
         "seed":run.seed,"inputs":total,"win":won,"required":required,"met_at":times,
+        "first_at":first,"missed":missed,"strategy_deviations":deviations,
         "early_at":early,"ready":ready,"blocked":blocked,"violation":failure,"pending":pending,"responses":responses
     }))
 }
@@ -344,7 +382,9 @@ mod tests {
     use super::*;
 
     fn play(story: &[u8], mut model: Value, inputs: Value) -> Result<Value> {
-        model["version"] = json!(1);
+        if model["version"].is_null() {
+            model["version"] = json!(1);
+        }
         model["story_sha256"] = json!(Game::new(story)?.program.story().sha256());
         judge(
             story,
@@ -421,6 +461,55 @@ mod tests {
         let broken = play(&story, model.clone(), json!(["key", tick, answer]))?;
         assert_eq!(broken["violation"]["reason"], "while");
         assert!(play(&story, model, json!([{"tick":false}])).is_err());
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires tests/fixtures.sh"]
+    fn first_occurrence_and_strategy_are_independent() -> Result<()> {
+        let story = fs::read("target/timed.z3")?;
+        let mut model = json!({"version":2,"milestones":[
+            {"id":"blue","reach":"global:4=1","after":["red"]},
+            {"id":"red","reach":"global:3=1"}],
+            "require":["blue","red"],"win":"global:3=1"});
+        let reversed = json!(["blue", "red", "wait"]);
+        let missed = play(&story, model.clone(), reversed.clone())?;
+        assert_eq!(missed["first_at"]["blue"], 1);
+        assert_eq!(missed["missed"], json!(["blue"]));
+        assert_eq!(missed["passed"], false);
+        assert!(missed["met_at"]["blue"].is_null());
+        assert_eq!(
+            play(&story, model.clone(), json!(["red", "blue"]))?["passed"],
+            true
+        );
+        model["require"] = json!({"any":["blue","red"]});
+        assert_eq!(
+            play(&story, model.clone(), reversed.clone())?["passed"],
+            true
+        );
+        model["require"] = json!(["blue", "red"]);
+        model["milestones"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("after");
+        model["milestones"][0]["strategy_after"] = json!(["red"]);
+        let independent = play(&story, model.clone(), reversed)?;
+        assert_eq!(independent["passed"], true);
+        assert_eq!(independent["met_at"]["blue"], 1);
+        assert_eq!(independent["strategy_deviations"], json!([["red", "blue"]]));
+        assert_eq!(
+            play(&story, model.clone(), json!(["red"]))?["passed"],
+            false
+        );
+        for bad in [
+            json!([]),
+            json!(["blue"]),
+            json!(["absent"]),
+            json!(["red", "red"]),
+        ] {
+            model["milestones"][0]["strategy_after"] = bad;
+            assert!(play(&story, model.clone(), json!([])).is_err());
+        }
         Ok(())
     }
 

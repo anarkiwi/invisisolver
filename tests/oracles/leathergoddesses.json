@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "story_sha256": "0528b5117c26b59e258542bbb7cf10910d9b3b260db9dc59dcde2e9028fbf901",
   "win": "pc=1c8f8",
   "never": {"all": ["prompt=8d39", {"not": "pc=1c8f8"}]},

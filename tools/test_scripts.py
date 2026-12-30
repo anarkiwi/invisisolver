@@ -64,7 +64,9 @@ def check_oracle(name, row):
         check=False,
     )
     assert result.returncode == 0, result.stdout or result.stderr
-    assert json.loads(result.stdout)["passed"]
+    verdict = json.loads(result.stdout)
+    assert verdict["passed"]
+    return verdict
 
 
 def test_every_story_has_a_solution():
@@ -106,3 +108,68 @@ def test_moonmist_variation(colour, tmp_path):
     script = tmp_path / "moonmist.rhai"
     script.write_text(source.replace("yes; yellow", f"yes; {colour}"), encoding="utf-8")
     assert not play("moonmist", script)
+
+
+def check_inversion(tmp_path, name, source, earlier, later):
+    """Replay an alternative win and verify that the oracle preserves its order."""
+    script = tmp_path / f"{name}.rhai"
+    script.write_text(source, encoding="utf-8")
+    rows, messages = run(name, script, 1, "--trace")
+    assert len(rows) == 1 and rows[0]["passed"], messages
+    verdict = check_oracle(name, rows[0])
+    for milestone in (earlier, later):
+        assert verdict["first_at"][milestone] == verdict["met_at"][milestone]
+    assert verdict["met_at"][earlier] < verdict["met_at"][later]
+
+
+def test_dam_before_thief(tmp_path):
+    """Stash the knife and egg at home while opening the dam."""
+    source = (SCRIPTS / "zork1.rhai").read_text(encoding="utf-8")
+    start = source.index('task("dam"')
+    end = source.index('task("trunk"', start)
+    source = (source[:start] + source[end:]).replace(
+        'task("thief", ["troll"],',
+        """task("dam", ["troll"], || {
+            if carry("jewel-encrusted egg") { cmd("drop egg"); }
+            cmd("drop nasty knife");
+            fetch("wrench");
+            cmd("press yellow button");
+            at("Dam", ["turn bolt with wrench"]);
+            cmd("drop wrench");
+            walk("Living Room");
+            cmd("douse lamp");
+        });
+        task("thief", ["dam"],""",
+    )
+    check_inversion(tmp_path, "zork1", source, "open-dam", "defeat-thief")
+
+
+def test_amulet_before_key(tmp_path):
+    """Make a lake crossing before fetching the key within its budget."""
+    source = (SCRIPTS / "zork3.rhai").read_text(encoding="utf-8")
+    start = source.index('task("amulet"')
+    end = source.index('task("beam"', start)
+    crossing = 'cmds("jump lake; w; s; get torch");'
+    source = (source[:start] + source[end:]).replace(
+        crossing, 'swim("golden amulet", "amulet", "Lake Shore", "n");' + crossing
+    )
+    check_inversion(tmp_path, "zork3", source, "amulet", "key")
+
+
+def test_repairs_before_shuttle_card(tmp_path):
+    """Use the upper card for communications and return for the shuttle card."""
+    source = (SCRIPTS / "planetfall.rhai").read_text(encoding="utf-8")
+    start = source.index('must("open desk; get kitchen')
+    end = source.index('off("thirst")', start)
+    source = (
+        source[:start]
+        + 'cmds("open desk; get kitchen card and upper card"); stow(["upper card"]);'
+        + source[end:]
+    ).replace(
+        'stow(["flask", "upper card"]);',
+        """stow(["flask", "upper card"]);
+        walk("Small Office");
+        cmds("W; open desk; get shuttle card");
+        stow(["shuttle card"]);""",
+    )
+    check_inversion(tmp_path, "planetfall", source, "repairs", "cards")
