@@ -1,6 +1,6 @@
 # Search
 
-See [Planning from recovered ZIL](zil.md) for the proposed command generator and its replay checks.
+See [Planning from recovered ZIL](zil.md) for experimental planning with guarded rules.
 
 The search looks for the shortest sequence of the given commands that reaches a goal. It is breadth-first: it types every command in every state of one depth before it goes a level deeper, and it keeps a state only if its key is new.
 
@@ -42,5 +42,5 @@ A state where the story has ended or waits for a single key is not searched furt
 
 - A turn may run one million instructions. More is an error.
 - A search keeps at most 50,000 states, or `--states=N`. More is an error. Memory grows with the pages that states do not share.
-- The commands are literal. Nothing generates them from the story, so a route needs every command it uses on the command line.
+- Literal search needs every command it uses on the command line. The separate planner takes its commands from rules.
 - The exact key tells apart states that differ only in a counter or a timer, so the number of states grows quickly with depth.

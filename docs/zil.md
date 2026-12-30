@@ -1,8 +1,38 @@
 # Planning from recovered ZIL
 
-Use [dezorkify's recovered ZIL](https://github.com/anarkiwi/dezorkify/blob/0cafccf/docs/zil.md) to answer two questions at a prompt. Which story operations could establish the next [declared goal](goals.md)? Which words could cause the parser to invoke them? Search still executes commands on the original story. This is a proposal. The current [search](search.md) takes literal commands and pins dezorkify v0.3.0.
+Use [dezorkify's recovered ZIL](https://github.com/anarkiwi/dezorkify/blob/0cafccf/docs/zil.md) to answer two questions at a prompt. Which story operations could establish the next [declared goal](goals.md)? Which words could cause the parser to invoke them? Search still executes commands on the original story. The experimental planner consumes grounded rules. Automatic extraction from [dezorkify IR](https://github.com/anarkiwi/dezorkify/issues/84) is pending. The runtime still pins dezorkify v0.3.0.
 
 Start with **one missing effect**. A blocked exit gives us an object and a bit. Look up writes to that bit, bind helper parameters at their callers, follow dispatch back to syntax, and try the resulting commands from the current snapshot. Keep the command and its actual successor together. Use the same process for a missing guard. A second implementation of the parser or VM would have to duplicate all the interactions below.
+
+## Experimental planner
+
+Run both goals against the same [handwritten example](../tests/plans/house.json) after [building and preparing fixtures](../README.md#build).
+
+```sh
+solver=target/release/invisisolver
+"$solver" target/zork1.z3 --plan tests/plans/house.json room=Kitchen 4 1 4
+"$solver" target/zork1.z3 --plan tests/plans/house.json goals=tests/goals/mailbox.json 3 1 3
+```
+
+The last three arguments limit route length, select the seed and limit VM commands spent searching across all phases. Replay is separate. The two examples exercise navigation and a final condition that requires undoing an earlier action.
+
+### Input to the planner
+
+The JSON model is an invisisolver fixture format. A future adapter can construct the same rules directly from recovered syntax and effects. Bind `story_sha256` to the original binary. Each entry of `rules` describes one possible effect path.
+
+| Field | Meaning |
+| --- | --- |
+| `command` | One input line with actor and arguments already bound |
+| `requires` | All of these [state atoms](goals.md#atoms) must hold before trying the command. An empty array enables it without prerequisites. |
+| `effects` | One or more state atoms the command may establish |
+
+Use separate rules for alternative guards. Effects and requirements match by parsed identity, so an unambiguous short name and its object number agree. A comparison such as `global:2>0` needs a writer indexed under that same comparison. The planner does not infer inequalities. Use `all` or `any` to combine target atoms in a goal file. Express negative targets directly with atoms such as `clear`. Text, instruction hits and endings can still constrain replay through the goal file's safety conditions.
+
+### Search and limits
+
+At each prompt, walk backwards from unsatisfied targets through the index of writers. Queue missing guards breadth first so a cycle cannot displace a shorter dependency path. Stop a path when it needs more commands than remain. Try enabled writers once per distinct input line in model order. The [breadth-first search](search.md) keeps exact VM states, evaluates guards again at each successor and checks the full route from a fresh start.
+
+This can miss solutions when a guard is too strict, a writer is absent, a useful detour has no modeled effect or a command establishes several successive dependencies at once. An incorrect prediction can waste work, but cannot mark a goal as reached. Failure reports exhaustion of the modeled search within its limits. The examples test rule selection and replay. They supply the commands and dependencies by hand and do not measure recovery accuracy.
 
 ## What the writer exposes
 

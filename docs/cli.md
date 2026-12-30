@@ -2,6 +2,7 @@
 
 ```text
 invisisolver STORY GOAL DEPTH [SEED [--world|--world-globals] [--states=N] [--from=FILE] COMMAND ...]
+invisisolver STORY --plan MODEL GOAL DEPTH SEED BUDGET
 invisisolver STORY --play SCRIPT [--seeds=A-B] [--trace] [--shuffle] [--order]
 invisisolver STORY --check GOALS COMMANDS
 invisisolver --evaluate SUITE POLICY
@@ -30,6 +31,10 @@ target/release/invisisolver target/zork1.z3 Kitchen 4 1 north east 'open window'
 target/release/invisisolver target/timed.z3 VICTORY 6 1 --world-globals red blue wait open left right
 target/release/invisisolver target/zork1.z3 goals=tests/goals/mailbox.json 4 1 'open mailbox' 'get leaflet' 'close mailbox'
 ```
+
+## Plan from rules
+
+`--plan MODEL GOAL DEPTH SEED BUDGET` runs the [experimental planner](zil.md#experimental-planner). Give a JSON model, a state atom or `goals=FILE`, a route length limit, the seed and a total search command limit. A fresh replay checks the route.
 
 ## Play a script
 

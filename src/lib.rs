@@ -1,6 +1,7 @@
 //! Solver for Z-machine stories of versions 3 to 5, on the machine of dezorkify.
 mod goal;
 mod objects;
+mod plan;
 mod script;
 mod search;
 mod study;
@@ -11,6 +12,7 @@ use std::{collections::BTreeSet, env, fs};
 use vm::{Game, State, Vm};
 
 const USAGE: &str = "usage: invisisolver STORY GOAL DEPTH [SEED [--world|--world-globals] [--states=N] [--from=FILE] COMMAND ...]
+       invisisolver STORY --plan MODEL GOAL DEPTH SEED BUDGET
        invisisolver STORY --play SCRIPT [--seeds=A-B] [--trace] [--shuffle] [--order]
        invisisolver STORY --check GOALS COMMANDS
        invisisolver --evaluate SUITE POLICY";
@@ -116,6 +118,18 @@ pub fn cli() -> Result<()> {
     let args = env::args().skip(1).collect::<Vec<_>>();
     match args.as_slice() {
         [flag, suite, policy] if flag == "--evaluate" => study::run(suite, policy),
+        [file, flag, model, goal, depth, seed, budget] if flag == "--plan" => {
+            let route = plan::solve(
+                &fs::read(file)?,
+                &fs::read_to_string(model)?,
+                goal,
+                depth.parse()?,
+                seed.parse()?,
+                budget.parse()?,
+            )?;
+            println!("goal reached: {}", route.join(" / "));
+            Ok(())
+        }
         [file, flag, rest @ ..] if flag == "--check" => goal::check(&fs::read(file)?, rest),
         [file, flag, rest @ ..] if flag == "--play" => script::run(&fs::read(file)?, rest),
         _ => {

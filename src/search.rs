@@ -207,6 +207,16 @@ impl Search<'_> {
         depth: usize,
         work: &mut Work,
     ) -> Result<Option<Vec<String>>> {
+        self.route_with(start, depth, work, |_, _| 0..self.commands.len())
+    }
+
+    pub fn route_with<I: IntoIterator<Item = usize>>(
+        &self,
+        start: State,
+        depth: usize,
+        work: &mut Work,
+        mut select: impl FnMut(&State, usize) -> I,
+    ) -> Result<Option<Vec<String>>> {
         ensure!(!self.commands.is_empty(), "no commands to search with");
         let begin = Instant::now();
         let watch = self.goal.watch();
@@ -220,12 +230,14 @@ impl Search<'_> {
             state: start,
             parent: None,
         }];
-        let mut level = vec![0];
+        let mut level = 0..1;
         for at in 1..=depth {
             let mut next = Vec::new();
-            let mut edges = level
-                .iter()
-                .flat_map(|&node| (0..self.commands.len()).map(move |command| (node, command)));
+            let mut edges = level.flat_map(|node| {
+                select(&nodes[node].state, depth - at + 1)
+                    .into_iter()
+                    .map(move |command| (node, command))
+            });
             loop {
                 let size = (self.budget - work.executed).min(BATCH);
                 let batch: Vec<_> = edges.by_ref().take(size).collect();
@@ -249,7 +261,7 @@ impl Search<'_> {
                 (work.turns, work.depth) = (work.executed, at);
                 eprintln!(
                     "depth={at}/{depth} states={} total={} {:.0} moves/s",
-                    nodes.len(),
+                    nodes.len() + next.len(),
                     work.executed,
                     work.executed as f64 / begin.elapsed().as_secs_f64()
                 );
@@ -275,9 +287,11 @@ impl Search<'_> {
                     .collect();
                 let fresh = met.add(&kept.iter().map(|(_, state)| state).collect::<Vec<_>>());
                 for ((edge, state), _) in kept.into_iter().zip(fresh).filter(|(_, fresh)| *fresh) {
-                    ensure!(nodes.len() < self.states, "state budget exceeded");
-                    next.push(nodes.len());
-                    nodes.push(Node {
+                    ensure!(
+                        nodes.len() + next.len() < self.states,
+                        "state budget exceeded"
+                    );
+                    next.push(Node {
                         state,
                         parent: Some(edge),
                     });
@@ -286,7 +300,8 @@ impl Search<'_> {
             if work.executed == self.budget || next.is_empty() {
                 break;
             }
-            level = next;
+            level = nodes.len()..nodes.len() + next.len();
+            nodes.append(&mut next);
         }
         Ok(None)
     }
