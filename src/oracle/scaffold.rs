@@ -191,15 +191,16 @@ impl<'a> Frontier<'a> {
             .min()
             .unwrap_or_default();
         let mut commands: BTreeSet<_> = prep.iter().copied().collect();
-        let repeat = random
-            && path.last().is_some_and(|&id| {
-                ready
-                    .iter()
-                    .any(|group| group.iter().any(|fact| index.produces(id, fact)))
-            });
+        let mut repeat = false;
         for facts in ready {
             if !facts.is_empty() {
-                commands.extend(index.suggestions(vm, facts, left, true));
+                let suggestions = index.suggestions(vm, facts, left, true);
+                repeat |= random
+                    && path.last().is_some_and(|&id| {
+                        suggestions.contains(&id)
+                            && facts.iter().any(|fact| index.retry(vm, id, fact))
+                    });
+                commands.extend(suggestions);
             }
         }
         if !commands.is_empty() {

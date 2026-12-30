@@ -147,3 +147,31 @@ fn compare_guard_uses_matching_stores_and_retries_aliases() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+#[ignore = "requires fixtures"]
+fn random_turn_only_retries_an_applicable_unfinished_action() -> Result<()> {
+    use super::{Index, Leaf};
+    use crate::{begin, goal, objects};
+    let story = fs::read("target/zork1.z3")?;
+    let rules = model(
+        &story,
+        json!([
+            {"command":"north","requires":[],"effects":["room=North of House"]},
+            {"command":"open mailbox","requires":["room=West of House"],"effects":["set=small mailbox,11"]},
+            {"command":"close mailbox","requires":["room=North of House"],"effects":["clear=small mailbox,11"]}
+        ]),
+    )?;
+    let mut vm = goal::boot(&story, 1)?;
+    begin(&mut vm, &[])?;
+    let index = Index::compile(&vm, serde_json::from_str(&rules)?)?;
+    let id = objects::resolve("small mailbox", &vm)?;
+    assert!(!index.retry(&vm, 0, &Leaf::Room("North of House".into())));
+    let open = Leaf::Flag(id, 11, true);
+    assert!(index.retry(&vm, 1, &open));
+    vm.line("open mailbox")?;
+    vm.run(&Default::default())?;
+    assert!(!index.retry(&vm, 1, &open));
+    assert!(!index.retry(&vm, 2, &Leaf::Flag(id, 11, false)));
+    Ok(())
+}
