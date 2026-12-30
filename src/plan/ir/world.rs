@@ -4,8 +4,10 @@ use super::{
     rows,
 };
 mod navigation;
+mod recovery;
 use anyhow::Result;
 pub(crate) use navigation::{Crossings, Step};
+pub(crate) use recovery::Barrier;
 use serde_json::Value;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap};
@@ -105,6 +107,7 @@ pub(super) struct Actor {
 
 #[derive(Default)]
 pub(crate) struct World {
+    access_writers: BTreeMap<(u16, u8), Vec<recovery::Writer>>,
     navigation: Option<std::cell::RefCell<navigation::Navigator>>,
     pub(super) rooms: BTreeSet<u16>,
     exits: BTreeMap<u16, Vec<Edge>>,
@@ -384,7 +387,7 @@ impl World {
             );
         }
         if !items.is_empty() {
-            self.inventory(code, vm, targets, &items, actor, direct);
+            self.inventory(code, vm, targets, &items, (actor, direct), None);
         }
         if let Some(verb) = release {
             for item in items {
@@ -419,9 +422,14 @@ impl World {
         vm: &Vm,
         targets: &BTreeSet<(u16, u16)>,
         items: &BTreeSet<u16>,
-        actor: u64,
-        direct: u64,
+        (actor, direct): (u64, u64),
+        syntax: Option<&crate::parser::Syntax>,
     ) {
+        let name = |item| {
+            syntax
+                .and_then(|s| s.distinct(item))
+                .or_else(|| noun(code, item))
+        };
         let mem = vm.memory();
         let mut container = None;
         for row in code.unary() {
@@ -444,7 +452,7 @@ impl World {
                         container = Some((kind as u8, open as u8));
                     }
                     for &item in items {
-                        let Some(n) = noun(code, item) else { continue };
+                        let Some(n) = name(item) else { continue };
                         let command = self.word(format!("{verb} {n}"));
                         for &who in self.actors.keys() {
                             if let Some(tests) =
@@ -516,7 +524,7 @@ impl World {
                     if self.actors.contains_key(&dest) || self.rooms.contains(&dest) {
                         continue;
                     }
-                    let (Some(a), Some(b)) = (noun(code, item), noun(code, dest)) else {
+                    let (Some(a), Some(b)) = (name(item), name(dest)) else {
                         continue;
                     };
                     let cmd = self.word(format!("{verb} {a} {prep} {b}"));

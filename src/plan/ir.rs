@@ -12,7 +12,7 @@ mod world;
 pub(super) use safety::Safety;
 pub(super) use timer::Timer;
 pub(super) use world::World;
-pub(crate) use world::{Crossings, Step};
+pub(crate) use world::{Barrier, Crossings, Step};
 #[cfg(test)]
 mod tests;
 
@@ -388,6 +388,16 @@ pub(super) fn load(ir: Value, vm: &mut Vm, spec: &Spec, inventory: bool) -> Resu
 }
 
 pub(super) fn from_ir(ir: &Value, vm: &mut Vm, spec: &Spec, inventory: bool) -> Result<Model> {
+    build(ir, vm, spec, inventory, None)
+}
+
+pub(super) fn build(
+    ir: &Value,
+    vm: &mut Vm,
+    spec: &Spec,
+    inventory: bool,
+    recovery: Option<&crate::parser::Syntax>,
+) -> Result<Model> {
     let code = decode(ir, vm)?;
     let dispatcher = code.dispatcher;
     ensure!(!dispatcher.is_null(), "missing unique dispatcher");
@@ -443,6 +453,9 @@ pub(super) fn from_ir(ir: &Value, vm: &mut Vm, spec: &Spec, inventory: bool) -> 
             }
         }
         world.bind(&code, vm, &targets);
+        if let Some(syntax) = recovery {
+            world.bind_access(&code, vm, &targets, syntax);
+        }
     }
     eprintln!(
         "ZIL IR {} rules from {} routines, {} countdown scans, {} actors, {} rooms",

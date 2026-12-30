@@ -20,6 +20,8 @@ use std::{
 /// Commands that run before their results are looked at.
 pub(crate) const BATCH: usize = 256;
 
+pub(crate) type Inputs = Trace<false>;
+
 pub(crate) enum Goal {
     /// The story prints this.
     Text(String),

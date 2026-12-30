@@ -12,17 +12,17 @@ use std::{
 };
 
 #[derive(Default)]
-pub(super) struct Trace {
+pub(crate) struct Trace<const EFFECTS: bool = true> {
     started: bool,
     written: Pcs,
     effects: BTreeSet<u32>,
-    pub(super) reads: Pcs,
-    pub(super) reset: bool,
+    pub(crate) reads: Pcs,
+    pub(crate) reset: bool,
 }
 
-impl Observer for Trace {
+impl<const EFFECTS: bool> Observer for Trace<EFFECTS> {
     const MEMORY: bool = true;
-    const STEPS: bool = true;
+    const STEPS: bool = EFFECTS;
 
     fn step(&mut self, _: &Machine, _: u32) -> bool {
         self.started = true;
@@ -43,13 +43,26 @@ impl Observer for Trace {
             self.written.insert(byte);
         }
         // Resuming a line writes the text and token buffers before the first step.
-        if self.started {
+        if EFFECTS && self.started {
             self.effects.extend(bytes);
         }
     }
 
     fn reset(&mut self, _: u32) {
         self.reset = true;
+    }
+}
+
+impl Trace<false> {
+    pub(crate) fn unchanged(&self, before: &[u8], after: &[u8], outputs: bool) -> bool {
+        let same = |bytes: &Pcs| {
+            bytes
+                .iter()
+                .map(|at| at as usize)
+                .take_while(|&at| at < before.len())
+                .all(|at| before[at] == after[at])
+        };
+        same(&self.reads) && (!outputs || same(&self.written))
     }
 }
 

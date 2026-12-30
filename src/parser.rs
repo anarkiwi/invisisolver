@@ -2,7 +2,7 @@
 mod grounding;
 mod lexicon;
 mod syntax;
-pub(crate) use grounding::Grounding;
+pub(crate) use grounding::{Blocked, Grounding};
 use syntax::Forms;
 pub(crate) use syntax::Syntax;
 #[cfg(test)]

@@ -2,7 +2,8 @@
 use super::{Action, Gate, History, Model, Monitor, Predicate, Run, compare::complement, judge};
 use crate::{
     goal::{self, Leaf, Spec, Test, View},
-    plan::{Crossings, Index, Step},
+    parser::Blocked,
+    plan::{Barrier, Crossings, Index, Step},
     vm::{State, Vm},
 };
 use anyhow::{Result, ensure};
@@ -138,6 +139,7 @@ impl Goals {
         monitor: &Monitor,
         seed: u32,
         inventory: bool,
+        syntax: Option<&crate::parser::Syntax>,
     ) -> Result<(Index, BTreeSet<Leaf>)> {
         let facts = self
             .steps
@@ -157,7 +159,12 @@ impl Goals {
                 _ => None,
             },
         );
-        let index = Index::ground(model, &mut Vm::new(&vm.game, seed), &spec, inventory)?;
+        let mut probe = Vm::new(&vm.game, seed);
+        let index = if let Some(syntax) = syntax {
+            Index::destination(&model, &mut probe, &spec, syntax)?
+        } else {
+            Index::ground(model, &mut probe, &spec, inventory)?
+        };
         Ok((index, facts))
     }
 
@@ -227,7 +234,11 @@ impl Goals {
     }
 }
 
+type Barriers = BTreeMap<usize, BTreeSet<Barrier>>;
+
 struct Node<'a> {
+    access: Barriers,
+    blocked: Blocked,
     routes: BTreeMap<usize, crate::plan::Step>,
     state: State,
     history: History<'a>,
@@ -265,11 +276,21 @@ type Projection<'a> = (
 type Branch<'a> = (std::rc::Rc<Node<'a>>, std::vec::IntoIter<usize>);
 
 #[derive(Default, serde::Serialize)]
+struct Recovery {
+    suppressed: usize,
+    deferred: usize,
+    clearing: usize,
+    opened: usize,
+}
+
+#[derive(Default, serde::Serialize)]
 struct Search {
     #[serde(skip_serializing_if = "Option::is_none")]
     navigation: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     parser: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    recovery: Option<Recovery>,
     expanded: usize,
     duplicates: usize,
     generated: usize,
@@ -283,6 +304,10 @@ struct Search {
 // Exact snapshots deduplicate branches with equivalent obligations. The smaller
 // projection of the position and goals affects priority only.
 struct Frontier<'a> {
+    recovery: Recovery,
+    clear: Option<(usize, Vec<usize>)>,
+    access: Barriers,
+    blocked: Blocked,
     search: Search,
     pending: BTreeMap<Priority, VecDeque<Branch<'a>>>,
     seen: HashMap<Signature<'a>, Seen>,
@@ -383,13 +408,64 @@ impl<'a> Frontier<'a> {
             }
             commands.extend(suggestions);
         }
-        let (mut repairs, missing, stalled) = index.world.repairs(&commands);
+        let (mut repairs, missing, mut stalled) = index.world.repairs(&commands);
+        let mut postponed = BTreeSet::new();
+        for (&id, barriers) in &self.access {
+            if !commands.contains(&id) {
+                continue;
+            }
+            let mut alternatives = BTreeSet::new();
+            for &barrier in barriers {
+                for (cmd, guards) in index.world.enablers(vm, barrier) {
+                    let mut enabled = true;
+                    for guard in guards.iter().filter(|g| !g.holds(&view)) {
+                        enabled = false;
+                        alternatives.extend(index.suggestions(
+                            vm,
+                            std::slice::from_ref(guard),
+                            left,
+                            None,
+                        ));
+                    }
+                    if enabled {
+                        alternatives.extend(cmd);
+                    }
+                }
+            }
+            alternatives.retain(|&other| other != id && !self.blocked.contains(other));
+            if !alternatives.is_empty() {
+                if !self.blocked.contains(id) {
+                    commands.remove(&id);
+                    postponed.insert(id);
+                }
+                repairs.extend(alternatives);
+                stalled |= commands.is_empty() || commands.len() == 1 && commands.contains(&id);
+            }
+        }
+        if let Some((placement, pickups)) = self.clear.take()
+            && repairs.contains(&placement)
+            && !self.blocked.contains(placement)
+            && !commands.contains(&placement)
+            && pickups.iter().any(|&id| !self.blocked.contains(id))
+        {
+            repairs.remove(&placement);
+            repairs.extend(pickups);
+            postponed.insert(placement);
+            self.recovery.clearing += 1;
+        }
+        self.recovery.deferred += postponed.len();
         for test in missing {
             repairs.extend(index.suggestions(vm, &[test], left, None));
         }
-        repairs.retain(|id| !commands.contains(id));
+        repairs.retain(|id| !commands.contains(id) && !postponed.contains(id));
+        if !self.blocked.is_empty() {
+            let total = commands.len() + repairs.len();
+            commands.retain(|id| !self.blocked.contains(*id));
+            repairs.retain(|id| !self.blocked.contains(*id));
+            self.recovery.suppressed += total - commands.len() - repairs.len();
+        }
         let distance = distance.unwrap_or_default();
-        if !commands.is_empty() || !repairs.is_empty() {
+        if !commands.is_empty() || !repairs.is_empty() || !postponed.is_empty() {
             let mem = vm.memory();
             let world = (
                 if self.scheduler.is_some() {
@@ -429,6 +505,8 @@ impl<'a> Frontier<'a> {
                 .into_iter()
                 .partition(|&id| index.advances_turns(id));
             let node = std::rc::Rc::new(Node {
+                access: std::mem::take(&mut self.access),
+                blocked: std::mem::take(&mut self.blocked),
                 routes,
                 state,
                 history: h,
@@ -449,6 +527,7 @@ impl<'a> Frontier<'a> {
                 }
                 buckets.insert(0, (stalled, repairs.into_iter().collect()));
             }
+            buckets.push((false, postponed.into_iter().collect()));
             for (productive, candidates) in buckets {
                 if candidates.is_empty() {
                     continue;
@@ -504,14 +583,25 @@ pub(crate) fn solve(
     } else {
         None
     };
-    let (mut index, facts) = goals.ground(model, &vm, &monitor, seed, causal)?;
+    let (mut index, facts) = goals.ground(
+        model,
+        &vm,
+        &monitor,
+        seed,
+        causal,
+        parser.as_ref().map(|p| &p.syntax),
+    )?;
     if mode == Mode::Destination {
         index.world.enable_navigation();
     }
     let scheduler = causal.then(|| schedule::Scheduler::new(&monitor, &goals, &index));
     let trace = std::env::var_os("INVISISOLVER_TRACE").is_some();
     let mut frontier = Frontier {
+        clear: None,
+        access: BTreeMap::new(),
+        blocked: Blocked::default(),
         search: Search::default(),
+        recovery: Recovery::default(),
         pending: BTreeMap::new(),
         seen: HashMap::new(),
         visited: HashSet::new(),
@@ -533,18 +623,14 @@ pub(crate) fn solve(
         if let Some((mut h, path, step)) = next.take() {
             let command = path.last().map(|&id| (id, index.commands[id].as_str()));
             let (turn, reads) = match (command, parser.as_mut(), step.as_ref()) {
-                (Some(cmd), Some(p), Some(route)) => p.execute(
+                (Some(cmd), Some(p), route) => p.execute(
                     &mut vm,
                     &monitor.watch,
                     Crossings::default(),
                     cmd,
-                    Some(route.actor()),
+                    route.map(Step::actor),
                     trace,
                 )?,
-                (Some(cmd), Some(p), None) => {
-                    let (turn, ()) = p.execute(&mut vm, &monitor.watch, (), cmd, None, trace)?;
-                    (turn, Default::default())
-                }
                 (input, _, route) => {
                     if let Some((_, line)) = input {
                         vm.line(line)?;
@@ -570,6 +656,39 @@ pub(crate) fn solve(
                     "{}",
                     json!({"path":path.iter().map(|&i|&index.commands[i]).collect::<Vec<_>>(),"response":turn.text,"met":h.times,"live_missing":h.live_missing})
                 );
+            }
+            if let Some(p) = &mut parser {
+                frontier.blocked = std::mem::take(&mut p.blocked);
+                frontier.access.retain(|_, gates| {
+                    gates.retain(|&b| {
+                        frontier.recovery.opened += usize::from(b.condition().holds(&view));
+                        index.world.closed(&vm, b)
+                    });
+                    !gates.is_empty()
+                });
+                if let Some((id, line)) = command {
+                    frontier.clear = p
+                        .hit
+                        .and_then(|hit| index.world.obstruction(&vm, id, hit, &reads))
+                        .map(|pickup| (id, pickup));
+                    frontier.access.remove(&id);
+                    let barriers = index.world.blocked_access(&vm, &p.refused, &reads);
+                    for &barrier in &barriers {
+                        p.prerequisites(
+                            line,
+                            audit::atom(&barrier.condition()),
+                            index
+                                .world
+                                .enablers(&vm, barrier)
+                                .flat_map(|(_, tests)| tests)
+                                .filter(|t| !t.holds(&view))
+                                .map(audit::atom),
+                        );
+                    }
+                    if !barriers.is_empty() {
+                        frontier.access.insert(id, barriers);
+                    }
+                }
             }
             let death = goal::death_banner(&turn.text);
             index.world.observe_step(
@@ -620,6 +739,10 @@ pub(crate) fn solve(
         let (node, commands) = bucket.get_mut().front_mut().unwrap();
         if let Some(id) = commands.next() {
             vm.restore(&node.state);
+            frontier.access.clone_from(&node.access);
+            if let Some(p) = &mut parser {
+                p.blocked.clone_from(&node.blocked);
+            }
             executed += 1;
             let mut path = node.path.clone();
             path.push(id);
@@ -650,6 +773,7 @@ pub(crate) fn solve(
     let blocked=(!won).then(||json!({"reason":if executed>=budget{"budget"}else if limited{"depth"}else{"frontier"},"ready":verdict["ready"],"waiting":verdict["blocked"]}));
     let mut search = frontier.search;
     search.pending = search.generated - executed;
+    search.recovery = parser.as_ref().map(|_| frontier.recovery);
     search.parser = parser.map(|p| p.report());
     search.navigation = index.world.navigation_report(audit::atom);
     Ok(json!({
