@@ -3,6 +3,7 @@ mod audit;
 mod goal;
 mod objects;
 mod oracle;
+mod parser;
 mod plan;
 mod script;
 mod search;
@@ -14,6 +15,7 @@ use std::{collections::BTreeSet, env, fs};
 use vm::{Game, State, Vm};
 
 const USAGE: &str = "usage: invisisolver STORY GOAL DEPTH [SEED [--world|--world-globals] [--states=N] [--from=FILE] COMMAND ...]
+       invisisolver STORY --parser [--ir=FILE] [--seed=N] [--from=FILE] [--aliases] [--pairs=none|profiles|active|all]
        invisisolver STORY --derive IR
        invisisolver STORY --compare ORACLE GRAPH
        invisisolver STORY --oracle MODEL RUN
@@ -129,6 +131,10 @@ pub fn cli() -> Result<()> {
     let args = env::args().skip(1).collect::<Vec<_>>();
     match args.as_slice() {
         [flag, suite, policy] if flag == "--evaluate" => study::run(suite, policy),
+        [file, flag, rest @ ..] if flag == "--parser" => {
+            println!("{}", parser::run(&fs::read(file)?, rest)?);
+            Ok(())
+        }
         [file, flag, ir] if flag == "--derive" => {
             println!(
                 "{}",

@@ -47,6 +47,7 @@ CI runs the same checks in Docker, one build target each: `rust-test`, `test` an
 ## Documentation
 
 - [Command reference](docs/cli.md)
+- [Enumerate parser commands](docs/parser.md)
 - [Search and state keys](docs/search.md)
 - [Declared goals and verdicts](docs/goals.md)
 - [Scripts](docs/scripts.md)

@@ -2,6 +2,7 @@
 
 ```text
 invisisolver STORY GOAL DEPTH [SEED [--world|--world-globals] [--states=N] [--from=FILE] COMMAND ...]
+invisisolver STORY --parser [--ir=FILE] [--seed=N] [--from=FILE] [--aliases] [--pairs=none|profiles|active|all]
 invisisolver STORY --plan MODEL GOAL DEPTH SEED BUDGET
 invisisolver STORY --audit IR COMMANDS SEED [PROBES] [--watch=HEX,...]
 invisisolver STORY --derive IR
@@ -40,6 +41,10 @@ target/release/invisisolver target/zork1.z3 Kitchen 4 1 north east 'open window'
 target/release/invisisolver target/timed.z3 VICTORY 6 1 --world-globals red blue wait open left right
 target/release/invisisolver target/zork1.z3 goals=tests/goals/mailbox.json 4 1 'open mailbox' 'get leaflet' 'close mailbox'
 ```
+
+## Enumerate parser commands
+
+Use [parser search](parser.md) to enumerate inputs and their observed dispatch arguments at one story prompt. The command writes JSON to standard output and progress to standard error.
 
 ## Plan from rules
 
