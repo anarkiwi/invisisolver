@@ -14,6 +14,8 @@ use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 struct Model {
     story_sha256: String,
     rules: Vec<Rule>,
+    #[serde(skip)]
+    timers: Vec<ir::Timer>,
 }
 
 #[derive(Deserialize)]
@@ -31,6 +33,7 @@ struct Writer {
 
 struct Index {
     commands: Vec<String>,
+    timers: Vec<(usize, ir::Timer)>,
     writers: Vec<Writer>,
     producers: HashMap<Leaf, Vec<usize>>,
 }
@@ -58,24 +61,28 @@ impl Index {
         };
         let mut index = Self {
             commands: vec![],
+            timers: vec![],
             writers: vec![],
             producers: HashMap::new(),
         };
         let mut ids = HashMap::new();
-        for rule in model.rules {
+        let mut intern = |command: String| -> Result<usize> {
             ensure!(
-                !rule.command.trim().is_empty() && !rule.command.contains(['\r', '\n']),
+                !command.trim().is_empty() && !command.contains(['\r', '\n']),
                 "expected one command line"
             );
+            Ok(*ids.entry(command.clone()).or_insert_with(|| {
+                index.commands.push(command);
+                index.commands.len() - 1
+            }))
+        };
+        for rule in model.rules {
             ensure!(
                 !rule.effects.is_empty(),
                 "missing effects for {:?}",
                 rule.command
             );
-            let command = *ids.entry(rule.command.clone()).or_insert_with(|| {
-                index.commands.push(rule.command);
-                index.commands.len() - 1
-            });
+            let command = intern(rule.command)?;
             let guards = rule.requires.iter().map(atom).collect::<Result<_>>()?;
             for effect in &rule.effects {
                 index
@@ -86,11 +93,22 @@ impl Index {
             }
             index.writers.push(Writer { command, guards });
         }
+        for timer in model.timers {
+            let id = intern(timer.command.clone())?;
+            index.timers.push((id, timer));
+        }
         Ok(index)
     }
 
     /// Each edge from an effect to a missing prerequisite consumes one command.
-    fn candidates(&self, vm: &Vm, roots: &[&Leaf], left: usize) -> Vec<usize> {
+    fn candidates(
+        &self,
+        vm: &Vm,
+        roots: &[&Leaf],
+        left: usize,
+        prefer: bool,
+        deferred: &mut bool,
+    ) -> Vec<usize> {
         let view = View {
             vm,
             text: "",
@@ -103,6 +121,17 @@ impl Index {
         while let Some((fact, remaining)) = queue.pop_front() {
             if !visited.insert(fact) || fact.holds(&view) {
                 continue;
+            }
+            for (id, _) in self
+                .timers
+                .iter()
+                .filter(|(_, timer)| timer.pending(vm.memory(), fact))
+            {
+                if prefer && commands.is_empty() {
+                    *deferred = true;
+                    return vec![*id];
+                }
+                commands.insert(*id);
             }
             let Some(writers) = self.producers.get(fact) else {
                 continue;
@@ -173,10 +202,17 @@ pub(crate) fn solve(
                 budget,
             };
             let mut work = Work::default();
-            let route = search.route_with(start, left, &mut work, |state, remaining| {
-                probe.restore(state);
-                index.candidates(&probe, &facts, remaining)
-            })?;
+            let mut deferred = false;
+            let mut run = |prefer, work: &mut Work, deferred: &mut bool| {
+                search.route_with(start.clone(), left, work, |state, remaining| {
+                    probe.restore(state);
+                    index.candidates(&probe, &facts, remaining, prefer, deferred)
+                })
+            };
+            let mut route = run(true, &mut work, &mut deferred)?;
+            if route.is_none() && deferred && work.executed < budget {
+                route = run(false, &mut work, &mut deferred)?;
+            }
             budget -= work.executed;
             route.context(if budget == 0 {
                 "planning command budget exhausted"

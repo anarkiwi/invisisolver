@@ -25,7 +25,15 @@ The last three arguments limit route length, select the seed and limit VM comman
 * For literal global writes in syntax handlers, the adapter walks incoming control flow to find actor and direct-object equalities, including alternatives before a join. It generates zero-object commands and addressed one-object commands with recovered prepositions. A returned success value alone never satisfies a global goal.
 * A property vector of dictionary addresses supplies candidate nouns. The first matching prefix of a short-name word takes precedence. Commands can therefore contain accepted dictionary abbreviations such as `mailbo`. The VM resolves the actual object.
 
-Recovery is partial. It needs a selected dispatcher. It can miss other vocabulary, computed targets, deeper calls and changes in scope. Candidate rules omit unrecognized guards, earlier interceptions, side effects and scheduling. The examples exercise small goals. In Planetfall 39 the pod bulkhead opens during a scheduled callback, which this planner cannot yet arrange.
+Recovery is partial. It needs a selected dispatcher. It can miss other vocabulary, computed targets, deeper calls and changes in scope. Candidate rules can omit guards, earlier interceptions and side effects.
+
+### Scheduled effects
+
+In V3 the planner recognizes a bounded scan over fixed-size records. It follows the indirect call back to a word load, checks that the same record supplies an enable flag and a countdown, and finds the elapsed-time global subtracted from the countdown before a conditional call. Each prompt supplies the live record range, active entries and packed routine addresses.
+
+A callback can write a literal attribute, global or object parent, or register another callback through a queue lookup and delay setter. The planner traces these registration links backwards, including cycles. An enabled record with a nonzero delay makes its possible effects candidates. Conditions inside the callback can still prevent a write.
+
+When the first actionable dependency has a pending event, the planner prefers the argument-free handler with the largest positive literal store to the elapsed-time global at entry. Each input consumes one command and the next snapshot determines whether to keep advancing. If the preferred search fails, it retries the phase with ordinary writers alongside the clock action, sharing the original budget. This preference can miss a shorter route or spend the budget before a retry. The planner does not predict the exact trigger time or guarantee that a later deadline can be met.
 
 ### Handwritten models
 
@@ -80,9 +88,17 @@ Keep the addressee separate from the two object slots and retain the original nu
 
 R5C30 finds or allocates a six-byte record by callback in word 2. R5C1C writes the delay in word 1. The caller enables word 0. R5C6E scans enabled records, subtracts G133 from ordinary nonzero delays and invokes the callback when the result is at most one. A delay of −1 invokes it on each eligible scan.
 
-R7664 starts with a delay of 240 plus RANDOM(90), requeues itself with −1 and increments G39. At stage 3 it clears bit 11 of bulkhead 182. At stage 5 the departure path enables R7B24 and disables R7664. Being in safety web 230 bypasses a random hazard. The earlier partial order is to get through the bulkhead before closure and into the web before departure. A fixed count of player commands cannot be read from the delay.
+The initial queue contains R5822. Its first invocation schedules R7664 with a delay of 240 plus RANDOM(90). R7664 requeues itself with −1 and increments G39. At stage 1 it sets bit 11 of bulkhead 182. At stage 3 it clears bit 11 of bulkhead 182. At stage 5 the departure path enables R7B24 and disables R7664. Being in safety web 230 bypasses a random hazard. The earlier partial order is to get through the bulkhead before closure and into the web before departure. A fixed count of player commands cannot be read from the delay.
 
-Track the record and clock alongside object changes. Two snapshots with identical objects and globals can differ in the queue, which [world-globals](search.md#state-keys) omits. This is a static example. The catalog pins release 37, so recover that binary again before testing any bindings.
+Track the record and clock alongside object changes. Two snapshots with identical objects and globals can differ in the queue, which [world-globals](search.md#state-keys) omits. The catalog pins release 37. To reproduce the pod test, use a private copy of release 39 and its matching sidecar. The goal covers entry only.
+
+```sh
+umask 077
+dezorkify zil target/planetfall.z3 --ir target/planetfall.json >target/planetfall.zil
+target/release/invisisolver target/planetfall.z3 --plan target/planetfall.json 'room=Escape Pod' 11 1 100
+```
+
+For the seed sweep, vary the seed from 1 through 100 with the same goal, depth and budget. The [synthetic queue](../tests/plans/timer.json) and [test story](../tests/scheduled.inf) exercise a different record layout and command vocabulary in CI.
 
 ### Sherlock 26/880127 — retain unclassified exits
 
@@ -105,6 +121,6 @@ The second way to connect Whiz matters for planning. V-HELP contains another wri
 
 ## Remaining work
 
-[The first IR export](https://github.com/anarkiwi/dezorkify/pull/85) supplies identities, dispatch candidates, control flow and effects. Further work includes following longer call chains, identifying vocabulary through parser reads, resolving scope at each prompt and linking callback registration, ticking and cancellation through table fields. In Planetfall the useful link is from R7664 to the scan and R7B24.
+[The first IR export](https://github.com/anarkiwi/dezorkify/pull/85) supplies identities, dispatch candidates, control flow and effects. Further work includes following longer call chains, identifying vocabulary through parser reads, resolving scope at each prompt and planning around callback guards, cancellation and competing deadlines.
 
 Compare literal search builds on both [Stoneburner suites](stoneburner.md) with `--protect-work`. Test generation separately with no input commands. Check alternate writers, wrong actors, closed exits and different queue states. Measure candidate coverage and false predicted effects independently of replay success.

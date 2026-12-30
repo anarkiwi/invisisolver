@@ -1,5 +1,7 @@
 //! Ground a slice of the dezorkify ZIL sidecar against the original story.
 mod globals;
+mod timer;
+pub(super) use timer::Timer;
 #[cfg(test)]
 mod tests;
 
@@ -316,7 +318,9 @@ pub(super) fn load(text: &str, vm: &mut Vm, spec: &Spec) -> Result<Model> {
     };
     let mut rules = vec![];
     globals::rules(&ir, dispatcher, &mut rules);
+    let mut timers = vec![];
     if vm.game.version() == 3 {
+        timers = timer::discover(&code);
         code.exits(&mut rules);
         begin(vm, &[])?;
         for phase in spec.phases() {
@@ -328,13 +332,15 @@ pub(super) fn load(text: &str, vm: &mut Vm, spec: &Spec) -> Result<Model> {
         }
     }
     eprintln!(
-        "ZIL IR {} rules from {} routines",
+        "ZIL IR {} rules from {} routines, {} countdown scans",
         rules.len(),
-        code.bodies.len()
+        code.bodies.len(),
+        timers.len()
     );
     Ok(Model {
         story_sha256,
         rules,
+        timers,
     })
 }
 
