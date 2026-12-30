@@ -249,3 +249,23 @@ fn deadline_precedes_shared_work_and_met_alternatives_are_left_alone() -> Result
     assert_eq!(planned["inputs"], json!(["blue"]));
     Ok(())
 }
+
+#[test]
+#[ignore = "requires fixtures"]
+fn prior_state_is_a_live_target_even_without_an_ordering_edge() -> Result<()> {
+    let (story, model, oracle) = case(
+        "timed",
+        json!([
+            {"command":"red","requires":[],"effects":["global:3=1"]},
+            {"command":"blue","requires":[],"effects":["global:4=1"]}
+        ]),
+        json!({"milestones":[{"id":"blue","before":"global:3=1","reach":"global:4=1"}],
+        "require":"blue","win":"global:4=1"}),
+    )?;
+    for mode in [Mode::Scaffold, Mode::Execute, Mode::Causal] {
+        let planned = solve(&story, &model, &oracle.to_string(), 2, 1, 2, mode)?;
+        assert_eq!(planned["inputs"], json!(["red", "blue"]));
+        assert_eq!(planned["passed"], true);
+    }
+    Ok(())
+}

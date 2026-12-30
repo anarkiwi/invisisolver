@@ -1,4 +1,5 @@
 //! Independent evaluation of partial-order hand solutions on fresh VM runs.
+mod budget;
 mod compare;
 mod machine;
 mod predicate;
@@ -11,6 +12,7 @@ use crate::{
     vm::{Game, Vm},
 };
 use anyhow::{Context, Result, bail, ensure};
+use budget::{Budget, Clock};
 use predicate::Predicate;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -24,20 +26,25 @@ use std::{
 #[serde(untagged, deny_unknown_fields)]
 enum Gate {
     Id(String),
+    Earlier { earlier: String },
     All(Vec<Gate>),
     Any { any: Vec<Gate> },
 }
 
 impl Gate {
-    fn references<'a>(&'a self, ids: &mut BTreeSet<&'a str>) -> Result<()> {
+    fn references<'a>(&'a self, ids: &mut BTreeSet<&'a str>, allow_earlier: bool) -> Result<()> {
         match self {
             Self::Id(id) => {
+                ids.insert(id);
+            }
+            Self::Earlier { earlier: id } => {
+                ensure!(allow_earlier, "earlier needs version 2 milestone.after");
                 ids.insert(id);
             }
             Self::All(parts) | Self::Any { any: parts } => {
                 ensure!(!parts.is_empty(), "empty dependency group");
                 for part in parts {
-                    part.references(ids)?;
+                    part.references(ids, allow_earlier)?;
                 }
             }
         }
@@ -45,11 +52,26 @@ impl Gate {
     }
 
     fn met(&self, times: &BTreeMap<&str, usize>, before: usize) -> bool {
+        self.satisfied(times, before, true)
+    }
+
+    fn satisfied(&self, times: &BTreeMap<&str, usize>, at: usize, strict: bool) -> bool {
         match self {
-            Self::Id(id) => times.get(id.as_str()).is_some_and(|&t| t < before),
-            Self::All(parts) => parts.iter().all(|p| p.met(times, before)),
-            Self::Any { any } => any.iter().any(|p| p.met(times, before)),
+            Self::Id(id) => times
+                .get(id.as_str())
+                .is_some_and(|&t| t < at || (!strict && t == at)),
+            Self::Earlier { earlier } => times.get(earlier.as_str()).is_some_and(|&t| t < at),
+            Self::All(parts) => parts.iter().all(|p| p.satisfied(times, at, strict)),
+            Self::Any { any } => any.iter().any(|p| p.satisfied(times, at, strict)),
         }
+    }
+}
+
+impl Milestone {
+    fn eligible(&self, times: &BTreeMap<&str, usize>, at: usize) -> bool {
+        self.after
+            .as_ref()
+            .is_none_or(|gate| gate.satisfied(times, at, self.strict))
     }
 }
 
@@ -64,6 +86,7 @@ struct Milestone {
     #[serde(default)]
     rising: bool,
     reach: Expr,
+    before: Option<Expr>,
     execution: Option<machine::Spec>,
 }
 
@@ -73,7 +96,8 @@ struct Rule {
     id: String,
     when: Expr,
     ensure: Expr,
-    within: usize,
+    within: Option<usize>,
+    budget: Option<Budget>,
     #[serde(rename = "while")]
     keep: Option<Expr>,
 }
@@ -105,15 +129,28 @@ impl Model {
                 m.execution.is_none() || self.version == 2,
                 "execution needs version 2"
             );
+            ensure!(
+                m.before.is_none() || self.version == 2,
+                "before needs version 2"
+            );
             ensure!(!m.strict || m.after.is_some(), "strict needs prerequisites");
         }
         let mut ids = BTreeSet::new();
-        self.require.references(&mut ids)?;
+        self.require.references(&mut ids, false)?;
         for id in ids {
             ensure!(names.contains_key(id), "unknown required milestone {id}");
         }
         let mut rules = BTreeSet::new();
         for r in &self.rules {
+            ensure!(
+                r.within.is_some() || r.budget.is_some(),
+                "rule {} needs within or budget",
+                r.id
+            );
+            if let Some(b) = r.budget {
+                ensure!(self.version == 2, "budget needs version 2");
+                b.validate()?;
+            }
             ensure!(
                 !r.id.trim().is_empty()
                     && rules.insert(&r.id)
@@ -128,7 +165,7 @@ impl Model {
         for (i, m) in self.milestones.iter().enumerate() {
             let mut deps = BTreeSet::new();
             if let Some(after) = &m.after {
-                after.references(&mut deps)?;
+                after.references(&mut deps, self.version == 2)?;
             }
             if let Some(strategy) = &m.strategy_after {
                 ensure!(
@@ -206,23 +243,32 @@ struct Obligation<'a> {
     ensure: Predicate,
     keep: Option<Predicate>,
     start: Option<usize>,
+    clock: Option<Clock>,
     count: usize,
 }
 
 impl Obligation<'_> {
     fn check(&mut self, view: &View, turn: usize) -> Option<Value> {
-        if self.when.holds(view) {
-            self.start.get_or_insert(turn);
+        if self.start.is_none() && self.when.holds(view) {
+            self.start = Some(turn);
+            self.clock = self.spec.budget.map(|b| b.start(view));
         }
         let start = self.start?;
+        if let Some(mut err) = self.clock.as_mut().and_then(|c| c.advance(view)) {
+            err["rule"] = json!(self.spec.id);
+            err["triggered"] = json!(start);
+            err["at"] = json!(turn);
+            return Some(err);
+        }
         if self.ensure.holds(view) {
+            self.clock = None;
             self.start = None;
             self.count += 1;
             return None;
         }
         let reason = if self.keep.as_ref().is_some_and(|p| !p.holds(view)) {
             "while"
-        } else if turn - start >= self.spec.within {
+        } else if self.spec.within.is_some_and(|k| turn - start >= k) {
             "deadline"
         } else {
             return None;
@@ -238,6 +284,7 @@ struct Monitor<'a> {
     win: Predicate,
     never: Option<Predicate>,
     tests: Vec<Predicate>,
+    before: Vec<Option<Predicate>>,
     machines: BTreeMap<usize, machine::Machine<'a>>,
 }
 
@@ -246,6 +293,8 @@ struct History<'a> {
     achieved: BTreeSet<(usize, usize)>,
     cursors: BTreeMap<usize, Option<machine::Cursor>>,
     previous: Vec<bool>,
+    prepared: Vec<bool>,
+    unprepared: BTreeMap<&'a str, usize>,
     first: BTreeMap<&'a str, usize>,
     early: BTreeMap<&'a str, usize>,
     times: BTreeMap<&'a str, usize>,
@@ -276,6 +325,17 @@ impl<'a> Monitor<'a> {
             .iter()
             .map(|m| compile(&m.reach).with_context(|| format!("milestone {}", m.id)))
             .collect::<Result<Vec<_>>>()?;
+        let before = model
+            .milestones
+            .iter()
+            .map(|m| {
+                m.before
+                    .as_ref()
+                    .map(&mut compile)
+                    .transpose()
+                    .with_context(|| format!("before {}", m.id))
+            })
+            .collect::<Result<Vec<_>>>()?;
         let rules = model
             .rules
             .iter()
@@ -286,6 +346,7 @@ impl<'a> Monitor<'a> {
                     ensure: compile(&r.ensure)?,
                     keep: r.keep.as_ref().map(&mut compile).transpose()?,
                     start: None,
+                    clock: None,
                     count: 0,
                 })
             })
@@ -305,6 +366,8 @@ impl<'a> Monitor<'a> {
             achieved: BTreeSet::new(),
             cursors: machines.keys().map(|&i| (i, None)).collect(),
             previous: vec![false; tests.len()],
+            prepared: before.iter().map(Option::is_none).collect(),
+            unprepared: BTreeMap::new(),
             first: BTreeMap::new(),
             early: BTreeMap::new(),
             times: BTreeMap::new(),
@@ -319,6 +382,7 @@ impl<'a> Monitor<'a> {
                 win,
                 never,
                 tests,
+                before,
                 machines,
             },
             history,
@@ -337,6 +401,8 @@ impl<'a> Monitor<'a> {
             achieved,
             rules,
             previous,
+            prepared,
+            unprepared,
             times,
             first,
             early,
@@ -356,6 +422,8 @@ impl<'a> Monitor<'a> {
             if times.contains_key(m.id.as_str()) {
                 continue;
             }
+            let was_prepared = prepared[i];
+            prepared[i] = self.before[i].as_ref().is_none_or(|p| p.holds(view));
             let holds = self.tests[i].holds(view);
             let reached = holds && (!m.rising || !previous[i]);
             previous[i] = holds;
@@ -364,10 +432,10 @@ impl<'a> Monitor<'a> {
                 if model.version == 2 && !m.rising && *observed < n {
                     continue;
                 }
-                if m.after
-                    .as_ref()
-                    .is_none_or(|g| g.met(times, n + usize::from(!m.strict)))
-                {
+                if !was_prepared {
+                    unprepared.entry(m.id.as_str()).or_insert(n);
+                }
+                if was_prepared && m.eligible(times, n) {
                     times.insert(m.id.as_str(), n);
                 } else {
                     early.entry(m.id.as_str()).or_insert(n);
@@ -376,6 +444,12 @@ impl<'a> Monitor<'a> {
         }
         for (&i, machine) in &self.machines {
             let step = &model.milestones[i];
+            if let Some(Some(at)) = cursors.get_mut(&i)
+                && let Some(mut error) = at.check_budget(view, n)
+            {
+                error["milestone"] = json!(step.id);
+                failure.get_or_insert(error);
+            }
             if let Some(Some(at)) = cursors.get(&i)
                 && machine.states[at.state]
                     .target
@@ -388,10 +462,7 @@ impl<'a> Monitor<'a> {
                 || !step.rising && early.contains_key(step.id.as_str())
             {
                 cursors.remove(&i);
-            } else if step
-                .after
-                .as_ref()
-                .is_none_or(|g| g.met(times, n + usize::from(!step.strict)))
+            } else if step.eligible(times, n)
                 && let Some(error) = machine.advance(
                     &step.id,
                     cursors.get_mut(&i).unwrap(),
@@ -443,6 +514,8 @@ fn judge(story: &[u8], model: &Model, run: Run) -> Result<Value> {
     }
     let History {
         rules,
+        unprepared,
+        prepared,
         times,
         first,
         early,
@@ -458,11 +531,12 @@ fn judge(story: &[u8], model: &Model, run: Run) -> Result<Value> {
             pending.insert(&r.spec.id, start);
         }
     }
+    let mut needs_preparation = vec![];
     let mut missed = vec![];
     let mut deviations = vec![];
     let mut ready = vec![];
     let mut blocked = vec![];
-    for m in &model.milestones {
+    for (i, m) in model.milestones.iter().enumerate() {
         if let Some(at) = first.get(m.id.as_str()) {
             for parent in m.strategy_after.iter().flatten() {
                 if first.get(parent.as_str()).is_none_or(|t| t > at) {
@@ -477,8 +551,11 @@ fn judge(story: &[u8], model: &Model, run: Run) -> Result<Value> {
         if times.contains_key(m.id.as_str()) {
             continue;
         }
-        if m.after.as_ref().is_none_or(|g| g.met(&times, total + 1)) {
+        if m.eligible(&times, total + 1) {
             ready.push(&m.id);
+            if !prepared[i] {
+                needs_preparation.push(&m.id);
+            }
         } else {
             blocked.push(&m.id);
         }
@@ -487,6 +564,7 @@ fn judge(story: &[u8], model: &Model, run: Run) -> Result<Value> {
         "passed":won && required && failure.is_none() && pending.is_empty(),
         "seed":run.seed,"inputs":total,"win":won,"required":required,"met_at":times,
         "execution":execution,"first_at":first,"missed":missed,"strategy_deviations":deviations,
+        "unprepared_at":unprepared,"needs_preparation":needs_preparation,
         "early_at":early,"ready":ready,"blocked":blocked,"violation":failure,"pending":pending,"responses":responses
     }))
 }
@@ -637,6 +715,81 @@ mod tests {
             model["milestones"][0]["strategy_after"] = bad;
             assert!(play(&story, model.clone(), json!([])).is_err());
         }
+        Ok(())
+    }
+
+    #[test]
+    fn mixed_boundaries_are_local_to_each_alternative() -> Result<()> {
+        let mut step: Milestone = serde_json::from_value(json!({
+            "id":"end","reach":"ended",
+            "after":[{"earlier":"start"},{"any":[{"earlier":"key"},"bypass"]}]
+        }))?;
+        let mut times = BTreeMap::from([("start", 0), ("key", 1)]);
+        assert!(!step.eligible(&times, 1));
+        assert!(step.eligible(&times, 2));
+        times.insert("bypass", 1);
+        assert!(step.eligible(&times, 1));
+        step.strict = true;
+        assert!(!step.eligible(&times, 1));
+        assert!(step.eligible(&times, 2));
+        step.strict = false;
+        times.insert("bypass", 0);
+        assert!(!step.eligible(&times, 0));
+        assert!(step.eligible(&times, 1));
+        assert_eq!(
+            compare::mandatory(step.after.as_ref().unwrap(), &BTreeMap::new()),
+            BTreeSet::from(["start"])
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn earlier_requires_a_valid_version_two_predecessor() -> Result<()> {
+        let base = json!({"version":2,"story_sha256":"","milestones":[
+            {"id":"b","reach":"ended","after":{"any":[{"earlier":"a"}]}},
+            {"id":"a","reach":"ended"}],"require":"b","win":"ended"});
+        assert_eq!(
+            serde_json::from_value::<Model>(base.clone())?.order()?,
+            [1, 0]
+        );
+        for (path, bad) in [
+            ("/version", json!(1)),
+            ("/require", json!({"any":["b",[{"earlier":"a"}]]})),
+            ("/milestones/0/after/any/0/earlier", json!("missing")),
+            ("/milestones/0/after/any/0/earlier", json!("b")),
+        ] {
+            let mut model = base.clone();
+            *model.pointer_mut(path).unwrap() = bad;
+            assert!(
+                serde_json::from_value::<Model>(model)?.order().is_err(),
+                "{path}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires tests/fixtures.sh"]
+    fn earlier_controls_first_occurrence_and_machine_entry() -> Result<()> {
+        let story = fs::read("target/timed.z3")?;
+        let model = json!({"version":2,"milestones":[
+            {"id":"both","reach":{"all":["global:3=1","global:4=1"]},
+             "after":[{"earlier":"red"},"blue"]},
+            {"id":"tick","reach":"global:5=1","after":{"earlier":"red"},
+             "execution":{"initial":"watch","states":[{"id":"watch"}]}},
+            {"id":"red","reach":"global:3=1"},{"id":"blue","reach":"global:4=1"}],
+            "require":"both","win":"global:4=1"});
+        let partial = play(&story, model.clone(), json!(["red"]))?;
+        assert_eq!(partial["ready"], json!(["tick", "blue"]));
+        assert_eq!(partial["blocked"], json!(["both"]));
+        assert!(partial["execution"]["tick"].is_null());
+        let valid = play(&story, model.clone(), json!(["red", "blue"]))?;
+        assert_eq!(valid["passed"], true);
+        assert_eq!(valid["execution"]["tick"][0]["at"], 2);
+        let early = play(&story, model, json!(["blue", "red", "wait"]))?;
+        assert_eq!(early["passed"], false);
+        assert_eq!(early["missed"], json!(["both"]));
+        assert_eq!(early["early_at"]["both"], 2);
         Ok(())
     }
 

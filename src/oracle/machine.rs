@@ -1,5 +1,5 @@
 //! Local strategy state beneath a milestone. Only the milestone can record success.
-use super::{Expr, Predicate, View};
+use super::{Budget, Clock, Expr, Predicate, View};
 use crate::goal::{Leaf, Test};
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
@@ -24,6 +24,7 @@ struct State {
     target: Option<Expr>,
     via: Option<String>,
     within: Option<usize>,
+    budget: Option<Budget>,
     #[serde(rename = "while")]
     keep: Option<Expr>,
     #[serde(default)]
@@ -48,6 +49,7 @@ pub(super) struct Step<'a> {
     pub(super) target: Option<Predicate>,
     pub(super) via: Option<Leaf>,
     pub(super) within: Option<usize>,
+    budget: Option<Budget>,
     pub(super) keep: Option<Predicate>,
     edges: Vec<(Predicate, usize)>,
 }
@@ -64,6 +66,9 @@ impl Spec {
                 "invalid or duplicate state {:?}",
                 s.id
             );
+            if let Some(b) = s.budget {
+                b.validate()?;
+            }
             ensure!(s.within != Some(0), "empty deadline in {}", s.id);
         }
         let lookup = |id: &String| {
@@ -98,6 +103,7 @@ impl Spec {
                     target: s.target.as_ref().map(&mut *parse).transpose()?,
                     keep: s.keep.as_ref().map(&mut *parse).transpose()?,
                     within: s.within,
+                    budget: s.budget,
                     edges: s
                         .transitions
                         .iter()
@@ -128,6 +134,16 @@ impl Spec {
 pub(super) struct Cursor {
     pub(super) state: usize,
     pub(super) entered: usize,
+    pub(super) clock: Option<Clock>,
+}
+
+impl Cursor {
+    pub(super) fn check_budget(&mut self, view: &View, n: usize) -> Option<Value> {
+        let mut error = self.clock.as_mut()?.advance(view)?;
+        error["entered"] = json!(self.entered);
+        error["at"] = json!(n);
+        Some(error)
+    }
 }
 
 pub(super) type Log<'a> = BTreeMap<&'a str, Vec<Value>>;
@@ -140,7 +156,7 @@ impl<'a> Machine<'a> {
         }
         self.states
             .iter()
-            .any(|s| s.within.is_some() || s.keep.is_some())
+            .any(|s| s.within.is_some() || s.budget.is_some() || s.keep.is_some())
     }
 
     pub(super) fn advance(
@@ -158,7 +174,11 @@ impl<'a> Machine<'a> {
                     .or_default()
                     .push(json!({"state":self.states[state].id,"at":n}));
             }
-            Cursor { state, entered: n }
+            Cursor {
+                state,
+                entered: n,
+                clock: self.states[state].budget.map(|b| b.start(view)),
+            }
         };
         if cursor.is_none() && self.when.as_ref().is_some_and(|p| !p.holds(view)) {
             return None;

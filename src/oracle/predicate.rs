@@ -1,6 +1,6 @@
 //! Oracle observations at a command boundary.
 use crate::{
-    goal::{Expr, Test, View, global},
+    goal::{Compare, Expr, Test, View, global},
     objects,
     vm::Vm,
 };
@@ -11,6 +11,7 @@ use std::collections::BTreeSet;
 pub(super) enum Predicate {
     Goal(Test),
     Within(u16, u16),
+    Contents(u16, Compare, i16),
     Status(String),
     Key,
     EqualGlobals(u8, u8),
@@ -43,6 +44,17 @@ impl Predicate {
         if let Some(text) = spec.strip_prefix("status=") {
             ensure!(!text.is_empty(), "empty status predicate");
             return Ok(Self::Status(text.into()));
+        }
+        if let Some(field) = spec.strip_prefix("contents:") {
+            let (name, rest) = field.split_at(
+                field
+                    .find(['=', '!', '<', '>'])
+                    .context("expected contents:OBJECT=COUNT")?,
+            );
+            let (op, n) = Compare::parse(rest).context("invalid contents comparison")?;
+            let n = n.trim().parse::<i16>()?;
+            ensure!(n >= 0, "negative contents count");
+            return Ok(Self::Contents(objects::resolve(name, vm)?, op, n));
         }
         if let Some(names) = spec.strip_prefix("within=") {
             let (object, holder) = names
@@ -98,6 +110,12 @@ impl Predicate {
         let mem = view.vm.memory();
         match self {
             Self::Goal(test) => test.holds(view),
+            Self::Contents(holder, op, n) => {
+                let count = (1..=view.vm.game.objects())
+                    .filter(|&id| objects::parent(mem, id) == *holder)
+                    .count();
+                op.holds(count as i16, *n)
+            }
             Self::Within(object, holder) => {
                 let mut id = *object;
                 let limit = view.vm.game.objects();

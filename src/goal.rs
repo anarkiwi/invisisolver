@@ -68,6 +68,19 @@ pub(crate) enum Compare {
 }
 
 impl Compare {
+    pub(crate) fn parse(rest: &str) -> Option<(Self, &str)> {
+        [
+            ("!=", Compare::Ne),
+            ("<=", Compare::Le),
+            (">=", Compare::Ge),
+            ("<", Compare::Lt),
+            (">", Compare::Gt),
+            ("=", Compare::Eq),
+        ]
+        .into_iter()
+        .find_map(|(text, op)| Some((op, rest.strip_prefix(text)?)))
+    }
+
     pub(crate) fn holds(self, a: i16, b: i16) -> bool {
         match self {
             Self::Eq => a == b,
@@ -202,17 +215,8 @@ impl Test {
                 || name.starts_with("property:"))
         {
             let rest = &spec[at..];
-            let (op, value) = [
-                ("!=", Compare::Ne),
-                ("<=", Compare::Le),
-                (">=", Compare::Ge),
-                ("<", Compare::Lt),
-                (">", Compare::Gt),
-                ("=", Compare::Eq),
-            ]
-            .into_iter()
-            .find_map(|(text, op)| Some((op, rest.strip_prefix(text)?)))
-            .with_context(|| format!("expected a comparison in {spec:?}"))?;
+            let (op, value) = Compare::parse(rest)
+                .with_context(|| format!("expected a comparison in {spec:?}"))?;
             if let Some(field) = name.strip_prefix("property:") {
                 let (object, number) = field
                     .rsplit_once(':')

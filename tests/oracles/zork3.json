@@ -4,7 +4,7 @@
   "win": "pc=bac1",
   "rules": [
     {"id": "leave-lake", "when": {"any": ["room=On the Lake", "room=Underwater"]},
-     "ensure": {"not": {"any": ["room=On the Lake", "room=Underwater"]}}, "within": 7}
+     "ensure": {"not": {"any": ["room=On the Lake", "room=Underwater"]}}, "budget": {"global": 18, "limit": 7}}
   ],
   "milestones": [
     {"id": "key", "reach": {"all": ["within=strange key:#202", "turns<=70"]}},
