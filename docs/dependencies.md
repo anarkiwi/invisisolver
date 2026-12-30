@@ -34,7 +34,7 @@ V3 recovery also uses the opening state at seed 1. It binds actors and objects a
 
 For a move with nonliteral operands the extractor follows reaching constants, equality guards and forwarded local arguments back through calls with one target. Each candidate records the write site and a `calls` array of caller routine and call PC pairs in execution order. In V3 a room handler can also supply the current room. The extractor keeps guards from the calls and the write. Detaching an object establishes its absence from every container. Moving it to another direct parent may still leave it inside the original container.
 
-`unresolved_writes` counts the original nonliteral sites even if some bindings succeed. An operand with several origins can have a different guard on each incoming path. The merged guards can omit those conditions. The extractor skips pairs of ambiguous operands and follows only one witness per repeated call edge and binding.
+`unresolved_writes` counts the original nonliteral sites even if some bindings succeed. Where available, `origin_paths` keeps the moved object, destination and guards together on each incoming path. Without that evidence the extractor skips pairs of ambiguous operands and follows only one witness per repeated call edge and binding.
 
 ### Contributions to a total
 

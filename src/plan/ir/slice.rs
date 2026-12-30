@@ -5,6 +5,7 @@ use super::{
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+mod contexts;
 #[cfg(test)]
 mod tests;
 
@@ -140,7 +141,10 @@ impl Path {
             if v >= 16 {
                 Some(Variable(v))
             } else {
-                term(edge.site, v as usize)
+                edge.context_site["operands"][v as usize]
+                    .as_u64()
+                    .map(Constant)
+                    .or_else(|| term(edge.site, v as usize))
             }
         };
         for &(source, bit, when) in &self.flags {
@@ -187,12 +191,14 @@ impl Path {
 
 struct Edge<'a> {
     caller: u64,
+    context_site: &'a Value,
     site: &'a Value,
     receiver: Option<(Term, u64)>,
 }
 type Write<'a> = (u64, &'a Value, Term);
 #[derive(Default)]
 struct Index<'a> {
+    frames: HashMap<u64, contexts::Frame<'a>>,
     handlers: HashMap<u64, Vec<&'a Value>>,
     actions: HashMap<u64, Vec<&'a Value>>,
     nouns: HashMap<u64, String>,
@@ -204,109 +210,48 @@ struct Index<'a> {
 }
 
 impl<'a> Index<'a> {
-    fn new(code: &Code<'a>, vm: &Vm) -> Self {
-        let mut index = Self::default();
-        for row in rows(&code.ir["syntax"]["alternatives"]) {
-            if let Some(id) = row["handler"]["address"].as_u64() {
-                index.handlers.entry(id).or_default().push(row);
-            }
-            if let Some(action) = row["action"].as_u64() {
-                index.actions.entry(action).or_default().push(row);
+    fn record(&mut self, code: &Code, vm: &Vm, r: u64, ins: &Value, site: &'a Value) {
+        let operand = |i: usize| {
+            site["operands"][i]
+                .as_u64()
+                .map(Constant)
+                .or_else(|| term(ins, i))
+        };
+        if let (Some(source), Some(Constant(n))) = (operand(0), operand(1)) {
+            match ins["op"].as_str() {
+                Some("insert_obj") => self.transfers.entry(n).or_default().push((r, site, source)),
+                Some(op @ ("set_attr" | "clear_attr")) => {
+                    self.flags
+                        .entry((n, op == "set_attr"))
+                        .or_default()
+                        .push((r, site, source));
+                }
+                _ => {}
             }
         }
-        let mut properties = HashMap::<u64, Vec<_>>::new();
-        for o in rows(&code.ir["objects"]) {
-            let Some(id) = o["id"].as_u64() else { continue };
-            if let Some(noun) = handlers::phrase(code.ir, id) {
-                index.nouns.insert(id, noun);
-            }
-            for f in rows(&o["fields"]) {
-                let (Some(p), Some(r)) = (f["property"].as_u64(), f["candidate_routine"].as_u64())
-                else {
-                    continue;
-                };
-                properties.entry(p).or_default().push((r, id));
-                for s in rows(&code.dispatcher["stages"])
-                    .iter()
-                    .flat_map(|s| rows(&s["sources"]))
-                {
-                    if s["property"] == p
-                        && let Some(k @ ("direct" | "indirect")) = s["phase"].as_str()
-                        && let Some(v) = role(code.dispatcher, k)
-                    {
-                        index.receivers.entry(r).or_default().push((v, id));
-                    }
+        for e in rows(&ins["effects"]) {
+            let keys: &[&str] = match e["kind"].as_str() {
+                Some("variable") => &["variable", "value"],
+                Some("property") if !e["value"].is_null() => &["object", "property", "value"],
+                _ => continue,
+            };
+            let mut resolved = e.clone();
+            for (i, &key) in keys.iter().enumerate() {
+                if let Some(Constant(n)) = operand(i) {
+                    resolved[key] = serde_json::json!({"large":n});
                 }
+            }
+            let effect = if e["kind"] == "variable" {
+                globals::store(&resolved, code.dispatcher)
+            } else {
+                facts::effect(&resolved)
+            };
+            if let Some(s) = effect
+                && let Ok(goal::Test::Leaf(l, _)) = goal::Test::atom(&s, vm.game.story(), vm)
+            {
+                self.writes.entry(l).or_default().push((r, site));
             }
         }
-        for (&r, &body) in &code.bodies {
-            if code.dispatcher["routine"] == r {
-                continue;
-            }
-            for site in body {
-                for e in rows(&site["effects"]) {
-                    let effect = match e["kind"].as_str() {
-                        Some("attribute" | "property") => facts::effect(e),
-                        Some("variable") => globals::store(e, code.dispatcher),
-                        _ => None,
-                    };
-                    if let Some(s) = effect
-                        && let Ok(goal::Test::Leaf(l, _)) =
-                            goal::Test::atom(&s, vm.game.story(), vm)
-                    {
-                        index.writes.entry(l).or_default().push((r, site));
-                    }
-                }
-                if let (Some(source), Some(n)) = (term(site, 0), literal(&site["operands"][1])) {
-                    match site["op"].as_str() {
-                        Some("insert_obj") => index
-                            .transfers
-                            .entry(n)
-                            .or_default()
-                            .push((r, site, source)),
-                        Some(op @ ("set_attr" | "clear_attr"))
-                            if matches!(source, Variable(1..=15)) =>
-                        {
-                            index
-                                .flags
-                                .entry((n, op == "set_attr"))
-                                .or_default()
-                                .push((r, site, source))
-                        }
-                        _ => {}
-                    }
-                }
-                if site["op"] != "call" || site["call"]["callback"] == true {
-                    continue;
-                }
-                let mut add = |id, receiver| {
-                    index.callers.entry(id).or_default().push(Edge {
-                        caller: r,
-                        site,
-                        receiver,
-                    })
-                };
-                if let [src] = rows(&site["origins"][0])
-                    && let Some(pc) = src["result"].as_u64()
-                    && let Some(read) = body.iter().find(|s| s["pc"] == pc && s["op"] == "get_prop")
-                    && let (Some(p), Some(source)) = (literal(&read["operands"][1]), term(read, 0))
-                {
-                    for &(id, obj) in properties.get(&p).into_iter().flatten() {
-                        if !matches!(source, Constant(n) if n != obj)
-                            && (rows(&site["call"]["targets"]).is_empty()
-                                || rows(&site["call"]["targets"]).iter().any(|v| *v == id))
-                        {
-                            add(id, Some((source, obj)));
-                        }
-                    }
-                } else if let [id] = rows(&site["call"]["targets"])
-                    && let Some(id) = id.as_u64()
-                {
-                    add(id, None);
-                }
-            }
-        }
-        index
     }
 }
 
@@ -409,6 +354,13 @@ fn ground(
         args = candidates;
     }
     'binding: for (mut state, words) in args {
+        for (&v, &n) in &state.bound {
+            if v >= 16 && ![action, actor, direct].contains(&v) && Some(v) != indirect {
+                state
+                    .requires
+                    .insert(format!("global:{}={}", v - 16, n as i16));
+            }
+        }
         for &(source, bit, when) in &state.flags {
             let id = match source {
                 Constant(id) => id,
@@ -449,7 +401,7 @@ impl<'a> Index<'a> {
             for &(r, site, source) in sites {
                 let mut path = Path::default();
                 if path.bind(source, item.into()) {
-                    pending.push((r, site, path));
+                    pending.push((r, site, path, Vec::new()));
                 }
             }
         };
@@ -471,12 +423,16 @@ impl<'a> Index<'a> {
             _ => return,
         };
         for &(r, site) in self.writes.get(fact).into_iter().flatten() {
-            pending.push((r, site, Path::default()));
+            pending.push((r, site, Path::default(), Vec::new()));
         }
         let mut seen = BTreeSet::new();
 
-        while let Some((r, site, mut path)) = pending.pop() {
-            if !path.conditions(code, code.bodies[&r], site) || !seen.insert((r, path.clone())) {
+        while let Some((r, site, mut path, mut chain)) = pending.pop() {
+            let frame = &self.frames[&r];
+            if !path.conditions(code, frame.body, site)
+                || !frame.specialize(&mut path)
+                || !seen.insert((r, path.clone()))
+            {
                 continue;
             }
             for row in self.handlers.get(&r).into_iter().flatten() {
@@ -487,6 +443,9 @@ impl<'a> Index<'a> {
             {
                 for &(v, n) in self.receivers.get(&r).into_iter().flatten() {
                     let mut branch = path.clone();
+                    if v == 16 || role(code.dispatcher, "room") == Some(v) {
+                        branch.requires.insert(format!("global:{}={n}", v - 16));
+                    }
                     if branch.bind(Variable(v), n) && branch.compatible() {
                         for row in verbs.iter().filter_map(|v| self.actions.get(v)).flatten() {
                             ground(&self.nouns, code, vm, &branch, row, &effect, out);
@@ -494,17 +453,29 @@ impl<'a> Index<'a> {
                     }
                 }
             }
+            chain.push(r);
             for edge in self.callers.get(&r).into_iter().flatten() {
-                if let Some(caller) = path.caller(edge) {
-                    pending.push((edge.caller, edge.site, caller));
+                if !chain.contains(&edge.caller)
+                    && let Some(caller) = path.caller(edge)
+                {
+                    pending.push((edge.caller, edge.context_site, caller, chain.clone()));
                 }
             }
         }
     }
 }
 
-pub(super) fn regress(code: &Code, vm: &Vm, goals: &BTreeSet<Leaf>, out: &mut Vec<Rule>) {
-    let index = Index::new(code, vm);
+pub(super) fn regress(
+    code: &Code,
+    vm: &Vm,
+    goals: &BTreeSet<Leaf>,
+    blocked: &BTreeSet<u64>,
+    out: &mut Vec<Rule>,
+) {
+    let Some(paths) = code.ir.get("effect_paths") else {
+        return;
+    };
+    let index = Index::new(code, vm, paths, blocked);
     let mut pending = goals.clone();
     let mut seen = BTreeSet::new();
     let mut derived = Vec::new();

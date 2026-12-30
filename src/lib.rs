@@ -19,6 +19,7 @@ const USAGE: &str = "usage: invisisolver STORY GOAL DEPTH [SEED [--world|--world
        invisisolver STORY --oracle MODEL RUN
        invisisolver STORY --audit IR COMMANDS SEED [PROBES] [--watch=HEX,...]
        invisisolver STORY --scaffold MODEL ORACLE DEPTH SEED BUDGET
+       invisisolver STORY --execute MODEL ORACLE DEPTH SEED BUDGET
        invisisolver STORY --plan MODEL GOAL DEPTH SEED BUDGET
        invisisolver STORY --play SCRIPT [--seeds=A-B] [--trace] [--shuffle] [--order]
        invisisolver STORY --check GOALS COMMANDS
@@ -147,7 +148,9 @@ pub fn cli() -> Result<()> {
         [file, flag, ir, commands, seed, rest @ ..] if flag == "--audit" => {
             audit::run(file, ir, commands, seed, rest)
         }
-        [file, flag, model, oracle, depth, seed, budget] if flag == "--scaffold" => {
+        [file, flag, model, oracle, depth, seed, budget]
+            if flag == "--scaffold" || flag == "--execute" =>
+        {
             let report = oracle::scaffold::solve(
                 &fs::read(file)?,
                 &fs::read_to_string(model)?,
@@ -155,11 +158,12 @@ pub fn cli() -> Result<()> {
                 depth.parse()?,
                 seed.parse()?,
                 budget.parse()?,
+                flag == "--execute",
             )?;
             println!("{report}");
             ensure!(
                 report["passed"] == true,
-                "scaffold did not reach a verified win"
+                "{flag} did not reach a verified win"
             );
             Ok(())
         }

@@ -7,10 +7,49 @@
     {"id": "enter-house", "reach": {"all": ["room=Kitchen", "set=kitchen window,11"]}},
     {"id": "open-case", "reach": "set=trophy case,11"},
     {"id": "equip", "reach": {"all": ["in=brass lantern:cretin", "in=sword:cretin", "set=trap door,11"]}, "after": ["enter-house"]},
-    {"id": "defeat-troll", "reach": {"not": "in=troll:The Troll Room"}, "strategy_after": ["equip"]},
+    {"id": "defeat-troll", "reach": {"not": "in=troll:The Troll Room"}, "strategy_after": ["equip"],
+     "execution": {"initial": "arm", "states": [
+       {"id": "arm", "target": "in=sword:cretin", "transitions": [
+         {"when": "in=sword:cretin", "to": "fight"}]},
+       {"id": "fight", "via": "in=sword:cretin", "transitions": [
+         {"when": {"not": "in=sword:cretin"}, "to": "arm"}]}
+     ]}},
     {"id": "clear-cyclops", "reach": {"not": "in=cyclops:Cyclops Room"}, "strategy_after": ["defeat-troll"]},
-    {"id": "defeat-thief", "reach": "out=thief", "strategy_after": ["clear-cyclops"]},
-    {"id": "open-egg", "reach": "set=jewel-encrusted egg,11", "strategy_after": ["defeat-thief"]},
+    {"id": "defeat-thief", "reach": "out=thief", "strategy_after": ["clear-cyclops"],
+     "execution": {"initial": "arm", "states": [
+       {"id": "arm", "target": "in=nasty knife:cretin", "transitions": [
+         {"when": {"all": ["in=nasty knife:cretin", "here=thief", "clear=thief,7", "in=jewel-encrusted egg:cretin", "clear=jewel-encrusted egg,11"]}, "to": "distract"},
+         {"when": {"all": ["in=nasty knife:cretin", "here=thief", "clear=thief,7"]}, "to": "fight"},
+         {"when": "in=nasty knife:cretin", "to": "approach"}]},
+       {"id": "approach", "target": "room=Treasure Room", "transitions": [
+         {"when": {"not": "in=nasty knife:cretin"}, "to": "arm"},
+         {"when": {"all": ["here=thief", "clear=thief,7", "in=jewel-encrusted egg:cretin", "clear=jewel-encrusted egg,11"]}, "to": "distract"},
+         {"when": {"all": ["here=thief", "clear=thief,7"]}, "to": "fight"},
+         {"when": {"all": ["room=Living Room", "property:cretin:7<0"]}, "to": "heal"}]},
+       {"id": "heal", "target": "property:cretin:7>=0", "transitions": [
+         {"when": {"not": "in=nasty knife:cretin"}, "to": "arm"},
+         {"when": {"all": ["here=thief", "clear=thief,7", "in=jewel-encrusted egg:cretin", "clear=jewel-encrusted egg,11"]}, "to": "distract"},
+         {"when": {"all": ["here=thief", "clear=thief,7"]}, "to": "fight"},
+         {"when": "property:cretin:7>=0", "to": "approach"}]},
+       {"id": "distract", "target": "in=jewel-encrusted egg:thief", "transitions": [
+         {"when": {"not": "in=nasty knife:cretin"}, "to": "arm"},
+         {"when": {"any": [{"not": "here=thief"}, "set=thief,7"]}, "to": "approach"},
+         {"when": {"not": "in=jewel-encrusted egg:cretin"}, "to": "fight"}]},
+       {"id": "fight", "via": "in=nasty knife:cretin", "transitions": [
+         {"when": {"not": "in=nasty knife:cretin"}, "to": "arm"},
+         {"when": {"any": [{"not": "here=thief"}, "set=thief,7"]}, "to": "approach"}]}
+     ]}},
+    {"id": "open-egg", "reach": "set=jewel-encrusted egg,11", "strategy_after": ["defeat-thief"],
+     "execution": {"initial": "collect", "states": [
+       {"id": "collect", "target": "in=jewel-encrusted egg:cretin", "transitions": [
+         {"when": "in=jewel-encrusted egg:thief", "to": "release"},
+         {"when": "in=jewel-encrusted egg:cretin", "to": "offer"}]},
+       {"id": "offer", "target": "in=jewel-encrusted egg:thief", "transitions": [
+         {"when": "in=jewel-encrusted egg:thief", "to": "release"},
+         {"when": {"not": "in=jewel-encrusted egg:cretin"}, "to": "collect"}]},
+       {"id": "release", "via": "in=nasty knife:cretin", "transitions": [
+         {"when": {"not": "in=jewel-encrusted egg:thief"}, "to": "collect"}]}
+     ]}},
     {"id": "free-canary", "reach": "in=golden clockwork canary:cretin", "after": ["open-egg"]},
     {"id": "summon-bauble", "reach": "in=beautiful brass bauble:Forest Path", "after": ["free-canary"]},
     {"id": "silence-echo", "reach": "clear=platinum bar,9", "strategy_after": ["defeat-thief"]},

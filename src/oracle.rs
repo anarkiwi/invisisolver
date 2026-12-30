@@ -1,5 +1,6 @@
 //! Independent evaluation of partial-order hand solutions on fresh VM runs.
 mod compare;
+mod machine;
 mod predicate;
 pub(crate) mod scaffold;
 pub(crate) use compare::compare;
@@ -63,6 +64,7 @@ struct Milestone {
     #[serde(default)]
     rising: bool,
     reach: Expr,
+    execution: Option<machine::Spec>,
 }
 
 #[derive(Deserialize)]
@@ -98,6 +100,10 @@ impl Model {
                 !m.id.trim().is_empty() && names.insert(m.id.as_str(), i).is_none(),
                 "invalid or duplicate milestone {:?}",
                 m.id
+            );
+            ensure!(
+                m.execution.is_none() || self.version == 2,
+                "execution needs version 2"
             );
             ensure!(!m.strict || m.after.is_some(), "strict needs prerequisites");
         }
@@ -232,10 +238,13 @@ struct Monitor<'a> {
     win: Predicate,
     never: Option<Predicate>,
     tests: Vec<Predicate>,
+    machines: BTreeMap<usize, machine::Machine<'a>>,
 }
 
 #[derive(Clone)]
 struct History<'a> {
+    achieved: BTreeSet<(usize, usize)>,
+    cursors: BTreeMap<usize, Option<machine::Cursor>>,
     previous: Vec<bool>,
     first: BTreeMap<&'a str, usize>,
     early: BTreeMap<&'a str, usize>,
@@ -282,7 +291,19 @@ impl<'a> Monitor<'a> {
             })
             .collect::<Result<Vec<_>>>()?;
 
+        let mut machines = BTreeMap::new();
+        for (i, m) in model.milestones.iter().enumerate() {
+            if let Some(spec) = &m.execution {
+                machines.insert(
+                    i,
+                    spec.compile(&mut compile)
+                        .with_context(|| format!("execution for {}", m.id))?,
+                );
+            }
+        }
         let history = History {
+            achieved: BTreeSet::new(),
+            cursors: machines.keys().map(|&i| (i, None)).collect(),
             previous: vec![false; tests.len()],
             first: BTreeMap::new(),
             early: BTreeMap::new(),
@@ -298,13 +319,22 @@ impl<'a> Monitor<'a> {
                 win,
                 never,
                 tests,
+                machines,
             },
             history,
         ))
     }
 
-    fn observe(&self, h: &mut History<'a>, view: &View, n: usize) {
+    fn observe(
+        &self,
+        h: &mut History<'a>,
+        view: &View,
+        n: usize,
+        mut log: Option<&mut machine::Log<'a>>,
+    ) {
         let History {
+            cursors,
+            achieved,
             rules,
             previous,
             times,
@@ -344,6 +374,35 @@ impl<'a> Monitor<'a> {
                 }
             }
         }
+        for (&i, machine) in &self.machines {
+            let step = &model.milestones[i];
+            if let Some(Some(at)) = cursors.get(&i)
+                && machine.states[at.state]
+                    .target
+                    .as_ref()
+                    .is_some_and(|t| t.holds(view))
+            {
+                achieved.insert((i, at.state));
+            }
+            if times.contains_key(step.id.as_str())
+                || !step.rising && early.contains_key(step.id.as_str())
+            {
+                cursors.remove(&i);
+            } else if step
+                .after
+                .as_ref()
+                .is_none_or(|g| g.met(times, n + usize::from(!step.strict)))
+                && let Some(error) = machine.advance(
+                    &step.id,
+                    cursors.get_mut(&i).unwrap(),
+                    view,
+                    n,
+                    log.as_deref_mut(),
+                )
+            {
+                failure.get_or_insert(error);
+            }
+        }
     }
 }
 fn judge(story: &[u8], model: &Model, run: Run) -> Result<Value> {
@@ -351,6 +410,7 @@ fn judge(story: &[u8], model: &Model, run: Run) -> Result<Value> {
 
     let mut vm = Vm::new(&game, run.seed);
     let (monitor, mut history) = Monitor::new(model, &vm)?;
+    let mut execution = machine::Log::new();
     let mut won = false;
     let total = run.inputs.len();
     let started = Instant::now();
@@ -370,7 +430,7 @@ fn judge(story: &[u8], model: &Model, run: Run) -> Result<Value> {
             visited: &turn.visited,
             ended: turn.ended,
         };
-        monitor.observe(&mut history, &view, n);
+        monitor.observe(&mut history, &view, n, Some(&mut execution));
         if n == total {
             won = monitor.win.holds(&view);
         }
@@ -426,7 +486,7 @@ fn judge(story: &[u8], model: &Model, run: Run) -> Result<Value> {
     Ok(json!({
         "passed":won && required && failure.is_none() && pending.is_empty(),
         "seed":run.seed,"inputs":total,"win":won,"required":required,"met_at":times,
-        "first_at":first,"missed":missed,"strategy_deviations":deviations,
+        "execution":execution,"first_at":first,"missed":missed,"strategy_deviations":deviations,
         "early_at":early,"ready":ready,"blocked":blocked,"violation":failure,"pending":pending,"responses":responses
     }))
 }

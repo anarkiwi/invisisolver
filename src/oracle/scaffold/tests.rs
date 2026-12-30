@@ -29,8 +29,9 @@ fn first_occurrences_follow_the_gate_with_a_shared_budget() -> Result<()> {
             {"id":"first","reach":"global:3=1"}
         ],"require":["ticks"],"win":"global:5=2"}),
     )?;
-    let run =
-        |spec: &Value, depth, budget| solve(&story, &model, &spec.to_string(), depth, 1, budget);
+    let run = |spec: &Value, depth, budget| {
+        solve(&story, &model, &spec.to_string(), depth, 1, budget, false)
+    };
     let result = run(&oracle, 4, 32)?;
     assert_eq!(result["passed"], true, "{result}");
     assert_eq!(result["inputs"], json!(["red", "blue", "wait", "wait"]));
@@ -64,7 +65,7 @@ fn accepts_a_live_alternative_and_rejects_fatal_success() -> Result<()> {
             {"id":"safe","reach":"global:3=2"}
         ],"require":{"any":["unsafe","safe"]},"win":"global:3!=0","never":"death"}),
     )?;
-    let run = |spec: &Value| solve(&story, &model, &spec.to_string(), 1, 1, 4);
+    let run = |spec: &Value| solve(&story, &model, &spec.to_string(), 1, 1, 4, false);
     let result = run(&oracle)?;
     assert_eq!(result["inputs"], json!(["safe"]), "{result}");
     assert_eq!(result["verdict"]["passed"], true);
@@ -87,7 +88,7 @@ fn misleading_writer_does_not_count_as_a_verified_milestone() -> Result<()> {
         json!({"milestones":[{"id":"timer","reach":"global:5=1"}],
             "require":["timer"],"win":"room=Signal Vault"}),
     )?;
-    let result = solve(&story, &model, &oracle.to_string(), 2, 1, 4)?;
+    let result = solve(&story, &model, &oracle.to_string(), 2, 1, 4, false)?;
     assert_eq!(result["passed"], false);
     assert_eq!(result["verdict"]["win"], true);
     assert_eq!(result["verdict"]["required"], false);
@@ -108,12 +109,70 @@ fn a_pending_obligation_drives_the_next_command() -> Result<()> {
             "require":"switch","win":"global:3=1",
             "rules":[{"id":"respond","when":"global:3=1","ensure":"global:4=1","within":1}]}),
     )?;
-    let result = solve(&story, &model, &oracle.to_string(), 2, 1, 10)?;
+    let result = solve(&story, &model, &oracle.to_string(), 2, 1, 10, false)?;
     assert_eq!(result["passed"], true);
     assert_eq!(result["inputs"], json!(["red", "blue"]));
     oracle["rules"][0]["within"] = json!(0);
-    let result = solve(&story, &model, &oracle.to_string(), 2, 1, 10)?;
+    let result = solve(&story, &model, &oracle.to_string(), 2, 1, 10, false)?;
     assert_eq!(result["passed"], false);
     assert_eq!(result["pruned"], 1);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires fixtures"]
+fn strategy_supplies_missing_preconditions_and_rejects_a_late_branch() -> Result<()> {
+    let (story, model, mut oracle) = case(
+        "timed",
+        json!([
+            {"command":"red","requires":[],"effects":["global:3=1"]},
+            {"command":"blue","requires":[],"effects":["global:4=1"]},
+            {"command":"wait","requires":[],"effects":["global:5=1"]}
+        ]),
+        json!({"milestones":[{"id":"tick","reach":"global:5=1",
+        "execution":{"initial":"red","states":[
+            {"id":"red","target":"global:3=1","transitions":[{"when":"global:3=1","to":"blue"}]},
+            {"id":"blue","target":"global:4=1","transitions":[{"when":"global:4=1","to":"count"}]},
+            {"id":"count","within":1}
+        ]}}],"require":"tick","win":"global:5=1"}),
+    )?;
+    let run = |spec: &Value| solve(&story, &model, &spec.to_string(), 3, 1, 3, true);
+    let plain = solve(&story, &model, &oracle.to_string(), 3, 1, 3, false)?;
+    assert_eq!(plain["passed"], false);
+    let result = run(&oracle)?;
+    assert_eq!(result["passed"], true, "{result}");
+    assert_eq!(result["inputs"], json!(["red", "blue", "wait"]));
+    assert_eq!(
+        result["verdict"]["execution"]["tick"][2],
+        json!({"state":"count","at":2})
+    );
+    oracle["milestones"][0]["execution"]["states"][0]["within"] = json!(1);
+    oracle["milestones"][0]["execution"]["states"][0]["transitions"][0]["when"] =
+        json!("global:4=1");
+    let failed = run(&oracle)?;
+    assert_eq!(failed["pruned"], 1);
+    assert_eq!(failed["passed"], false);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires fixtures"]
+fn execution_selects_a_writer_by_its_guard() -> Result<()> {
+    let (story, model, mut oracle) = case(
+        "timed",
+        json!([
+            {"command":"wait","requires":["global:4=0"],"effects":["global:3=1"]},
+            {"command":"red","requires":["global:5=0"],"effects":["global:3=1"]}
+        ]),
+        json!({"milestones":[{"id":"switch","reach":"global:3=1","execution":{
+        "initial":"choose","states":[{"id":"choose","via":"global:5=0"}]}}],
+        "require":"switch","win":"global:3=1"}),
+    )?;
+    let run = |spec: &Value| solve(&story, &model, &spec.to_string(), 1, 1, 1, true);
+    let result = run(&oracle)?;
+    assert_eq!(result["passed"], true);
+    assert_eq!(result["inputs"], json!(["red"]));
+    oracle["milestones"][0]["execution"]["states"][0]["via"] = json!("text=red");
+    assert!(run(&oracle).is_err());
     Ok(())
 }

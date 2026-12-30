@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 
 fn fixture(ada: u16, coin: u16, hub: u16) -> Value {
     json!({
-        "version":3,
+        "schema":[1,2],"version":3,
         "dictionary":[{"address":700,"text":"ada"},{"address":702,"text":"coin"}],
         "objects":[
             {"id":ada,"name":"Ada","parent":hub,"properties":[{"id":8,"data":[2,188]}],
@@ -17,9 +17,24 @@ fn fixture(ada: u16, coin: u16, hub: u16) -> Value {
         "exits":{"exits":[{"object":hub,"kind":"to","direction":5,"to":hub}]},
         "dispatch":{"candidates":[{"actor":[19],"action":[20],"direct":[21],"indirect":[22],
             "stages":[
-                {"pc":70,"sources":[{"phase":"indirect","property":9,"receiver":{"variable":3}}]},
-                {"pc":80,"sources":[{"phase":"direct","property":9,"receiver":{"variable":2}}]}
+                {"pc":70,"sources":[{"read":66,"phase":"indirect","property":9,"receiver":{"variable":3}}]},
+                {"pc":80,"sources":[{"read":76,"phase":"direct","property":9,"receiver":{"variable":2}}]},
+                {"pc":90,"sources":[{"read":86,"phase":"default"}]}
             ]}]},
+        "effect_paths":{
+            "roots":[
+                {"stage":90,"read":86,"action":5,"receiver":null,"context":0},
+                {"stage":70,"read":66,"action":null,"receiver":ada,"context":4}
+            ],
+            "contexts":[
+                {"routine":100,"arguments":[],"sites":[{"pc":101,"operands":[100],"callees":[1]}]},
+                {"routine":200,"arguments":[],"sites":[{"pc":205,"operands":[null,2],"unresolved":true,
+                    "property_call":{"read":201,"property":9,"candidates":[{"receiver":ada,"context":2}]}}]},
+                {"routine":300,"arguments":[2],"sites":[{"pc":307,"operands":[200],"callees":[3],"guards":[{"pc":303,"when":true}]}]},
+                {"routine":400,"arguments":[],"sites":[{"pc":422,"operands":[coin,1],"guards":[{"pc":411,"when":false},{"pc":418,"when":true}]}]},
+                {"routine":300,"arguments":[],"sites":[{"pc":323,"operands":[null,ada],"guards":[{"pc":315,"when":true},{"pc":319,"when":true}]}]}
+            ]
+        },
         "syntax":{"alternatives":[
             {"action":5,"handler":{"address":100},"arity":1,"aliases":[{"text":"inspect"}],
              "slots":[{"preposition":null,"search_flags":["ON-GROUND"]}]},
@@ -39,7 +54,7 @@ fn fixture(ada: u16, coin: u16, hub: u16) -> Value {
                 {"pc":205,"op":"call","operands":[{"variable":0},{"small":2}],"origins":[[{"result":201}],[{"constant":2}]],
                  "call":{"target":{"variable":0},"arguments":[{"small":2}],"targets":null,"callback":false}}
             ]},
-            {"id":300,"entry":303,"instructions":[
+            {"id":300,"locals":[0],"entry":303,"instructions":[
                 {"pc":303,"op":"je","operands":[{"variable":1},{"small":2}],"origins":[[{"variable":1}],[{"constant":2}]]},
                 {"pc":307,"op":"call","operands":[{"large":200}],"origins":[[{"constant":200}]],"guards":[{"pc":303,"when":true}],
                  "call":{"target":{"large":200},"arguments":[],"targets":[400],"callback":false}},
@@ -64,6 +79,26 @@ fn fixture(ada: u16, coin: u16, hub: u16) -> Value {
     })
 }
 
+fn rules(ir: &Value, vm: &Vm, goal: Leaf) -> Vec<Rule> {
+    let code = Code {
+        ir,
+        dispatcher: &ir["dispatch"]["candidates"][0],
+        bodies: rows(&ir["routines"])
+            .iter()
+            .map(|r| (r["id"].as_u64().unwrap(), rows(&r["instructions"])))
+            .collect(),
+    };
+    let mut out = vec![];
+    regress(
+        &code,
+        vm,
+        &BTreeSet::from([goal]),
+        &BTreeSet::new(),
+        &mut out,
+    );
+    out
+}
+
 #[test]
 #[ignore = "requires fixtures"]
 fn regress_through_property_callback_and_child_loop() -> Result<()> {
@@ -74,31 +109,7 @@ fn regress_through_property_callback_and_child_loop() -> Result<()> {
     let coin = objects::resolve("coin", &vm)?;
     let player = objects::resolve("player", &vm)?;
     let mut ir = fixture(ada, coin, objects::resolve("Hub", &vm)?);
-    let rules = |data: &Value| {
-        let code = Code {
-            ir: data,
-            dispatcher: &data["dispatch"]["candidates"][0],
-            bodies: data["routines"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|r| {
-                    (
-                        r["id"].as_u64().unwrap(),
-                        r["instructions"].as_array().unwrap().as_slice(),
-                    )
-                })
-                .collect(),
-        };
-        let mut out = vec![];
-        regress(
-            &code,
-            &vm,
-            &BTreeSet::from([Leaf::Flag(coin, 1, true)]),
-            &mut out,
-        );
-        out
-    };
+    let rules = |data: &Value| rules(data, &vm, Leaf::Flag(coin, 1, true));
     let result = rules(&ir);
     let member = format!("in=#{coin}:#{ada}");
     let writes = format!("set=#{coin},1");
@@ -113,10 +124,22 @@ fn regress_through_property_callback_and_child_loop() -> Result<()> {
             .iter()
             .any(|r| r.command == "inspect ada" && r.effects.contains(&writes))
     };
-    ir["routines"][2]["instructions"][1]["guards"][0]["when"] = json!(false);
-    assert!(!trigger(&ir));
-    ir["routines"][2]["instructions"][1]["guards"][0]["when"] = json!(true);
-    ir["routines"][1]["instructions"][1]["origins"][0] = json!([{"result":201},{"variable":23}]);
+    let mut wrong_phase = ir.clone();
+    wrong_phase["effect_paths"]["contexts"][2]["sites"][0]["guards"][0]["when"] = json!(false);
+    assert!(!trigger(&wrong_phase));
+    for path in [
+        "/effect_paths/contexts/1/sites/0/property_call/read",
+        "/effect_paths/contexts/1/sites/0/property_call/property",
+        "/effect_paths/contexts/1/sites/0/property_call/candidates/0/receiver",
+        "/effect_paths/roots/0/read",
+        "/effect_paths/roots/0/action",
+        "/objects/0/fields/0/candidate_routine",
+    ] {
+        let mut invalid = ir.clone();
+        *invalid.pointer_mut(path).unwrap() = json!(999);
+        assert!(!trigger(&invalid), "{path}");
+    }
+    ir["routines"][1]["instructions"][1]["call"]["callback"] = json!(true);
     assert!(!trigger(&ir));
     Ok(())
 }
@@ -139,29 +162,69 @@ fn local_write_and_attribute_guard_follow_the_same_argument() -> Result<()> {
         {"pc":407,"op":"set_attr","operands":[{"variable":1},{"small":1}],"origins":[[{"variable":1}],[{"constant":1}]]},
         {"pc":410,"op":"call","origins":[[{"constant":200}],[{"variable":1}]],"call":{"targets":[400]}}
     ]);
-    let rules = |ir: &Value| {
-        let code = Code {
-            ir,
-            dispatcher: &ir["dispatch"]["candidates"][0],
-            bodies: rows(&ir["routines"])
-                .iter()
-                .map(|r| (r["id"].as_u64().unwrap(), rows(&r["instructions"])))
-                .collect(),
-        };
-        let mut out = vec![];
-        regress(
-            &code,
-            &vm,
-            &BTreeSet::from([Leaf::Flag(ada, 1, true)]),
-            &mut out,
-        );
-        out
-    };
+    ir["effect_paths"]["roots"]
+        .as_array_mut()
+        .unwrap()
+        .truncate(1);
+    ir["effect_paths"]["contexts"] = json!([
+        {"routine":100,"arguments":[],"sites":[{"pc":101,"operands":[100,null],"callees":[1]}]},
+        {"routine":200,"arguments":[null],"sites":[{"pc":204,"operands":[200,null],"guards":[{"pc":201,"when":false}],"callees":[2]}]},
+        {"routine":400,"arguments":[null],"sites":[{"pc":407,"operands":[null,1]},{"pc":410,"operands":[200,null],"callees":[2]}]}
+    ]);
+    let rules = |data: &Value| rules(data, &vm, Leaf::Flag(ada, 1, true));
     let result = rules(&ir);
     assert_eq!(result.len(), 1);
     assert_eq!(result[0].command, "inspect ada");
     assert!(result[0].requires.contains(&format!("clear=#{ada},0")));
     ir["routines"][1]["instructions"][1]["origins"][1] = json!([{"constant":coin}]);
     assert!(rules(&ir).is_empty());
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires fixtures"]
+fn shared_routines_do_not_join_commands_to_unrelated_sites() -> Result<()> {
+    let story = std::fs::read("target/world.z3")?;
+    let mut vm = goal::boot(&story, 1)?;
+    begin(&mut vm, &[])?;
+    let mut ir = json!({
+        "schema":[1,2],"version":3,
+        "dispatch":{"candidates":[{"actor":[19],"action":[20],"direct":[21],"indirect":[22],
+            "stages":[{"pc":90,"sources":[{"read":86,"phase":"preaction"}]}]}]},
+        "syntax":{"alternatives":[
+            {"action":1,"preaction":{"address":100},"arity":0,"aliases":[{"text":"start"}],"slots":[]},
+            {"action":2,"preaction":{"address":100},"arity":0,"aliases":[{"text":"stop"}],"slots":[]}
+        ]},
+        "routines":[
+            {"id":100,"instructions":[
+                {"pc":101,"op":"call","operands":[{"large":100},{"variable":25}],
+                 "origins":[[{"constant":100}],[{"variable":25}]],"call":{"targets":[200]}}]},
+            {"id":200,"locals":[9],"instructions":[
+                {"pc":203,"op":"store","operands":[{"small":24},{"variable":1}],
+                 "effects":[{"kind":"variable","variable":{"small":24},"value":{"variable":1}}]}]}
+        ],
+        "effect_paths":{
+            "roots":[{"stage":90,"read":86,"action":1,"context":0}],
+            "callbacks":[{"routine":300,"pc":307,"context":2}],
+            "contexts":[
+                {"routine":100,"arguments":[],"sites":[{"pc":101,"operands":[100,null],"callees":[1]}]},
+                {"routine":200,"arguments":[null],"sites":[]},
+                {"routine":200,"arguments":[],"sites":[{"pc":203,"operands":[24,9]}]}
+            ]
+        }
+    });
+    let ground = |ir: &Value| rules(ir, &vm, Leaf::Global(8, goal::Compare::Eq, 9));
+    assert!(ground(&ir).is_empty());
+    ir["effect_paths"]["contexts"][0]["sites"][0] =
+        json!({"pc":101,"operands":[100,9],"callees":[1]});
+    ir["effect_paths"]["contexts"][1] =
+        json!({"routine":200,"arguments":[9],"sites":[{"pc":203,"operands":[24,9]}]});
+    let result = ground(&ir);
+    assert_eq!(result.len(), 1);
+    assert_eq!(result[0].command, "start");
+    ir["effect_paths"]["contexts"][0]["sites"][0]["operands"][1] = json!(4);
+    assert!(ground(&ir).is_empty());
+    ir.as_object_mut().unwrap().remove("effect_paths");
+    assert!(ground(&ir).is_empty());
     Ok(())
 }

@@ -477,7 +477,7 @@ dependencies = [
 [[package]]
 name = "dezorkify"
 version = "0.3.0"
-source = "git+https://github.com/anarkiwi/dezorkify?tag=v0.3.0#36c81c3e1d122e5df15ac4fd5cf403b43aad91ec"
+source = "git+https://github.com/anarkiwi/dezorkify?rev=8360c614e663e7189191b6430bf9ba4ec1dd7e0a#8360c614e663e7189191b6430bf9ba4ec1dd7e0a"
 dependencies = [
  "clap",
  "cranelift",
@@ -489,6 +489,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "tempfile",
  "thiserror",
  "thread_local",
  "xxhash-rust",

@@ -412,7 +412,7 @@ pub(super) fn load(text: &str, vm: &mut Vm, spec: &Spec) -> Result<Model> {
             .filter_map(|&(item, dest)| (dest == 0).then_some(item))
             .collect();
         handlers::removals(&code, vm, &detached, &mut rules);
-        slice::regress(&code, vm, &goals, &mut rules);
+        slice::regress(&code, vm, &goals, &protections.blocked, &mut rules);
         for guard in rules.iter().flat_map(|rule| &rule.requires) {
             if guard.starts_with("in=")
                 && let goal::Test::Leaf(Leaf::Parent(item, dest), _) =
@@ -490,8 +490,8 @@ impl Code<'_> {
 
 fn decode<'a>(ir: &'a Value, vm: &Vm) -> Result<Code<'a>> {
     ensure!(
-        matches!(rows(&ir["schema"]), [major,minor] if *major==1 && minor.is_u64()),
-        "unsupported ZIL IR schema"
+        matches!(rows(&ir["schema"]), [major,minor] if *major==1 && minor.as_u64().is_some_and(|v| v>=2)),
+        "unsupported ZIL IR schema, expected 1.2 or later in major version 1"
     );
     let story_sha256 = vm.game.program.story().sha256();
     ensure!(
