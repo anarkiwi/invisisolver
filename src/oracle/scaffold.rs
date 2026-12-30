@@ -262,9 +262,22 @@ type Projection<'a> = (
 );
 type Branch<'a> = (std::rc::Rc<Node<'a>>, std::vec::IntoIter<usize>);
 
+#[derive(Default, serde::Serialize)]
+struct Search {
+    expanded: usize,
+    duplicates: usize,
+    generated: usize,
+    pending: usize,
+    death_prunes: usize,
+    violation_prunes: usize,
+    impossible_prunes: usize,
+    last_progress_probe: usize,
+}
+
 // Exact snapshots deduplicate branches with equivalent obligations. The smaller
 // projection of the position and goals affects priority only.
 struct Frontier<'a> {
+    search: Search,
     pending: BTreeMap<Priority, VecDeque<Branch<'a>>>,
     seen: HashMap<Signature<'a>, Seen>,
     visited: HashSet<Projection<'a>>,
@@ -313,8 +326,10 @@ impl<'a> Frontier<'a> {
             .entry(signature)
             .or_insert_with(|| Seen::new(Mask::new(&[], false)));
         if !table.add(std::slice::from_ref(state.snapshot()))[0] {
+            self.search.duplicates += 1;
             return;
         }
+        self.search.expanded += 1;
         let prep = index.preparations(vm, left);
         let view = View {
             vm,
@@ -424,6 +439,7 @@ impl<'a> Frontier<'a> {
                     Reverse(n + distance + usize::from(!prep.is_empty())),
                     n,
                 );
+                self.search.generated += candidates.len();
                 self.pending
                     .entry(priority)
                     .or_default()
@@ -457,6 +473,7 @@ pub(crate) fn solve(
         (mode == Mode::Causal).then(|| schedule::Scheduler::new(&monitor, &goals, &index));
     let trace = std::env::var_os("INVISISOLVER_TRACE").is_some();
     let mut frontier = Frontier {
+        search: Search::default(),
         pending: BTreeMap::new(),
         seen: HashMap::new(),
         visited: HashSet::new(),
@@ -470,7 +487,6 @@ pub(crate) fn solve(
     let mut best = vec![];
     let mut score = (0, 0);
     let mut executed = 0;
-    let mut pruned = 0;
     let mut won = false;
     let mut limited = false;
     let start = Instant::now();
@@ -493,13 +509,18 @@ pub(crate) fn solve(
                     json!({"path":path.iter().map(|&i|&index.commands[i]).collect::<Vec<_>>(),"response":turn.text,"met":h.times,"live_missing":h.live_missing})
                 );
             }
-            if h.failure.is_some() || goal::death_banner(&turn.text) {
-                pruned += 1;
+            if goal::death_banner(&turn.text) {
+                frontier.search.death_prunes += 1;
+            } else if h.failure.is_some() {
+                frontier.search.violation_prunes += 1;
             } else if let Some(ready) = Goals::jobs(&monitor, &h) {
                 won = oracle.require.current(&h)
                     && h.rules.iter().all(|r| r.start.is_none())
                     && monitor.win.holds(&view);
                 let progress = (h.progress(), h.achieved.len());
+                if won || progress.0 > score.0 {
+                    frontier.search.last_progress_probe = executed;
+                }
                 if won || progress > score {
                     score = progress;
                     best = path.clone();
@@ -518,7 +539,7 @@ pub(crate) fn solve(
                     frontier.expand(&mut vm, h, path, ready, &turn);
                 }
             } else {
-                pruned += 1;
+                frontier.search.impossible_prunes += 1;
             }
         }
         if executed >= budget {
@@ -559,7 +580,11 @@ pub(crate) fn solve(
         "scaffold replay disagrees with search"
     );
     let blocked=(!won).then(||json!({"reason":if executed>=budget{"budget"}else if limited{"depth"}else{"frontier"},"ready":verdict["ready"],"waiting":verdict["blocked"]}));
-    Ok(
-        json!({"passed":won,"seed":seed,"inputs":inputs,"executed":executed,"pruned":pruned,"blocked":blocked,"verdict":verdict}),
-    )
+    let mut search = frontier.search;
+    search.pending = search.generated - executed;
+    Ok(json!({
+        "passed":won, "seed":seed, "inputs":inputs, "executed":executed,
+        "pruned":search.death_prunes + search.violation_prunes + search.impossible_prunes,
+        "search":search, "blocked":blocked, "verdict":verdict
+    }))
 }

@@ -523,6 +523,7 @@ fn judge(story: &[u8], model: &Model, run: Run) -> Result<Value> {
     let (monitor, mut history) = Monitor::new(model, &vm)?;
     let mut execution = machine::Log::new();
     let mut won = false;
+    let mut death_banners = 0;
     let total = run.inputs.len();
     let started = Instant::now();
     for (n, action) in std::iter::once(None)
@@ -541,6 +542,7 @@ fn judge(story: &[u8], model: &Model, run: Run) -> Result<Value> {
             visited: &turn.visited,
             ended: turn.ended,
         };
+        death_banners += usize::from(crate::goal::death_banner(&turn.text));
         monitor.observe(&mut history, &view, n, Some(&mut execution));
         if n == total {
             won = monitor.win.holds(&view);
@@ -601,7 +603,10 @@ fn judge(story: &[u8], model: &Model, run: Run) -> Result<Value> {
             blocked.push(&m.id);
         }
     }
+    let score = (game.version() == 3 && !crate::goal::timed(story))
+        .then(|| crate::goal::global(vm.memory(), 1));
     Ok(json!({
+        "score":score,"death_banners":death_banners,
         "passed":won && required && failure.is_none() && pending.is_empty(),
         "seed":run.seed,"inputs":total,"win":won,"required":required,"met_at":times,"live_missing":live_missing,
         "execution":execution,"first_at":first,"missed":missed,"strategy_deviations":deviations,
@@ -656,6 +661,8 @@ mod tests {
         }
         let partial = play(&story, model.clone(), json!(["red"]))?;
         assert_eq!(partial["win"], true);
+        assert_eq!(partial["death_banners"], 0);
+        assert_eq!(partial["score"], 0);
         assert_eq!(partial["passed"], false);
         assert_eq!(partial["blocked"], json!(["both"]));
         model["milestones"][0]["rising"] = json!(true);
@@ -677,6 +684,20 @@ mod tests {
             play(&story, model, json!(["blue", "red", "wait"]))?["violation"]["at"],
             1
         );
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires tests/fixtures.sh"]
+    fn count_death_banners_even_if_play_continues() -> Result<()> {
+        let story = fs::read("target/hazard.z3")?;
+        let model = json!({"milestones":[{"id":"safe","reach":"global:3=2"}],
+            "require":"safe","win":"global:3=2","never":"death"});
+        let row = play(&story, model, json!(["risk", "risk", "rescue"]))?;
+        assert_eq!(row["win"], true);
+        assert_eq!(row["death_banners"], 2);
+        assert_eq!(row["violation"]["at"], 1);
+        assert_eq!(row["passed"], false);
         Ok(())
     }
 
