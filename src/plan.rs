@@ -96,10 +96,21 @@ impl Index {
         Ok(index)
     }
 
-    pub(crate) fn produces(&self, id: usize, fact: &Leaf) -> bool {
-        self.producers
-            .get(fact)
-            .is_some_and(|writers| writers.iter().any(|&i| self.writers[i].command == id))
+    pub(crate) fn retry(&self, vm: &Vm, id: usize, fact: &Leaf) -> bool {
+        let view = View {
+            vm,
+            text: "",
+            visited: &BTreeSet::new(),
+            ended: false,
+        };
+        !self.world.arrival(fact)
+            && !fact.holds(&view)
+            && self.producers.get(fact).is_some_and(|writers| {
+                writers.iter().any(|&i| {
+                    self.writers[i].command == id
+                        && self.writers[i].guards.iter().all(|g| g.holds(&view))
+                })
+            })
     }
 
     pub(crate) fn distance(&self, vm: &Vm, roots: &[Leaf], left: usize) -> Option<usize> {
@@ -322,6 +333,17 @@ impl Index {
                     return vec![*id];
                 }
                 commands.insert(*id);
+            }
+            // An explicit transfer can target a recipient that rejects ordinary insertion.
+            if prefer
+                && matches!(fact,Leaf::Parent(_,p) if *p!=0)
+                && let Some(writers) = self.producers.get(fact)
+                && let Some(writer) = writers.iter().map(|&i| &self.writers[i]).find(|w| {
+                    w.guards.iter().all(|g| g.holds(&view)) && reserve(&bounds, w.command).is_some()
+                })
+            {
+                *deferred = true;
+                return vec![writer.command];
             }
             for route in self.world.routes(vm.memory(), fact, remaining) {
                 if let Some(&first) = route.first()

@@ -4,6 +4,7 @@ mod globals;
 mod handlers;
 mod moves;
 mod safety;
+mod slice;
 mod sums;
 mod timer;
 mod world;
@@ -394,10 +395,12 @@ pub(super) fn load(text: &str, vm: &mut Vm, spec: &Spec) -> Result<Model> {
         protections = safety::derive(&code, vm, spec, &mut rules);
         let phases = spec.phases();
         let mut targets = BTreeSet::new();
+        let mut goals = BTreeSet::new();
         for phase in &phases {
             let mut facts = vec![];
             roots(&phase.test, &mut facts)?;
             for fact in facts {
+                goals.insert(fact.clone());
                 code.flag_writer(vm, fact, &mut rules);
                 if let Leaf::Parent(item, dest) = *fact {
                     targets.insert((item, dest));
@@ -409,6 +412,7 @@ pub(super) fn load(text: &str, vm: &mut Vm, spec: &Spec) -> Result<Model> {
             .filter_map(|&(item, dest)| (dest == 0).then_some(item))
             .collect();
         handlers::removals(&code, vm, &detached, &mut rules);
+        slice::regress(&code, vm, &goals, &mut rules);
         for guard in rules.iter().flat_map(|rule| &rule.requires) {
             if guard.starts_with("in=")
                 && let goal::Test::Leaf(Leaf::Parent(item, dest), _) =

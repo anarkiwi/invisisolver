@@ -29,6 +29,16 @@ The last three arguments limit route length, select the seed and limit VM comman
 
 Recovery is partial. It needs a selected dispatcher. It can miss other vocabulary, computed targets, deeper calls and changes in scope. Candidate rules can omit guards, earlier interceptions and side effects.
 
+### Following writes back to commands
+
+For V3, both `--plan` and `--scaffold` build a reverse call index for the requested facts. The planner starts at literal flag, property and global writes, attribute writes through routine arguments, and moves to a known parent. It follows callers until it reaches a syntax handler or a direct or indirect object handler. It substitutes arguments from operand origins and carries branch conditions across calls. A property read feeding an indirect call can bind the receiver through its recovered routine field. Repeated visits with identical bindings and requirements share one result.
+
+A comparison against a child or sibling in an inventory traversal can imply a prerequisite at routine entry. In Zork I the egg must be among the thief’s possessions for the release routine to open it. Regression asks how to put it there, then follows the recipient’s handler back to a two-object action. An applicable transfer takes precedence over ordinary insertion. The [fixture tests](../src/plan/ir/slice/tests.rs) exercise the same inference with different objects and a callback phase guard.
+
+Set `INVISISOLVER_TRACE=1` to inspect the candidate rules. Each `slice` line on standard error gives a command, its prerequisites and the effect being pursued. Keep this output private with the IR.
+
+The rules are hypotheses. Computed predicates, argument defaults, changes to globals between calls, competing object handlers and scheduled execution can affect the outcome. The planner skips ambiguous receiver origins and does not schedule a callback merely because it found a matching routine. Fresh replay determines which milestones the commands actually reached.
+
 ### Actors, routes and containers
 
 The V3 adapter finds actor candidates in literal comparisons with the dispatcher's actor variable. It retains original object IDs to distinguish actors with identical names. The opening actor can take unaddressed commands when the status global names a separate room. When the status global selects the actor, movement uses that actor's parent. Addressed commands carry the actor's dictionary name.

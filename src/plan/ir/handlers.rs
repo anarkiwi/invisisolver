@@ -60,7 +60,7 @@ fn tools(body: &[Value], site: &Value, indirect: Option<u64>) -> BTreeSet<u64> {
     ids
 }
 
-fn commands(row: &Value, noun: &str, tool: Option<&str>) -> Vec<String> {
+pub(super) fn commands(row: &Value, noun: &str, tool: Option<&str>) -> Vec<String> {
     let mut result = aliases(row).map(String::from).collect::<Vec<_>>();
     for (slot, word) in rows(&row["slots"]).iter().zip([Some(noun), tool]) {
         let Some(word) = word else { return vec![] };
