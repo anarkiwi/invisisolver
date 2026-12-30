@@ -24,6 +24,7 @@ pub(crate) enum Mode {
     Scaffold,
     Execute,
     Causal,
+    Destination,
 }
 
 pub(super) fn targets(test: &Predicate, neg: bool, out: &mut Vec<Leaf>) {
@@ -227,6 +228,7 @@ impl Goals {
 }
 
 struct Node<'a> {
+    routes: BTreeMap<usize, crate::plan::Step>,
     state: State,
     history: History<'a>,
     path: Vec<usize>,
@@ -264,6 +266,8 @@ type Branch<'a> = (std::rc::Rc<Node<'a>>, std::vec::IntoIter<usize>);
 
 #[derive(Default, serde::Serialize)]
 struct Search {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    navigation: Option<Value>,
     expanded: usize,
     duplicates: usize,
     generated: usize,
@@ -377,8 +381,13 @@ impl<'a> Frontier<'a> {
             }
             commands.extend(suggestions);
         }
+        let (mut repairs, missing, stalled) = index.world.repairs(&commands);
+        for test in missing {
+            repairs.extend(index.suggestions(vm, &[test], left, None));
+        }
+        repairs.retain(|id| !commands.contains(id));
         let distance = distance.unwrap_or_default();
-        if !commands.is_empty() {
+        if !commands.is_empty() || !repairs.is_empty() {
             let mem = vm.memory();
             let world = (
                 if self.scheduler.is_some() {
@@ -411,21 +420,33 @@ impl<'a> Frontier<'a> {
                     .collect(),
             );
             let fresh = self.visited.insert(world);
+            // Keep speculative detours outside the world projection.
+            let (routes, continuation) = index.world.offers(&commands, &repairs);
             // Ordinary moves can advance the same queue while pursuing another goal.
             let (advance, work): (Vec<_>, Vec<_>) = commands
                 .into_iter()
                 .partition(|&id| index.advances_turns(id));
             let node = std::rc::Rc::new(Node {
+                routes,
                 state,
                 history: h,
                 path,
             });
             let only_clock = work.is_empty();
-            let buckets = if let Some(schedule) = ranks {
-                schedule.order(work, advance, &prep, &recovery)
+            let mut buckets = if let Some(schedule) = ranks {
+                schedule.order(work, advance, &prep, &recovery, continuation)
             } else {
                 vec![(true, work), (only_clock, advance)]
             };
+            if !repairs.is_empty() {
+                // Defer a repeat of the refused move until the repair has had a turn.
+                if stalled {
+                    for (productive, _) in &mut buckets {
+                        *productive = false;
+                    }
+                }
+                buckets.insert(0, (stalled, repairs.into_iter().collect()));
+            }
             for (productive, candidates) in buckets {
                 if candidates.is_empty() {
                     continue;
@@ -468,9 +489,12 @@ pub(crate) fn solve(
             .retain(|i, _| monitor.machines.contains_key(i));
     }
     let goals = Goals::compile(&monitor, &history);
-    let (index, facts) = goals.ground(model, &vm, &monitor, seed, mode == Mode::Causal)?;
-    let scheduler =
-        (mode == Mode::Causal).then(|| schedule::Scheduler::new(&monitor, &goals, &index));
+    let causal = matches!(mode, Mode::Causal | Mode::Destination);
+    let (mut index, facts) = goals.ground(model, &vm, &monitor, seed, causal)?;
+    if mode == Mode::Destination {
+        index.world.enable_navigation();
+    }
+    let scheduler = causal.then(|| schedule::Scheduler::new(&monitor, &goals, &index));
     let trace = std::env::var_os("INVISISOLVER_TRACE").is_some();
     let mut frontier = Frontier {
         search: Search::default(),
@@ -490,10 +514,14 @@ pub(crate) fn solve(
     let mut won = false;
     let mut limited = false;
     let start = Instant::now();
-    let mut next = Some((history, vec![]));
+    let mut next = Some((history, vec![], None));
     loop {
-        if let Some((mut h, path)) = next.take() {
-            let turn = vm.run(&monitor.watch)?;
+        if let Some((mut h, path, step)) = next.take() {
+            let (turn, reads) = if step.is_some() {
+                vm.observed(&monitor.watch, crate::plan::Crossings::default())?
+            } else {
+                (vm.run(&monitor.watch)?, Default::default())
+            };
             let view = View {
                 vm: &vm,
                 text: &turn.text,
@@ -509,7 +537,14 @@ pub(crate) fn solve(
                     json!({"path":path.iter().map(|&i|&index.commands[i]).collect::<Vec<_>>(),"response":turn.text,"met":h.times,"live_missing":h.live_missing})
                 );
             }
-            if goal::death_banner(&turn.text) {
+            let death = goal::death_banner(&turn.text);
+            index.world.observe_step(
+                step,
+                &view,
+                !death && h.failure.is_none() && !turn.ended && !vm.asks_key(),
+                &reads,
+            );
+            if death {
                 frontier.search.death_prunes += 1;
             } else if h.failure.is_some() {
                 frontier.search.violation_prunes += 1;
@@ -555,7 +590,7 @@ pub(crate) fn solve(
             executed += 1;
             let mut path = node.path.clone();
             path.push(id);
-            next = Some((node.history.clone(), path));
+            next = Some((node.history.clone(), path, node.routes.get(&id).cloned()));
         } else {
             bucket.get_mut().pop_front();
             if bucket.get().is_empty() {
@@ -582,6 +617,7 @@ pub(crate) fn solve(
     let blocked=(!won).then(||json!({"reason":if executed>=budget{"budget"}else if limited{"depth"}else{"frontier"},"ready":verdict["ready"],"waiting":verdict["blocked"]}));
     let mut search = frontier.search;
     search.pending = search.generated - executed;
+    search.navigation = index.world.navigation_report(audit::atom);
     Ok(json!({
         "passed":won, "seed":seed, "inputs":inputs, "executed":executed,
         "pruned":search.death_prunes + search.violation_prunes + search.impossible_prunes,

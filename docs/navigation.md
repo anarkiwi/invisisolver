@@ -1,0 +1,77 @@
+# Experimental destination routing
+
+Use `--navigate` for a single destination. Use `--destination` to route between objectives in a [milestone graph](oracle.md). Both commands start at boot, execute every command in the VM and judge the returned route in a fresh VM. Neither needs a puzzle domain.
+
+## Run
+
+Prepare the [release binary and recovered IR](solve.md#verify-the-catalog-subset). Keep the reports private. The final three numbers are the maximum commands on one branch, seed and total command probes across branches.
+
+```sh
+set -eu
+umask 077
+solver=target/release/invisisolver
+"$solver" target/stories/zork1 --navigate target/ir/zork1.json \
+    room=Kitchen 10 1 100 >target/kitchen.json
+"$solver" target/stories/suspended --navigate target/ir/suspended.json \
+    'within=#155:Middle Supply Room' 20 1 100 >target/waldo.json
+jq '{passed,executed,inputs,navigation:.search.navigation}' target/waldo.json
+```
+
+Supply a single [goal atom](goals.md#atoms) such as `room=NAME`, `here=OBJECT` or `in=ACTOR:ROOM`. A nested containment goal can use the oracle's `within` predicate. Use unambiguous names or object numbers from the matching release. For an object acquisition, the planner looks up its current location and tries the corresponding transfer. Hand-written rules support goal regression. Graph routing needs recovered V3 exits and actor bindings.
+
+A destination is achieved only if the final predicate holds. On failure the solver returns exit status 1 and a partial JSON report when available. A single objective can leave the best route empty. Inspect `executed`, `blocked` and `search.navigation`. The standalone mode excludes recognized death banners. Supply an oracle with `--destination` for additional forbidden states and deadlines.
+
+## Routing
+
+The experimental planner shares the V3 world graph with [causal search](zil.md#actors-routes-and-containers). It computes reverse hop counts from each requested destination on demand. A* uses these as lower bounds on the modeled graph, with one command per exit plus any required setup commands. Actor interceptions, gate flags, global tests, possessions and capacity affect traversal. The ordinary policies keep their original Dijkstra ordering.
+
+At a prompt the planner shares route queries by actor, source, destination and protected cargo. It records the expected room or setup predicate for each suggested first command. When several journeys share a first command, an active destination takes precedence, followed by shorter routes. Continuing towards the same destination breaks ties between equally ranked travel commands. The planner reconsiders other jobs and safety conditions at every prompt.
+
+Successful steps provide evidence for directed crossings. Across prompts a cached walk can be reused if every edge has been witnessed for that actor, all modeled guards still allow immediate passage and the walk matches the optimistic hop bound. A failed or unsafe step revokes that edge's evidence. A cache hit saves graph work. The VM still runs and charges every input. No room-only state merge is used for deduplication.
+
+For a refused move, the planner tests an alternate path with the edge omitted from that query. It also checks whether a branch tested a local or carried object's attribute for which the actor has a known action. The tested byte and literal bit must match. This evidence suggests a setup action. The planner checks the resulting predicate and verifies the next move separately. It keeps the original move available. A stalled branch can regress unmet exit predicates through the ordinary command index.
+
+## Measurement
+
+Compare the two policies with [the progress benchmark](progress.md) on the same release, IR, seeds and budgets.
+
+```sh
+for game in zork1 suspended; do
+    for policy in causal destination; do
+        set --
+        if [ "$policy" = destination ]; then set -- --destination; fi
+        python -m tools.progress "target/stories/$game" "tests/oracles/$game.json" \
+            --model "target/ir/$game.json" --seeds 1 2 3 --budgets 100 1000 10000 \
+            "$@" >"target/$game-$policy.json"
+    done
+done
+```
+
+`search.navigation` counts observations across the full search, including abandoned branches.
+
+| Field | Meaning |
+| --- | --- |
+| `queries`, `memo_hits`, `cache_hits` | Nontrivial requests, same-prompt reuse and cross-prompt reuse of witnessed walks |
+| `modeled_rooms`, `modeled_edges` | Recovered rooms and directed exits |
+| `visited_rooms`, `verified_edges` | Distinct endpoints observed on safe crossings and currently trusted actor-specific edges |
+| `verified_steps`, `arrivals`, `continuations` | Successful moves, destination arrivals and attempts continuing a previous journey |
+| `failed_steps`, `unsafe_steps` | Mismatches and attempts interrupted by a death, violation, termination or key prompt |
+| `observed_gates`, `gates_resolved` | Candidate actions inferred from branch reads and verified setup steps including modeled gates and unloading |
+| `unreachable`, `blockers` | Failed graph searches and the union of candidate conditions by actor and target across those attempts |
+
+A listed condition may apply to just one route or one snapshot. An empty list means the graph found no usable route with an identifiable missing condition. Neither result proves impossibility. Scripted transport, unmodeled action bindings and cooperating actors can require additional planning.
+
+### Development comparison
+
+With the two catalog stories, checked-in oracles and a depth bound of 600, causal and destination search retained the same milestones by count and the same score in all 18 paired runs. Each cell gives retained milestones for seeds 1, 2 and 3, in order. No run won.
+
+| Story | 100 probes | 1,000 probes | 10,000 probes |
+| --- | --- | --- | --- |
+| Zork I (48 milestones) | 4, 3, 4 | 20, 15, 9 | 32, 30, 21 |
+| Suspended (9 milestones) | 4, 4, 4 | 4, 4, 4 | 4, 4, 4 |
+
+At 10,000 probes on Zork I seed 1, the navigator visited 90 of 111 modeled rooms across branches. Of 1,195,635 route requests, 628,608 reused a same-prompt result and 259,693 reused a witnessed walk. The last milestone gain came at probe 7,230 with destination routing and 7,194 with causal search. Route reuse alone did not improve the best replay.
+
+Suspended last gained a milestone at probe 23. The camera and fuse objectives are ready by ordering. A standalone request for Poet to acquire the camera reports no usable route to the Biological Laboratory and no identified missing condition. This is a case for investigating transport and handoffs.
+
+The [addressed actor test](../src/plan/ir/tests.rs) isolates a missing hatch guard. Destination search recovers in four probes after a refusal. Causal search misses the goal at the same budget. This case demonstrates guard recovery separately from the full-game comparisons.

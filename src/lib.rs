@@ -24,6 +24,8 @@ const USAGE: &str = "usage: invisisolver STORY GOAL DEPTH [SEED [--world|--world
        invisisolver STORY --execute MODEL ORACLE DEPTH SEED BUDGET
        invisisolver STORY --solve IR ORACLE DOMAIN DEPTH SEED BUDGET
        invisisolver STORY --causal MODEL ORACLE DEPTH SEED BUDGET
+       invisisolver STORY --navigate MODEL ATOM DEPTH SEED BUDGET
+       invisisolver STORY --destination MODEL ORACLE DEPTH SEED BUDGET
        invisisolver STORY --explain-run MODEL ORACLE RUN
        invisisolver STORY --plan MODEL GOAL DEPTH SEED BUDGET
        invisisolver STORY --play SCRIPT [--seeds=A-B] [--trace] [--shuffle] [--order]
@@ -184,17 +186,32 @@ pub fn cli() -> Result<()> {
             Ok(())
         }
         [file, flag, model, oracle, depth, seed, budget]
-            if matches!(flag.as_str(), "--scaffold" | "--execute" | "--causal") =>
+            if matches!(
+                flag.as_str(),
+                "--scaffold" | "--execute" | "--causal" | "--destination" | "--navigate"
+            ) =>
         {
+            let story = fs::read(file)?;
+            let specification = if flag == "--navigate" {
+                serde_json::json!({
+                    "version":2, "story_sha256":Game::new(&story)?.program.story().sha256(),
+                    "milestones":[{"id":"destination","reach":oracle}],
+                    "require":"destination","win":oracle,"never":"death"
+                })
+                .to_string()
+            } else {
+                fs::read_to_string(oracle)?
+            };
             let report = oracle::scaffold::solve(
-                &fs::read(file)?,
+                &story,
                 &fs::read_to_string(model)?,
-                &fs::read_to_string(oracle)?,
+                &specification,
                 depth.parse()?,
                 seed.parse()?,
                 budget.parse()?,
                 match flag.as_str() {
                     "--causal" => oracle::scaffold::Mode::Causal,
+                    "--destination" | "--navigate" => oracle::scaffold::Mode::Destination,
                     "--execute" => oracle::scaffold::Mode::Execute,
                     _ => oracle::scaffold::Mode::Scaffold,
                 },

@@ -57,8 +57,12 @@ pub(crate) fn parent(mem: &[u8], id: u16) -> u16 {
     }
 }
 
+pub(crate) fn flag_byte(mem: &[u8], id: u16, bit: u8) -> usize {
+    entry(mem, id) + usize::from(bit / 8)
+}
+
 pub(crate) fn flag(mem: &[u8], id: u16, bit: u8) -> bool {
-    mem[entry(mem, id) + usize::from(bit / 8)] & (128 >> (bit % 8)) != 0
+    mem[flag_byte(mem, id, bit)] & (128 >> (bit % 8)) != 0
 }
 
 /// Changes of attributes between two memories.

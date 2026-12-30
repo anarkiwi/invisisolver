@@ -28,6 +28,7 @@ For Suspended use `suspended` for the story, oracle, IR and domain names and `--
 | --- | --- |
 | `--case NAME` | [Guided](guided.md) search gets a text goal, ordered command list and depth from `--suite` (default [short cases](../tests/study-stories.json)). The positional story and requested seeds and budgets replace the suite values. The oracle is withheld until replay. |
 | `--model PATH` | [Causal](zil.md#causal-scheduling) search gets the milestone graph and recovered IR or hand-written rules. |
+| `--model PATH --destination` | [Destination routing](navigation.md) uses the same inputs and budget as causal planning. |
 | `--model PATH --domain PATH` | [Full planner](solve.md) also gets expeditions and puzzle methods. |
 
 The defaults are seed 1, budgets 100, 1,000 and 10,000, and planner depth 600. Use `--solver` to select a binary and `--depth` to change planner depth. The report identifies the inputs by SHA-256. `supplied` counts available methods or rules. Establishing which are indispensable requires removing them and rerunning the search.

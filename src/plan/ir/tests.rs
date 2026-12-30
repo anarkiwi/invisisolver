@@ -395,6 +395,62 @@ fn addressed_round_trip_uses_live_containment_and_door_state() -> Result<()> {
         ]
     );
     assert!(plan(&ir, 9).is_err());
+    let arrival = json!({"version":2,"story_sha256":vm.game.program.story().sha256(),
+    "win":"in=Ada:Vault","require":"arrive","milestones":[
+        {"id":"arrive","reach":"in=Ada:Vault"}
+    ]});
+    use crate::oracle::scaffold::{Mode, solve};
+    let navigate = |ir: &Value, budget, mode| {
+        solve(
+            &story,
+            &ir.to_string(),
+            &arrival.to_string(),
+            4,
+            1,
+            budget,
+            mode,
+        )
+    };
+    let known = navigate(&ir, 3, Mode::Destination)?;
+    assert_eq!(
+        known["inputs"],
+        json!(["ada, east", "ada, open hatch", "ada, north"])
+    );
+    let stats = &known["search"]["navigation"];
+    assert_eq!(stats["gates_resolved"], 1);
+    assert_eq!(stats["verified_steps"], 2);
+    assert_eq!(stats["arrivals"], 1);
+    assert_eq!(stats["continuations"], 2);
+    let mut shortcut = ir.clone();
+    shortcut["exits"]["exits"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"object":hub,"direction":4,"to":vault,"kind":"to"}));
+    let detour = navigate(&shortcut, 4, Mode::Destination)?;
+    assert_eq!(
+        detour["inputs"],
+        json!(["ada, west", "ada, east", "ada, open hatch", "ada, north"]),
+        "{detour}"
+    );
+    assert_eq!(detour["search"]["navigation"]["failed_steps"], 1);
+    let mut incomplete = ir.clone();
+    let exits = &mut incomplete["exits"]["exits"];
+    exits[2]["kind"] = json!("attribute");
+    exits[2]["attribute"] = exits[1]["attribute"].clone();
+    exits[1] = json!({"object":hall,"to":vault,"direction":2,"kind":"to"});
+    assert_eq!(navigate(&incomplete, 4, Mode::Causal)?["passed"], false);
+    let limited = navigate(&incomplete, 3, Mode::Destination)?;
+    assert_eq!(limited["passed"], false);
+    assert_eq!(limited["executed"], 3);
+    let learned = navigate(&incomplete, 4, Mode::Destination)?;
+    assert_eq!(
+        learned["inputs"],
+        json!(["ada, east", "ada, north", "ada, open hatch", "ada, north"]),
+        "{learned}"
+    );
+    assert_eq!(learned["search"]["navigation"]["observed_gates"], 1);
+    assert_eq!(learned["search"]["navigation"]["failed_steps"], 1);
+    assert_eq!(learned["verdict"]["met_at"]["arrive"], 4);
     let graph = derive(&story, &ir.to_string())?;
     let coin = id("coin");
     let box_id = id("box");

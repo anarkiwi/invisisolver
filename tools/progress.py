@@ -80,7 +80,7 @@ def plan(args, seed, budget):
         [
             args.solver,
             args.story,
-            "--solve" if extra else "--causal",
+            f"--{args.planner}",
             args.model,
             args.oracle,
             *extra,
@@ -223,7 +223,7 @@ def benchmark(args):
         sources.append(args.domain)
         methods = len(json.loads(args.domain.read_bytes())["methods"])
     report = {
-        "mode": "guided" if case else "solve" if args.domain else "causal",
+        "mode": "guided" if case else args.planner,
         "story_sha256": oracle["story_sha256"],
         "sha256": {str(path): digest(path) for path in sources},
         "milestones": len(oracle["milestones"]),
@@ -263,7 +263,13 @@ def main(argv=None):
     mode.add_argument("--model", type=Path, help="Recovered IR or causal rules")
     mode.add_argument("--case", help="Guided literal case from --suite")
     parser.add_argument("--suite", type=Path, default=Path("tests/study-stories.json"))
-    parser.add_argument(
+    planner = parser.add_mutually_exclusive_group()
+    planner.add_argument(
+        "--destination",
+        action="store_true",
+        help="Use experimental destination routing with --model",
+    )
+    planner.add_argument(
         "--domain", type=Path, help="Run the full planner with this domain"
     )
     parser.add_argument("--depth", type=int)
@@ -273,8 +279,13 @@ def main(argv=None):
         "--solver", type=Path, default=Path("target/release/invisisolver")
     )
     args = parser.parse_args(argv)
-    if args.case is not None and (args.domain or args.depth is not None):
-        parser.error("Guided search takes its depth from the case and has no domain")
+    if args.case is not None and (
+        args.domain or args.destination or args.depth is not None
+    ):
+        parser.error("--domain, --destination and --depth require --model")
+    args.planner = (
+        "solve" if args.domain else "destination" if args.destination else "causal"
+    )
     if args.depth is None:
         args.depth = 600
     if args.depth < 1 or any(

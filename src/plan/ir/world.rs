@@ -3,7 +3,9 @@ use super::{
     Code, Leaf, Rule, Vm, aliases, container_gate, goal, guards, literal, nouns, objects, role,
     rows,
 };
+mod navigation;
 use anyhow::Result;
+pub(crate) use navigation::{Crossings, Step};
 use serde_json::Value;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap};
@@ -103,6 +105,7 @@ pub(super) struct Actor {
 
 #[derive(Default)]
 pub(crate) struct World {
+    navigation: Option<std::cell::RefCell<navigation::Navigator>>,
     pub(super) rooms: BTreeSet<u16>,
     exits: BTreeMap<u16, Vec<Edge>>,
     returns: Vec<Return>,
@@ -570,111 +573,6 @@ impl World {
             .filter(|&(&item, _)| self.droppable(mem, who, item))
             .map(|(&item, &cmd)| (item, actor.commands[cmd]))
             .collect()
-    }
-
-    // Dijkstra with one command per exit and one for an unmet gate.
-    fn route(&self, mem: &[u8], actor: u16, from: u16, to: u16, cargo: u16) -> Option<Vec<usize>> {
-        if from == to {
-            return Some(vec![]);
-        }
-        let mut pending = BinaryHeap::from([Reverse((0, from))]);
-        let mut dist = HashMap::from([(from, 0)]);
-        let mut prev = HashMap::new();
-        while let Some(Reverse((cost, room))) = pending.pop() {
-            if room == to {
-                break;
-            }
-            if dist[&room] != cost {
-                continue;
-            }
-            'edge: for edge in self.exits.get(&room).into_iter().flatten() {
-                if edge.intercepted == Some(actor) {
-                    continue;
-                }
-                let mut steps = vec![];
-                if let Some(g) = edge.gate.filter(|&g| !holds(mem, g)) {
-                    let holder = objects::parent(mem, g.0);
-                    if holder != room && self.rooms.contains(&holder) {
-                        continue;
-                    }
-                    let Some(&cmd) = self.gates.get(&g) else {
-                        continue;
-                    };
-                    steps.push(cmd);
-                }
-                if !edge.checks.is_empty() && !self.actors[&actor].prefix.is_empty() {
-                    continue;
-                }
-                for (test, setup) in &edge.checks {
-                    let cmd = match *test {
-                        Leaf::Global(slot, op, n) => {
-                            let v = if slot == 0 {
-                                room as i16
-                            } else {
-                                goal::global(mem, slot)
-                            };
-                            if op.holds(v, n) {
-                                continue;
-                            }
-                            *setup
-                        }
-                        Leaf::Flag(id, bit, set) => {
-                            let g = (id, bit, set);
-                            if holds(mem, g) {
-                                continue;
-                            }
-                            self.gates.get(&g).copied()
-                        }
-                        Leaf::Parent(child, parent) if objects::parent(mem, child) == parent => {
-                            continue;
-                        }
-                        _ => None,
-                    };
-                    let Some(cmd) = cmd else { continue 'edge };
-                    steps.push(cmd);
-                }
-                if let Some(max) = edge.capacity {
-                    let load = (1..=objects::count(mem))
-                        .filter(|&id| objects::parent(mem, id) == actor)
-                        .count();
-                    let excess = load.saturating_sub(max);
-                    let spare = self
-                        .release
-                        .iter()
-                        .filter(|&(&item, _)| {
-                            item != cargo
-                                && self.droppable(mem, actor, item)
-                                && !edge
-                                    .checks
-                                    .iter()
-                                    .any(|(g, _)| *g == Leaf::Parent(item, actor))
-                        })
-                        .map(|(_, cmd)| *cmd)
-                        .take(excess);
-                    let before = steps.len();
-                    steps.extend(spare);
-                    if steps.len() - before != excess {
-                        continue;
-                    }
-                }
-                let next = cost + 1 + steps.len();
-                if dist.get(&edge.to).is_none_or(|&d| next < d) {
-                    dist.insert(edge.to, next);
-                    prev.insert(edge.to, (room, edge.direction, steps));
-                    pending.push(Reverse((next, edge.to)));
-                }
-            }
-        }
-        let mut path = vec![];
-        let mut room = to;
-        while room != from {
-            let (parent, step, steps) = prev.remove(&room)?;
-            path.push(step);
-            path.extend(steps.into_iter().rev());
-            room = parent;
-        }
-        path.reverse();
-        Some(path)
     }
 
     // An actor can occupy a seat inside a vehicle. Only room ancestors

@@ -12,6 +12,7 @@ mod world;
 pub(super) use safety::Safety;
 pub(super) use timer::Timer;
 pub(super) use world::World;
+pub(crate) use world::{Crossings, Step};
 #[cfg(test)]
 mod tests;
 
