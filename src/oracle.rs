@@ -1,5 +1,7 @@
 //! Independent evaluation of partial-order hand solutions on fresh VM runs.
+mod compare;
 mod predicate;
+pub(crate) use compare::compare;
 
 use crate::{
     goal::{Expr, View},

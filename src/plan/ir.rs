@@ -1,5 +1,7 @@
 //! Ground a slice of the dezorkify ZIL sidecar against the original story.
+mod facts;
 mod globals;
+mod handlers;
 mod safety;
 mod timer;
 mod world;
@@ -11,7 +13,7 @@ mod tests;
 
 use super::{Leaf, Model, Rule, Spec, Vm, roots};
 use crate::{begin, goal, objects};
-use anyhow::{Context, Result, ensure};
+use anyhow::{Result, ensure};
 use serde_json::Value;
 use std::collections::{BTreeSet, HashMap};
 
@@ -195,7 +197,7 @@ impl<'a> Code<'a> {
     }
 
     fn attribute(&self, id: u64, bit: u64, set: bool, scope: &str, output: &mut Vec<Rule>) {
-        let Some(noun) = nouns(self.ir, id).into_iter().next() else {
+        let Some(noun) = handlers::phrase(self.ir, id) else {
             return;
         };
         let actions = self.door_actions(id, bit, set);
@@ -204,7 +206,9 @@ impl<'a> Code<'a> {
         };
         for row in self.unary() {
             let mut emit = |mut requires: Vec<String>| {
-                requires.push(scope.to_owned());
+                if !scope.is_empty() {
+                    requires.push(scope.to_owned());
+                }
                 let before = flag(id, bit, !set);
                 if !requires.contains(&before) {
                     requires.push(before)
@@ -239,12 +243,57 @@ impl<'a> Code<'a> {
         }
     }
 
+    fn return_edges(
+        &self,
+        exit: &Value,
+        word: &str,
+        scope: &str,
+        output: &mut Vec<Rule>,
+        doors: &mut BTreeSet<(u64, u64, bool, String)>,
+    ) {
+        let Some(body) = exit["routine"].as_u64().and_then(|id| self.bodies.get(&id)) else {
+            return;
+        };
+        for site in *body {
+            if site["op"] != "ret" {
+                continue;
+            }
+            let Some(to) = literal(&site["operands"][0])
+                .filter(|n| rows(&exit["returns"]).iter().any(|x| x == n))
+            else {
+                continue;
+            };
+            let Some(dest) = object(self.ir, to) else {
+                continue;
+            };
+            let mut requires = facts::requirements(self, body, site);
+            requires.push(scope.to_owned());
+            for (test, when) in guards(body, site) {
+                if test["op"] == "test_attr"
+                    && let (Some(id), Some(bit)) =
+                        (literal(&test["operands"][0]), literal(&test["operands"][1]))
+                {
+                    doors.insert((id, bit, when, scope.to_owned()));
+                }
+            }
+            let mut effects = vec![format!("global:0={to}")];
+            if let Some(name) = dest["name"].as_str().filter(|n| !n.is_empty()) {
+                effects.push(format!("room={name}"));
+            }
+            output.push(Rule {
+                command: word.to_string(),
+                requires,
+                effects,
+            });
+        }
+    }
+
     fn exits(&self, output: &mut Vec<Rule>) -> World {
         let mut world = World::default();
         let exits = &self.ir["exits"];
         let mut doors = BTreeSet::new();
         for e in rows(&exits["exits"]) {
-            let (Some(from), Some(to)) = (e["object"].as_u64(), e["to"].as_u64()) else {
+            let Some(from) = e["object"].as_u64() else {
                 continue;
             };
             let Some(direction) = rows(&exits["directions"])
@@ -261,9 +310,21 @@ impl<'a> Code<'a> {
                 continue;
             };
             let scope = format!("global:0={from}");
+            if e["kind"] == "routine" {
+                self.return_edges(e, word, &scope, output, &mut doors);
+                continue;
+            }
+            let Some(to) = e["to"].as_u64() else { continue };
             let mut requires = vec![scope.clone()];
             let gate = match e["kind"].as_str() {
                 Some("to") => None,
+                Some("global") => {
+                    let Some(var @ 16..=255) = e["global"].as_u64() else {
+                        continue;
+                    };
+                    requires.push(format!("global:{}!=0", var - 16));
+                    None
+                }
                 Some("attribute") => {
                     let a = &e["attribute"];
                     let (Some(id), Some(bit), Some(set)) = (
@@ -279,7 +340,9 @@ impl<'a> Code<'a> {
                 }
                 _ => continue,
             };
-            world.edge(from, to, word, gate, world::interception(self, e));
+            if e["kind"] != "global" {
+                world.edge(from, to, word, gate, world::interception(self, e));
+            }
             let mut effects = vec![format!("global:0={to}")];
             if let Some(name) = object(self.ir, to)
                 .and_then(|o| o["name"].as_str())
@@ -305,32 +368,10 @@ pub(super) fn load(text: &str, vm: &mut Vm, spec: &Spec) -> Result<Model> {
     if ir.get("schema").is_none() {
         return Ok(serde_json::from_value(ir)?);
     }
-    ensure!(
-        matches!(rows(&ir["schema"]), [major,minor] if *major==1 && minor.is_u64()),
-        "unsupported ZIL IR schema"
-    );
+    let code = decode(&ir, vm)?;
+    let dispatcher = code.dispatcher;
+    ensure!(!dispatcher.is_null(), "missing unique dispatcher");
     let story_sha256 = vm.game.program.story().sha256();
-    ensure!(
-        ir["story"]["sha256"] == story_sha256 && ir["version"] == vm.game.version(),
-        "IR is for another story"
-    );
-    ensure!(
-        ir["routines"].is_array() && ir["objects"].is_array() && ir["dictionary"].is_array(),
-        "incomplete ZIL IR"
-    );
-    let dispatch = &ir["dispatch"];
-    let dispatcher = rows(&dispatch["candidates"])
-        .iter()
-        .find(|d| d["routine"].is_u64() && d["routine"] == dispatch["perform"])
-        .context("missing unique dispatcher")?;
-    let code = Code {
-        ir: &ir,
-        dispatcher,
-        bodies: rows(&ir["routines"])
-            .iter()
-            .filter_map(|r| Some((r["id"].as_u64()?, rows(&r["instructions"]))))
-            .collect(),
-    };
     let mut rules = vec![];
     globals::rules(&ir, dispatcher, &mut rules);
     let mut timers = vec![];
@@ -340,6 +381,7 @@ pub(super) fn load(text: &str, vm: &mut Vm, spec: &Spec) -> Result<Model> {
         timers = timer::discover(&code);
         world = code.exits(&mut rules);
         begin(vm, &[])?;
+        handlers::rules(&code, vm, &mut rules)?;
         protections = safety::derive(&code, vm, spec, &mut rules);
         let phases = spec.phases();
         let mut targets = BTreeSet::new();
@@ -351,6 +393,14 @@ pub(super) fn load(text: &str, vm: &mut Vm, spec: &Spec) -> Result<Model> {
                 if let Leaf::Parent(item, dest) = *fact {
                     targets.insert((item, dest));
                 }
+            }
+        }
+        for guard in rules.iter().flat_map(|rule| &rule.requires) {
+            if guard.starts_with("in=")
+                && let goal::Test::Leaf(Leaf::Parent(item, dest), _) =
+                    goal::Test::atom(guard, vm.game.story(), vm)?
+            {
+                targets.insert((item, dest));
             }
         }
         world.bind(&code, vm, &targets);
@@ -418,4 +468,75 @@ impl Code<'_> {
             }
         }
     }
+}
+
+fn decode<'a>(ir: &'a Value, vm: &Vm) -> Result<Code<'a>> {
+    ensure!(
+        matches!(rows(&ir["schema"]), [major,minor] if *major==1 && minor.is_u64()),
+        "unsupported ZIL IR schema"
+    );
+    let story_sha256 = vm.game.program.story().sha256();
+    ensure!(
+        ir["story"]["sha256"] == story_sha256 && ir["version"] == vm.game.version(),
+        "IR is for another story"
+    );
+    ensure!(
+        ir["routines"].is_array() && ir["objects"].is_array() && ir["dictionary"].is_array(),
+        "incomplete ZIL IR"
+    );
+    let dispatch = &ir["dispatch"];
+    let dispatcher = rows(&dispatch["candidates"])
+        .iter()
+        .find(|d| d["routine"].is_u64() && d["routine"] == dispatch["perform"])
+        .unwrap_or(&Value::Null);
+    Ok(Code {
+        ir,
+        dispatcher,
+        bodies: rows(&ir["routines"])
+            .iter()
+            .filter_map(|r| Some((r["id"].as_u64()?, rows(&r["instructions"]))))
+            .collect(),
+    })
+}
+
+pub(crate) fn derive(story: &[u8], text: &str) -> Result<Value> {
+    use serde_json::json;
+    let mut vm = goal::boot(story, 1)?;
+    let ir: Value = serde_json::from_str(text)?;
+    let code = decode(&ir, &vm)?;
+    let mut grounded = vec![];
+    let mut rules = vec![];
+    if !code.dispatcher.is_null() {
+        globals::rules(&ir, code.dispatcher, &mut grounded);
+    }
+    if vm.game.version() == 3 {
+        begin(&mut vm, &[])?;
+        code.exits(&mut grounded).transfers(&code, &vm, &mut rules);
+        handlers::rules(&code, &vm, &mut grounded)?;
+    }
+    rules.extend(grounded.into_iter().map(|r| json!(r)));
+    let mut unresolved = 0;
+    for routine in rows(&ir["routines"]) {
+        let body = rows(&routine["instructions"]);
+        for site in body {
+            let mut effects = vec![];
+            for e in rows(&site["effects"]) {
+                if let Some(atom) = facts::effect(e) {
+                    effects.push(atom);
+                } else if matches!(
+                    e["kind"].as_str(),
+                    Some("attribute" | "move" | "property" | "variable")
+                ) {
+                    unresolved += 1;
+                }
+            }
+            if !effects.is_empty() {
+                rules.push(json!({"routine":routine["id"],"pc":site["pc"],"requires":facts::requirements(&code,body,site),"effects":effects}));
+            }
+        }
+    }
+    Ok(json!({
+        "version":1,"story_sha256":vm.game.program.story().sha256(),
+        "dispatcher":code.dispatcher["routine"],"rules":rules,"unresolved_writes":unresolved
+    }))
 }

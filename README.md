@@ -5,6 +5,7 @@ A Rust solver for Z-machine stories of versions 3 to 5. [dezorkify](https://gith
 - [Experimental planning](docs/zil.md) derives candidate commands from dezorkify ZIL IR and checks their effects in the VM.
 - [V3 model audit](docs/audit.md) checks predicted effects against VM execution.
 - [Hand solution oracles](docs/oracle.md) check milestone dependencies and endings on fresh VM runs.
+- [Dependency comparison](docs/dependencies.md) checks evidence from recovered IR against hand solutions.
 - [Search](docs/search.md): bounded breadth-first search over literal commands, with a choice of state key.
 - [Goals](docs/goals.md): declared goals in a JSON file, judged by replaying commands from a fresh start.
 - [Scripts](docs/scripts.md): Rhai scripts that play each story of the [catalog](docs/infocom.md) up to V5 to its ending, on any seed.

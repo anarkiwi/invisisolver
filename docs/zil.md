@@ -39,7 +39,7 @@ For a goal such as `in=lunch:small mailbox`, the planner follows live parents to
 
 The [crew goal](../tests/goals/crew.json) describes one joint final state in Suspended. Waldo must have the crushed box in Central Chamber, Poet must have the cable, and Iris must be in Main Supply Room. The preferred search handles cargo before final positions and follows one route at a time. Each command runs on the VM before the next route calculation. The fallback can interleave candidates when sufficient command budget remains.
 
-The model handles direct and attribute-gated exits. Scripted transport, capacity, general visibility, indirect exchanges between actors, and arbitrary room callbacks remain incomplete. A unary handler can reveal an item when a direct-object equality guards clearing a tested flag on it. Discovering a prerequisite involving several other objects still requires more reasoning. Standalone attribute writers use the opening location.
+Dijkstra uses direct and attribute-gated exits. Regression also considers a nonzero global gate or a literal return from an exit routine. For a guarded return it follows the recovered comparisons and attribute tests. Direct-object handlers can supply literal global writes, including ones requiring an indirect tool. See [dependency comparison](dependencies.md) for the graph format and planner checks. Scripted transport, capacity, general visibility, indirect exchanges between actors, and arbitrary room callbacks remain incomplete. A unary handler can reveal an item when a direct-object equality guards clearing a tested flag on it. Discovering a prerequisite involving several other objects still requires more reasoning. Standalone attribute writers use the opening location.
 
 ### Scheduled effects
 

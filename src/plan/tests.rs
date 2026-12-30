@@ -127,3 +127,23 @@ fn prune_death_before_success_and_before_the_next_input() -> Result<()> {
     assert_eq!(plan(&rules, "global:3=2")?, ["safe"]);
     Ok(())
 }
+
+#[test]
+#[ignore = "requires fixtures"]
+fn compare_guard_uses_matching_stores_and_retries_aliases() -> Result<()> {
+    let story = fs::read("target/timed.z3")?;
+    let rules = model(
+        &story,
+        json!([
+            {"command":"red","requires":["global:3=0"],"effects":["global:3=1"]},
+            {"command":"wait","requires":[],"effects":["global:3=0"]},
+            {"command":"look","requires":["global:3!=0"],"effects":["global:4=1"]},
+            {"command":"blue","requires":["global:3!=0"],"effects":["global:4=1"]}
+        ]),
+    )?;
+    assert_eq!(
+        solve(&story, &rules, "global:4=1", 2, 1, 5)?,
+        ["red", "blue"]
+    );
+    Ok(())
+}

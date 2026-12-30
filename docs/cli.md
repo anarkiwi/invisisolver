@@ -4,6 +4,8 @@
 invisisolver STORY GOAL DEPTH [SEED [--world|--world-globals] [--states=N] [--from=FILE] COMMAND ...]
 invisisolver STORY --plan MODEL GOAL DEPTH SEED BUDGET
 invisisolver STORY --audit IR COMMANDS SEED [PROBES] [--watch=HEX,...]
+invisisolver STORY --derive IR
+invisisolver STORY --compare ORACLE GRAPH
 invisisolver STORY --oracle MODEL RUN
 invisisolver STORY --play SCRIPT [--seeds=A-B] [--trace] [--shuffle] [--order]
 invisisolver STORY --check GOALS COMMANDS
@@ -68,3 +70,7 @@ See [V3 model audit](audit.md) for input formats and coverage reports.
 ## Hand solution oracle
 
 `--oracle MODEL RUN` checks a candidate against a [partial-order hand solution](oracle.md). Use `-` for a run on standard input.
+
+## Compare inferred dependencies
+
+Use `--derive IR` to emit a graph and `--compare ORACLE GRAPH` for the [comparison report](dependencies.md).

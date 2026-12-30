@@ -36,6 +36,7 @@ pub(crate) struct World {
     gates: BTreeMap<Gate, usize>,
     containers: BTreeMap<u16, Gate>,
     take: HashMap<(u16, u16), Vec<Pickup>>,
+    can_insert: bool,
     insert: HashMap<(u16, u16), Vec<usize>>,
     reveal: HashMap<u16, (Gate, u16, usize)>,
 }
@@ -262,7 +263,11 @@ impl World {
                 if moves(body, direct, indirect).next().is_none() {
                     continue;
                 }
+                self.can_insert = true;
                 for &(item, dest) in targets {
+                    if dest == 0 {
+                        continue;
+                    }
                     if self.actors.contains_key(&dest) || self.rooms.contains(&dest) {
                         continue;
                     }
@@ -394,9 +399,13 @@ impl World {
     }
 
     pub(crate) fn routes(&self, mem: &[u8], fact: &Leaf, left: usize) -> Vec<Vec<usize>> {
-        if let Leaf::Room(name) = fact {
-            if let Some(&to) = self.names.get(name)
-                && to != 0
+        let destination = match fact {
+            Leaf::Room(name) => self.names.get(name).copied(),
+            Leaf::Global(0, goal::Compare::Eq, id) => Some(*id as u16),
+            _ => None,
+        };
+        if let Some(to) = destination {
+            if self.rooms.contains(&to)
                 && let Some((&id, actor)) = self.actors.iter().find(|(_, a)| a.prefix.is_empty())
                 && let Some(path) = self.route(mem, id, goal::global(mem, 0) as u16, to)
                 && path.len() <= left
@@ -522,4 +531,95 @@ fn direct_binding(test: &Value, direct: u64) -> Option<u16> {
     };
     (test["op"] == "je" && role["variable"] == direct).then_some(())?;
     u16::try_from(literal(value)?).ok()
+}
+
+impl World {
+    fn actor_edges(&self, output: &mut Vec<Value>) {
+        for (&actor, a) in &self.actors {
+            if a.prefix.is_empty() {
+                continue;
+            }
+            for (from, exits) in &self.exits {
+                for edge in exits {
+                    if edge.intercepted == Some(actor) {
+                        continue;
+                    }
+                    let mut requires = vec![format!("in=#{actor}:#{from}")];
+                    if let Some((id, bit, set)) = edge.gate {
+                        requires.push(super::flag(id.into(), bit.into(), set));
+                    }
+                    output.push(serde_json::json!({"kind":"actor-exit","requires":requires,
+                        "effects":[format!("in=#{actor}:#{}",edge.to)]}));
+                }
+            }
+        }
+    }
+
+    pub(super) fn transfers(&mut self, code: &Code, vm: &Vm, output: &mut Vec<Value>) {
+        let targets = (1..=vm.game.objects()).map(|item| (item, 0)).collect();
+        self.bind(code, vm, &targets);
+        self.actor_edges(output);
+        let mem = vm.memory();
+        let mut items = BTreeMap::<u16, BTreeSet<u16>>::new();
+        let mut keys: Vec<_> = self.take.keys().copied().collect();
+        keys.sort_unstable();
+        for (actor, item) in keys {
+            if item == actor || self.rooms.contains(&item) {
+                continue;
+            }
+            let Some(pickup) = self.take[&(actor, item)]
+                .iter()
+                .find(|p| p.tests.iter().all(|&g| holds(mem, g)))
+            else {
+                continue;
+            };
+            let mut requires: Vec<_> = pickup
+                .tests
+                .iter()
+                .map(|&(id, bit, set)| super::flag(id.into(), bit.into(), set))
+                .collect();
+            let mut seen = BTreeSet::new();
+            let mut parent = objects::parent(mem, item);
+            while parent != 0 && seen.insert(parent) {
+                if let Some(&(id, bit, set)) = self.containers.get(&parent) {
+                    requires.push(super::flag(id.into(), bit.into(), set));
+                }
+                if self.rooms.contains(&parent) {
+                    requires.push(if self.actors[&actor].prefix.is_empty() {
+                        format!("global:0={parent}")
+                    } else {
+                        format!("within=#{actor}:#{parent}")
+                    });
+                    break;
+                }
+                parent = objects::parent(mem, parent);
+            }
+            output.push(serde_json::json!({"kind":"pickup","requires":requires,"effects":[format!("in=#{item}:#{actor}")]}));
+            items.entry(actor).or_default().insert(item);
+        }
+        if !self.can_insert {
+            return;
+        }
+        let mut destinations = BTreeMap::new();
+        for (&dest, &(_, bit, set)) in &self.containers {
+            if noun(code, dest).is_some() {
+                destinations.insert(dest, super::flag(dest.into(), bit.into(), set));
+                let mut writers = vec![];
+                let parent = objects::parent(mem, dest);
+                if self.rooms.contains(&parent) {
+                    code.attribute(
+                        dest.into(),
+                        bit.into(),
+                        set,
+                        &format!("global:0={parent}"),
+                        &mut writers,
+                    );
+                    output.extend(writers.iter().map(|rule| serde_json::json!(rule)));
+                }
+            }
+        }
+        for (actor, cargo) in items {
+            output.push(serde_json::json!({"transfer":{"actor":actor,"items":cargo,"destinations":destinations}}));
+        }
+    }
 }

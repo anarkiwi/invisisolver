@@ -1,0 +1,11 @@
+{
+  "story_sha256": "37084966477dff679282de42974b2077156b1bd68fad92a65d4ea94d8eb64d79",
+  "goals": [
+    {"id": "equip", "final": {"all": [
+      "in=brass lantern:cretin",
+      "in=sword:cretin",
+      "set=trophy case,11",
+      "set=trap door,11"
+    ]}}
+  ]
+}

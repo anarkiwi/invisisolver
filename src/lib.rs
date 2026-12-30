@@ -14,6 +14,8 @@ use std::{collections::BTreeSet, env, fs};
 use vm::{Game, State, Vm};
 
 const USAGE: &str = "usage: invisisolver STORY GOAL DEPTH [SEED [--world|--world-globals] [--states=N] [--from=FILE] COMMAND ...]
+       invisisolver STORY --derive IR
+       invisisolver STORY --compare ORACLE GRAPH
        invisisolver STORY --oracle MODEL RUN
        invisisolver STORY --audit IR COMMANDS SEED [PROBES] [--watch=HEX,...]
        invisisolver STORY --plan MODEL GOAL DEPTH SEED BUDGET
@@ -122,6 +124,24 @@ pub fn cli() -> Result<()> {
     let args = env::args().skip(1).collect::<Vec<_>>();
     match args.as_slice() {
         [flag, suite, policy] if flag == "--evaluate" => study::run(suite, policy),
+        [file, flag, ir] if flag == "--derive" => {
+            println!(
+                "{}",
+                plan::derive(&fs::read(file)?, &fs::read_to_string(ir)?)?
+            );
+            Ok(())
+        }
+        [file, flag, oracle, graph] if flag == "--compare" => {
+            println!(
+                "{}",
+                oracle::compare(
+                    &fs::read(file)?,
+                    &fs::read_to_string(oracle)?,
+                    &fs::read_to_string(graph)?
+                )?
+            );
+            Ok(())
+        }
         [file, flag, model, run] if flag == "--oracle" => oracle::run(&fs::read(file)?, model, run),
         [file, flag, ir, commands, seed, rest @ ..] if flag == "--audit" => {
             audit::run(file, ir, commands, seed, rest)
