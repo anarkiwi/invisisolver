@@ -1,5 +1,7 @@
 # Search
 
+See [Planning from recovered ZIL](zil.md) for the proposed command generator and its replay checks.
+
 The search looks for the shortest sequence of the given commands that reaches a goal. It is breadth-first: it types every command in every state of one depth before it goes a level deeper, and it keeps a state only if its key is new.
 
 ```sh

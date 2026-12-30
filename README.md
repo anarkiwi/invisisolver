@@ -2,6 +2,7 @@
 
 A Rust solver for Z-machine stories of versions 3 to 5. [dezorkify](https://github.com/anarkiwi/dezorkify) is its interpreter.
 
+- [Planning from recovered ZIL](docs/zil.md) proposes how to generate commands and check their effects.
 - [Search](docs/search.md): bounded breadth-first search over literal commands, with a choice of state key.
 - [Goals](docs/goals.md): declared goals in a JSON file, judged by replaying commands from a fresh start.
 - [Scripts](docs/scripts.md): Rhai scripts that play each story of the [catalog](docs/infocom.md) up to V5 to its ending, on any seed.

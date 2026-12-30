@@ -1,4 +1,6 @@
-# Shapes the compiler and library leave
+# Binary evidence for recovered ZIL
+
+The [ZIL consumer proposal](zil.md) uses these measurements to check what recovery exposes. The counts below describe binary structure and have a different sample from the ZIL study.
 
 Every story of the catalog came from one compiler and descendants of one library. `tools/premise.py` measures four shapes that this should leave in a story file. A decompiler to the source idioms can rely on a shape only where it holds.
 
