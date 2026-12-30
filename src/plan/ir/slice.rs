@@ -6,6 +6,7 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 mod contexts;
+mod symbolic;
 #[cfg(test)]
 mod tests;
 
@@ -75,7 +76,8 @@ impl Path {
         }
     }
 
-    fn conditions(&mut self, code: &Code, body: &[Value], site: &Value) -> bool {
+    fn conditions(&mut self, code: &Code, frame: &contexts::Frame, site: &Value) -> bool {
+        let body = frame.body;
         self.requires.extend(facts::requirements(code, body, site));
         for (test, when) in guards(body, site) {
             if test["op"] == "test_attr"
@@ -113,7 +115,13 @@ impl Path {
                     if test["op"] != "je" {
                         continue;
                     }
-                    let Some(p) = owner(body, test) else {
+                    if let Some((slot, delta)) = symbolic::adjustment(body, test) {
+                        let before = (values[0] as i16).wrapping_sub(delta);
+                        self.requires.insert(format!("global:{slot}={before}"));
+                        continue;
+                    }
+                    let Some(p) = symbolic::parent(frame, test).or_else(|| owner(body, test))
+                    else {
                         return false;
                     };
                     if p != 0 && values[0] != 0 {
@@ -199,6 +207,7 @@ type Write<'a> = (u64, &'a Value, Term);
 #[derive(Default)]
 struct Index<'a> {
     inventory: bool,
+    rooms: BTreeSet<u64>,
     frames: HashMap<u64, contexts::Frame<'a>>,
     handlers: HashMap<u64, Vec<&'a Value>>,
     actions: HashMap<u64, Vec<&'a Value>>,
@@ -207,30 +216,38 @@ struct Index<'a> {
     receivers: HashMap<u64, Vec<(u64, u64)>>,
     writes: BTreeMap<Leaf, Vec<(u64, &'a Value)>>,
     flags: BTreeMap<(u64, bool), Vec<Write<'a>>>,
+    destinations: BTreeMap<u64, Vec<Write<'a>>>,
+    adjustments: BTreeMap<u8, Vec<(u64, &'a Value, i16)>>,
     transfers: BTreeMap<u64, Vec<Write<'a>>>,
 }
 
 impl<'a> Index<'a> {
-    fn record(&mut self, code: &Code, vm: &Vm, r: u64, ins: &Value, site: &'a Value) {
+    fn record(&mut self, code: &Code, vm: &Vm, r: u64, ins: &'a Value, site: &'a Value) {
         let operand = |i: usize| {
             site["operands"][i]
                 .as_u64()
                 .map(Constant)
                 .or_else(|| term(ins, i))
         };
-        if let (Some(source), Some(Constant(n))) = (operand(0), operand(1)) {
-            match ins["op"].as_str() {
-                Some("insert_obj") => self.transfers.entry(n).or_default().push((r, site, source)),
-                Some(op @ ("set_attr" | "clear_attr")) => {
-                    self.flags
-                        .entry((n, op == "set_attr"))
-                        .or_default()
-                        .push((r, site, source));
-                }
-                _ => {}
-            }
+        if ins["op"] == "insert_obj" || ins["op"] == "remove_obj" {
+            self.moves(r, ins, site, operand);
+            return;
+        }
+        if let (Some(source), Some(Constant(n)), Some(op @ ("set_attr" | "clear_attr"))) =
+            (operand(0), operand(1), ins["op"].as_str())
+        {
+            self.flags
+                .entry((n, op == "set_attr"))
+                .or_default()
+                .push((r, site, source));
         }
         for e in rows(&ins["effects"]) {
+            if let Some((slot, delta)) = symbolic::step(e) {
+                self.adjustments
+                    .entry(slot)
+                    .or_default()
+                    .push((r, site, delta));
+            }
             let keys: &[&str] = match e["kind"].as_str() {
                 Some("variable") => &["variable", "value"],
                 Some("property") if !e["value"].is_null() => &["object", "property", "value"],
@@ -347,7 +364,9 @@ fn ground(
                     && !held
                     && n != u64::from(who)
                     && (slot["search_mask"] == 0
-                        || flags.iter().any(|v| *v == "CARRIED" || *v == "HELD"))
+                        || flags
+                            .iter()
+                            .any(|v| *v == "CARRIED" || *v == "HELD" || *v == "TAKE"))
                 {
                     let mut carried = branch.clone();
                     carried.requires.insert(format!("in=#{n}:#{who}"));
@@ -410,17 +429,30 @@ impl<'a> Index<'a> {
         let mut bind = |item: u16, sites: &[Write<'a>]| {
             for &(r, site, source) in sites {
                 let mut path = Path::default();
+                if source == Variable(16)
+                    && !self.rooms.is_empty()
+                    && !self.rooms.contains(&u64::from(item))
+                {
+                    continue;
+                }
                 if path.bind(source, item.into()) {
                     pending.push((r, site, path, Vec::new()));
                 }
             }
         };
         let effect = match *fact {
-            Leaf::Parent(item, p) if p != 0 => {
+            Leaf::Parent(item, p) => {
                 if let Some(sites) = self.transfers.get(&p.into()) {
                     bind(item, sites);
                 }
-                format!("in=#{item}:#{p}")
+                if p == 0 {
+                    format!("out=#{item}")
+                } else {
+                    if let Some(sites) = self.destinations.get(&item.into()) {
+                        bind(p, sites);
+                    }
+                    format!("in=#{item}:#{p}")
+                }
             }
             Leaf::Flag(id, b, w) => {
                 if let Some(sites) = self.flags.get(&(b.into(), w)) {
@@ -428,7 +460,18 @@ impl<'a> Index<'a> {
                 }
                 super::flag(id.into(), b.into(), w)
             }
-            Leaf::Global(v, goal::Compare::Eq, n) => format!("global:{v}={n}"),
+            Leaf::Global(v, goal::Compare::Eq, n) => {
+                let initial = goal::global(vm.memory(), v);
+                for &(r, site, delta) in self.adjustments.get(&v).into_iter().flatten() {
+                    if n.cmp(&initial) == delta.cmp(&0) {
+                        let mut path = Path::default();
+                        path.requires
+                            .insert(format!("global:{v}={}", n.wrapping_sub(delta)));
+                        pending.push((r, site, path, Vec::new()));
+                    }
+                }
+                format!("global:{v}={n}")
+            }
             Leaf::Property(id, p, goal::Compare::Eq, n) => format!("property:#{id}:{p}={n}"),
             _ => return,
         };
@@ -439,7 +482,7 @@ impl<'a> Index<'a> {
 
         while let Some((r, site, mut path, mut chain)) = pending.pop() {
             let frame = &self.frames[&r];
-            if !path.conditions(code, frame.body, site)
+            if !path.conditions(code, frame, site)
                 || !frame.specialize(&mut path)
                 || !seen.insert((r, path.clone()))
             {
@@ -488,6 +531,7 @@ pub(super) fn regress(
     };
     let mut index = Index::new(code, vm, paths, blocked);
     index.inventory = inventory;
+    index.rooms = code.exit_rooms();
     let mut pending = goals.clone();
     let mut seen = BTreeSet::new();
     let mut derived = Vec::new();

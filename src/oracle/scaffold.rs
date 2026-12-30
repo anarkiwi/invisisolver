@@ -220,11 +220,20 @@ type Signature<'a> = (
     Vec<Option<usize>>,
     BTreeMap<usize, Option<super::machine::Cursor>>,
 );
-type Projection<'a> = (Vec<u8>, Vec<bool>, Vec<&'a str>, Vec<(usize, usize)>);
+#[derive(Hash, PartialEq, Eq)]
+enum Position {
+    Objects(Vec<u8>),
+    Decisions {
+        room: i16,
+        parents: Vec<u16>,
+        commands: Vec<usize>,
+    },
+}
+type Projection<'a> = (Position, Vec<bool>, Vec<&'a str>, Vec<(usize, usize)>);
 type Branch<'a> = (std::rc::Rc<Node<'a>>, std::vec::IntoIter<usize>);
 
 // Exact snapshots deduplicate branches with equivalent obligations. The smaller
-// object and target projection affects priority only.
+// projection of the position and goals affects priority only.
 struct Frontier<'a> {
     pending: BTreeMap<Priority, VecDeque<Branch<'a>>>,
     seen: HashMap<Signature<'a>, Seen>,
@@ -279,6 +288,7 @@ impl<'a> Frontier<'a> {
         let mut distance = None;
         let mut commands: BTreeSet<_> = prep.iter().copied().collect();
         let mut repeat = false;
+        let mut recovery = BTreeSet::new();
         for job in ready {
             let (facts, via) = self.goals.target(job, self.monitor, &h);
             if facts.is_empty() {
@@ -295,13 +305,41 @@ impl<'a> Frontier<'a> {
                 && path.last().is_some_and(|&id| {
                     suggestions.contains(&id) && facts.iter().any(|fact| index.retry(vm, id, fact))
                 });
+            if ranks.is_some()
+                && let Job::Step(i) = job
+                && let Some(Some(cursor)) = h.cursors.get(&i)
+                && h.achieved.contains(&(i, cursor.state))
+                && self.monitor.machines[&i].states[cursor.state]
+                    .target
+                    .as_ref()
+                    .is_some_and(|target| !target.holds(&view))
+            {
+                recovery.extend(suggestions.iter().copied());
+            }
             commands.extend(suggestions);
         }
         let distance = distance.unwrap_or_default();
         if !commands.is_empty() {
             let mem = vm.memory();
             let world = (
-                mem[crate::objects::entries(mem)].to_vec(),
+                if self.scheduler.is_some() {
+                    Position::Decisions {
+                        room: goal::global(mem, 0),
+                        parents: self
+                            .facts
+                            .iter()
+                            .filter_map(|fact| match fact {
+                                Leaf::Parent(item, p) if *p != 0 => {
+                                    Some(crate::objects::parent(mem, *item))
+                                }
+                                _ => None,
+                            })
+                            .collect(),
+                        commands: commands.iter().copied().collect(),
+                    }
+                } else {
+                    Position::Objects(mem[crate::objects::entries(mem)].to_vec())
+                },
                 self.facts
                     .iter()
                     .map(|l| l.holds(&view))
@@ -324,7 +362,7 @@ impl<'a> Frontier<'a> {
             });
             let only_clock = work.is_empty();
             let buckets = if let Some(schedule) = ranks {
-                schedule.order(work, advance, &prep)
+                schedule.order(work, advance, &prep, &recovery)
             } else {
                 vec![(true, work), (only_clock, advance)]
             };

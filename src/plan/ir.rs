@@ -2,6 +2,7 @@
 mod facts;
 mod globals;
 mod handlers;
+mod input;
 mod moves;
 mod safety;
 mod slice;
@@ -105,6 +106,14 @@ fn guards<'a>(
 }
 
 impl<'a> Code<'a> {
+    fn exit_rooms(&self) -> BTreeSet<u64> {
+        rows(&self.ir["exits"]["exits"])
+            .iter()
+            .flat_map(|e| [&e["object"], &e["to"]])
+            .filter_map(Value::as_u64)
+            .collect()
+    }
+
     fn unary(&self) -> impl Iterator<Item = &'a Value> {
         rows(&self.ir["syntax"]["alternatives"])
             .iter()
@@ -390,6 +399,7 @@ pub(super) fn load(text: &str, vm: &mut Vm, spec: &Spec, inventory: bool) -> Res
         begin(vm, &[])?;
         let handlers = rules.len();
         handlers::rules(&code, vm, &mut rules)?;
+        input::rules(&code, &mut rules);
         let (exits, actions) = rules.split_at_mut(handlers);
         world.bind_returns(&code, vm, exits, actions)?;
         protections = safety::derive(&code, vm, spec, &mut rules);
@@ -497,8 +507,8 @@ impl Code<'_> {
 
 fn decode<'a>(ir: &'a Value, vm: &Vm) -> Result<Code<'a>> {
     ensure!(
-        matches!(rows(&ir["schema"]), [major,minor] if *major==1 && minor.as_u64().is_some_and(|v| v>=3)),
-        "unsupported ZIL IR schema, expected 1.3 or later in major version 1"
+        matches!(rows(&ir["schema"]), [major,minor] if *major==1 && minor.as_u64().is_some_and(|v| v>=4)),
+        "unsupported ZIL IR schema, expected 1.4 or later in major version 1"
     );
     let story_sha256 = vm.game.program.story().sha256();
     ensure!(
@@ -538,6 +548,7 @@ pub(crate) fn derive(story: &[u8], text: &str) -> Result<Value> {
         begin(&mut vm, &[])?;
         code.exits(&mut grounded).transfers(&code, &vm, &mut rules);
         handlers::rules(&code, &vm, &mut grounded)?;
+        input::rules(&code, &mut grounded);
     }
     rules.extend(grounded.into_iter().map(|r| json!(r)));
     let mut unresolved = 0;

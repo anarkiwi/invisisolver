@@ -1,10 +1,10 @@
 # Planning from recovered ZIL
 
-The experimental planner reads [dezorkify ZIL recovery data](https://github.com/anarkiwi/dezorkify/blob/7744e847/docs/zil-ir.md). It links writes to candidate inputs, executes them in the original story and replays a solution from a fresh start. The player supplies a goal. The planner supplies the commands.
+The experimental planner reads [dezorkify ZIL recovery data](https://github.com/anarkiwi/dezorkify/blob/b72655ac/docs/zil-ir.md). It links writes to candidate inputs, executes them in the original story and replays a solution from a fresh start. The player supplies a goal. The planner supplies the commands.
 
 ## Experimental planner
 
-[Build the solver and prepare the fixtures](../README.md#build). Separately install dezorkify with `zil --ir` and its [matching MLIR plugin](https://github.com/anarkiwi/dezorkify/blob/7744e847/docs/zil.md#mlir-setup). The runtime dependency pinned by Cargo provides the VM. Regenerate older sidecars with the CLI and plugin at the pinned revision. The solver requires IR 1.3 or later in the 1.x series.
+[Build the solver and prepare the fixtures](../README.md#build). Separately install dezorkify with `zil --ir` and its [matching MLIR plugin](https://github.com/anarkiwi/dezorkify/blob/b72655ac/docs/zil.md#mlir-setup). The runtime dependency pinned by Cargo provides the VM. Regenerate older sidecars with the CLI and plugin at the pinned revision. The solver requires IR 1.4 or later in the 1.x series.
 
 ```sh
 umask 077
@@ -31,7 +31,13 @@ Recovery is partial. It needs a selected dispatcher. It can miss other vocabular
 
 ### Following writes back to commands
 
-For V3, `--plan`, `--scaffold`, `--execute` and `--causal` index the recovered `effect_paths` contexts for the requested facts. Each root must match the dispatcher stage, operand read and action or property receiver. Calls retain their context arguments, defaults and site guards. Within a routine, regression excludes sites reachable only through forbidden observations. Missing context data disables this inference. The planner starts at literal flag, property and global writes, attribute writes through routine arguments, and moves to a known parent. It follows callers until it reaches a syntax handler or a direct or indirect object handler. It substitutes arguments from operand origins and carries branch conditions across calls. A property read feeding an indirect call can bind the receiver through its recovered routine field. Repeated visits with identical bindings and requirements share one result.
+For V3, `--plan`, `--scaffold`, `--execute` and `--causal` index the recovered `effect_paths` contexts for the requested facts. Each root must match the dispatcher stage, operand read and action or property receiver. Calls retain their context arguments, defaults and site guards. Within a routine, regression excludes sites reachable only through forbidden observations. Missing context data disables this inference. The planner starts at literal flag, property and global writes, attribute writes through routine arguments, moves to a known or symbolic parent, and removals of objects identified by the call context. It follows callers until it reaches a syntax handler or a direct or indirect object handler. It substitutes arguments from operand origins and carries branch conditions across calls. A property read feeding an indirect call can bind the receiver through its recovered routine field. Repeated visits with identical bindings and requirements share one result.
+
+For a transfer at a control-flow join the adapter pairs each symbolic operand row with the guards for the same join and incoming edge. If a call obscures a symbolic value, the corresponding edge origin can still suggest a candidate for replay. A destination read from the status room must match a known room when exit data is available.
+
+For a comparison of a unit increment or decrement against a literal, regression subtracts the adjustment to obtain the preceding value. The planner derives successive commands back to the initial counter value in the direction of the adjustment. Wraparound paths and resets during play may require other producers.
+
+A room handler can read its own input. For a single dictionary word the adapter follows the first token through comparisons in the handler. It scopes the resulting commands to the room and the input instruction.
 
 A comparison against a child or sibling in an inventory traversal can imply a prerequisite at routine entry. In Zork I the egg must be among the thief’s possessions for the release routine to open it. Regression asks how to put it there, then follows the recipient’s handler back to a two-object action. An applicable transfer takes precedence over ordinary insertion. The [fixture tests](../src/plan/ir/slice/tests.rs) exercise the same inference with different objects and a callback phase guard.
 
@@ -41,7 +47,7 @@ The rules are hypotheses. Computed predicates, redispatch, changes to globals be
 
 ### Actors, routes and containers
 
-The V3 adapter finds actor candidates in literal comparisons with the dispatcher's actor variable. It retains original object IDs to distinguish actors with identical names. The opening actor can take unaddressed commands when the status global names a separate room. When the status global selects the actor, movement uses that actor's parent. Addressed commands carry the actor's dictionary name.
+The V3 adapter finds actor candidates in literal comparisons with the dispatcher's actor variable. It retains original object IDs to distinguish actors with identical names. The opening actor can take unaddressed commands when the status global names a separate room. When an actor is aboard a vehicle, routing starts from the enclosing room and follows live parents again after each action. Containers shared with the actor require no opening for access from within. Addressed commands carry the actor's dictionary name.
 
 The planner builds a directed graph from exits. Dijkstra's algorithm charges one command per edge and an extra command for a closed gate with an identified opener. A room callback can intercept an exit for one actor. The adapter recognizes an early return guarded by equalities on dispatch phase, actor, movement action and direction. For example, Suspended's Central Chamber intercepts Iris going northeast. Poet can take that exit.
 
@@ -55,7 +61,7 @@ Routing also considers global gates and guarded literal destinations returned by
 
 ### Scheduled effects
 
-In V3 the planner consumes [story-managed queues](https://github.com/anarkiwi/dezorkify/blob/7744e847/docs/zil-ir.md#story-managed-queues) from `effect_paths.queues`. A missing queue disables this inference. At each prompt it evaluates supported zero tests and clock comparisons into the scanner, reads the current base and starting offset, and checks each record's enable flag, delay and packed callback. Record offsets and stride are bytes.
+In V3 the planner consumes [story-managed queues](https://github.com/anarkiwi/dezorkify/blob/b72655ac/docs/zil-ir.md#story-managed-queues) from `effect_paths.queues`. A missing queue disables this inference. At each prompt it evaluates supported zero tests and clock comparisons into the scanner, reads the current base and starting offset, and checks each record's enable flag, delay and packed callback. Record offsets and stride are bytes.
 
 A callback context can lead to writes in helpers and to enabled registrations of other callbacks. A lookup by itself can identify an existing record. Scheduling a successor requires a nonzero enable write and no conflicting or unknown enable or delay writes. An inventory traversal can make possession of a particular object a prerequisite. For example, Zork I's thief can open the egg during a turn scan after acquiring it. Set `INVISISOLVER_TRACE=1` to inspect `queue` lines for potential effects. Replay determines which branches actually execute.
 
@@ -196,6 +202,8 @@ Set `INVISISOLVER_TRACE=1` to log attempted paths, story responses and milestone
 `--causal` is an experimental extension of `--execute`. It accepts the same objectives and uses the same replay checker. The planner builds a dependency graph from grounded writers. Each writer needs all its guards. Only requirements shared by every alternative writer propagate to the target. A worklist computes this closure through cycles. A state's `via` filters the final writers. For V3 syntax slots with an unrestricted search mask or inventory access, the planner also considers carried objects. This keeps the oracle's `here` test specific to objects directly in the room.
 
 At each prompt, the planner evaluates nested predicates in the VM. It can pursue any missing member of a conjunction. A satisfied disjunction needs no further work. Only common prerequisites of alternative branches receive protection. The planner also looks ahead to required goals still blocked behind ordering gates. Milestone credit persists while the planner checks possession, flags and other live requirements again on each turn.
+
+The causal queue gives priority to recovering a previously achieved state target when its machine returns to that state. Active deadlines and safety preparations retain priority. To recognize repeated decisions, it compares the status room, locations of target items, available commands, goal facts, milestone history and machine states. This affects queue order only. Snapshot deduplication still uses the full VM state and obligations.
 
 Commands that contradict another goal's prerequisites can be deferred. When two objectives want incompatible values, `strategy_after` can break the tie. The scheduler orders candidates by active response and state deadlines, preparation, threats to held facts, conflicts, shared first actions and estimated travel. The location of the player can change during routing. Inferred dependencies affect priority only. Unmodeled writers, stale facts, randomness and alternative routes can defeat these estimates. Only the declared constraints and actual VM observations establish a violation.
 
