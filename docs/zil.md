@@ -31,7 +31,7 @@ Recovery is partial. It needs a selected dispatcher. It can miss other vocabular
 
 ### Following writes back to commands
 
-For V3, `--plan`, `--scaffold` and `--execute` index the recovered `effect_paths` contexts for the requested facts. Each root must match the dispatcher stage, operand read and action or property receiver. Calls retain their context arguments, defaults and site guards. Within a routine, regression excludes sites reachable only through forbidden observations. Missing context data disables this inference. The planner starts at literal flag, property and global writes, attribute writes through routine arguments, and moves to a known parent. It follows callers until it reaches a syntax handler or a direct or indirect object handler. It substitutes arguments from operand origins and carries branch conditions across calls. A property read feeding an indirect call can bind the receiver through its recovered routine field. Repeated visits with identical bindings and requirements share one result.
+For V3, `--plan`, `--scaffold`, `--execute` and `--causal` index the recovered `effect_paths` contexts for the requested facts. Each root must match the dispatcher stage, operand read and action or property receiver. Calls retain their context arguments, defaults and site guards. Within a routine, regression excludes sites reachable only through forbidden observations. Missing context data disables this inference. The planner starts at literal flag, property and global writes, attribute writes through routine arguments, and moves to a known parent. It follows callers until it reaches a syntax handler or a direct or indirect object handler. It substitutes arguments from operand origins and carries branch conditions across calls. A property read feeding an indirect call can bind the receiver through its recovered routine field. Repeated visits with identical bindings and requirements share one result.
 
 A comparison against a child or sibling in an inventory traversal can imply a prerequisite at routine entry. In Zork I the egg must be among the thief’s possessions for the release routine to open it. Regression asks how to put it there, then follows the recipient’s handler back to a two-object action. An applicable transfer takes precedence over ordinary insertion. The [fixture tests](../src/plan/ir/slice/tests.rs) exercise the same inference with different objects and a callback phase guard.
 
@@ -190,3 +190,29 @@ At each prompt the planner works backwards from `require` through viable alterna
 The monitor checks the full predicates after every input. Search prunes observed deaths, forbidden states, failed obligations and impossible required gates. Command generation is incomplete. For example, it can aim for direct containment to satisfy a nested containment test. It cannot infer an action solely from an ending, text or instruction address. It expands line prompts only. A ready milestone means its ordering constraints permit it, even when its only known writer lacks a command.
 
 Set `INVISISOLVER_TRACE=1` to log attempted paths, story responses and milestone times to standard error. Redirect this stream to a private file.
+
+### Causal scheduling
+
+`--causal` is an experimental extension of `--execute`. It accepts the same objectives and uses the same replay checker. The planner builds a dependency graph from grounded writers. Each writer needs all its guards. Only requirements shared by every alternative writer propagate to the target. A worklist computes this closure through cycles. A state's `via` filters the final writers. For V3 syntax slots with an unrestricted search mask or inventory access, the planner also considers carried objects. This keeps the oracle's `here` test specific to objects directly in the room.
+
+At each prompt, the planner evaluates nested predicates in the VM. It can pursue any missing member of a conjunction. A satisfied disjunction needs no further work. Only common prerequisites of alternative branches receive protection. The planner also looks ahead to required goals still blocked behind ordering gates. Milestone credit persists while the planner checks possession, flags and other live requirements again on each turn.
+
+Commands that contradict another goal's prerequisites can be deferred. When two objectives want incompatible values, `strategy_after` can break the tie. The scheduler orders candidates by active response and state deadlines, preparation, threats to held facts, conflicts, shared first actions and estimated travel. The location of the player can change during routing. Inferred dependencies affect priority only. Unmodeled writers, stale facts, randomness and alternative routes can defeat these estimates. Only the declared constraints and actual VM observations establish a violation.
+
+### Checking command coverage
+
+Replay a hand run from [the oracle instructions](oracle.md#replay) or a complete search report. Keep the resulting records private.
+
+```sh
+umask 077
+solver=target/release/invisisolver
+"$solver" target/zork1.z3 --explain-run target/zork1.json tests/oracles/zork1.json target/run.json >target/coverage.json
+jq '{summary,missed_transitions}' target/coverage.json
+jq '.milestones[] | select(.coverage=="none") | {id,at,gap,target,candidates}' target/coverage.json
+```
+
+Each input lists the suggestions at the preceding prompt, using the remaining recorded length as the planning horizon. `prerequisites` lists common writer guards. The input's `conflicts` and `threats` describe ordering preferences and potential loss of live facts. A route input has no milestone completion or premature observation. Route coverage compares lines directly, ignoring case and outer whitespace. Parser synonyms can produce a mismatch.
+
+For each milestone reached after opening, `literal` records a suggested command that matched the input. For a different command, the checker restores the preceding snapshot in a separate VM. An `alternative` must achieve all milestones completed on that input and pass the immediate safety and ordering checks. A `shared` transition uses a command proposed for another milestone completed on the same input. The checker continues the original recording. A successful substitute may change later events. Coverage at a prompt does not establish that the solver can reach that prompt independently.
+
+Inspect `missed_transitions` for observations without a verified command. `no_candidates` means the planner had a target but supplied no command at that prompt. `not_suggested` means the available suggestions failed to explain the observation. Unreached or blocked goals appear separately in `milestones`.

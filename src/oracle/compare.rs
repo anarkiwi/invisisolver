@@ -184,7 +184,7 @@ impl<'a> Coverage<'a> {
     }
 }
 
-fn mandatory<'a>(
+pub(super) fn mandatory<'a>(
     gate: &'a Gate,
     closure: &BTreeMap<&'a str, BTreeSet<&'a str>>,
 ) -> BTreeSet<&'a str> {

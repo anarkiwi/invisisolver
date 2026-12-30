@@ -6,6 +6,8 @@ invisisolver STORY --plan MODEL GOAL DEPTH SEED BUDGET
 invisisolver STORY --audit IR COMMANDS SEED [PROBES] [--watch=HEX,...]
 invisisolver STORY --derive IR
 invisisolver STORY --compare ORACLE GRAPH
+invisisolver STORY --causal MODEL ORACLE DEPTH SEED BUDGET
+invisisolver STORY --explain-run MODEL ORACLE RUN
 invisisolver STORY --execute MODEL ORACLE DEPTH SEED BUDGET
 invisisolver STORY --scaffold MODEL ORACLE DEPTH SEED BUDGET
 invisisolver STORY --oracle MODEL RUN
@@ -70,6 +72,10 @@ target/release/invisisolver target/zork1.z3 goals=tests/goals/mailbox.json 4 1 '
 See [V3 model audit](audit.md) for input formats and coverage reports.
 
 ## Planning with a milestone graph
+
+`--causal MODEL ORACLE DEPTH SEED BUDGET` schedules [competing goals](zil.md#causal-scheduling) against live prerequisites. It accepts the same limits and returns the same verdict format as `--execute`.
+
+`--explain-run MODEL ORACLE RUN` [checks command coverage](zil.md#checking-command-coverage) on a recorded route. It returns JSON even for an incomplete route. Inspect `passed` for the verdict.
 
 `--execute MODEL ORACLE DEPTH SEED BUDGET` adds [execution guidance](oracle.md#execution-within-a-milestone) to milestone search.
 

@@ -47,8 +47,8 @@ pub(super) struct Step<'a> {
     id: &'a str,
     pub(super) target: Option<Predicate>,
     pub(super) via: Option<Leaf>,
-    within: Option<usize>,
-    keep: Option<Predicate>,
+    pub(super) within: Option<usize>,
+    pub(super) keep: Option<Predicate>,
     edges: Vec<(Predicate, usize)>,
 }
 
@@ -127,7 +127,7 @@ impl Spec {
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) struct Cursor {
     pub(super) state: usize,
-    entered: usize,
+    pub(super) entered: usize,
 }
 
 pub(super) type Log<'a> = BTreeMap<&'a str, Vec<Value>>;

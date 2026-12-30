@@ -20,6 +20,8 @@ const USAGE: &str = "usage: invisisolver STORY GOAL DEPTH [SEED [--world|--world
        invisisolver STORY --audit IR COMMANDS SEED [PROBES] [--watch=HEX,...]
        invisisolver STORY --scaffold MODEL ORACLE DEPTH SEED BUDGET
        invisisolver STORY --execute MODEL ORACLE DEPTH SEED BUDGET
+       invisisolver STORY --causal MODEL ORACLE DEPTH SEED BUDGET
+       invisisolver STORY --explain-run MODEL ORACLE RUN
        invisisolver STORY --plan MODEL GOAL DEPTH SEED BUDGET
        invisisolver STORY --play SCRIPT [--seeds=A-B] [--trace] [--shuffle] [--order]
        invisisolver STORY --check GOALS COMMANDS
@@ -148,8 +150,20 @@ pub fn cli() -> Result<()> {
         [file, flag, ir, commands, seed, rest @ ..] if flag == "--audit" => {
             audit::run(file, ir, commands, seed, rest)
         }
+        [file, flag, model, oracle, run] if flag == "--explain-run" => {
+            println!(
+                "{}",
+                oracle::scaffold::audit::explain(
+                    &fs::read(file)?,
+                    &fs::read_to_string(model)?,
+                    &fs::read_to_string(oracle)?,
+                    &fs::read_to_string(run)?
+                )?
+            );
+            Ok(())
+        }
         [file, flag, model, oracle, depth, seed, budget]
-            if flag == "--scaffold" || flag == "--execute" =>
+            if matches!(flag.as_str(), "--scaffold" | "--execute" | "--causal") =>
         {
             let report = oracle::scaffold::solve(
                 &fs::read(file)?,
@@ -158,7 +172,11 @@ pub fn cli() -> Result<()> {
                 depth.parse()?,
                 seed.parse()?,
                 budget.parse()?,
-                flag == "--execute",
+                match flag.as_str() {
+                    "--causal" => oracle::scaffold::Mode::Causal,
+                    "--execute" => oracle::scaffold::Mode::Execute,
+                    _ => oracle::scaffold::Mode::Scaffold,
+                },
             )?;
             println!("{report}");
             ensure!(

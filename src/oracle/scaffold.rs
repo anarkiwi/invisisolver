@@ -14,8 +14,17 @@ use std::{
     time::Instant,
 };
 
+pub(crate) mod audit;
+mod schedule;
 #[cfg(test)]
 mod tests;
+
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Mode {
+    Scaffold,
+    Execute,
+    Causal,
+}
 
 fn targets(test: &Predicate, neg: bool, out: &mut Vec<Leaf>) {
     match test {
@@ -68,6 +77,13 @@ impl Gate {
     }
 }
 
+#[derive(Clone, Copy, Debug, Ord, PartialOrd, Eq, PartialEq)]
+enum Job {
+    Step(usize),
+    Response(usize),
+    Win,
+}
+
 type Target<'a> = (&'a [Leaf], Option<&'a Leaf>);
 
 struct Goals {
@@ -101,7 +117,53 @@ impl Goals {
         }
     }
 
-    fn ready<'a>(&'a self, m: &'a Monitor, h: &History) -> Option<Vec<Target<'a>>> {
+    fn ground(
+        &self,
+        model: &str,
+        vm: &Vm,
+        monitor: &Monitor,
+        seed: u32,
+        inventory: bool,
+    ) -> Result<(Index, BTreeSet<Leaf>)> {
+        let facts = self
+            .steps
+            .iter()
+            .chain(&self.responses)
+            .chain(self.targets.values())
+            .flatten()
+            .chain(&self.win)
+            .cloned()
+            .collect();
+        let spec = Spec::grounding(
+            seed,
+            &facts,
+            match &monitor.never {
+                Some(Predicate::Goal(t)) => Some(t.clone()),
+                _ => None,
+            },
+        );
+        let index = Index::ground(model, &mut Vm::new(&vm.game, seed), &spec, inventory)?;
+        Ok((index, facts))
+    }
+
+    fn target<'a>(&'a self, job: Job, m: &'a Monitor, h: &History) -> Target<'a> {
+        match job {
+            Job::Step(i) => {
+                if let Some(Some(c)) = h.cursors.get(&i) {
+                    (
+                        self.targets.get(&(i, c.state)).unwrap_or(&self.steps[i]),
+                        m.machines[&i].states[c.state].via.as_ref(),
+                    )
+                } else {
+                    (&self.steps[i], None)
+                }
+            }
+            Job::Response(i) => (&self.responses[i], None),
+            Job::Win => (&self.win, None),
+        }
+    }
+
+    fn jobs(m: &Monitor, h: &History) -> Option<Vec<Job>> {
         let mut live = BTreeSet::new();
         let mut result = vec![];
         for &i in &m.order {
@@ -118,13 +180,13 @@ impl Goals {
         }
         for (i, r) in h.rules.iter().enumerate() {
             if r.start.is_some() {
-                result.push((self.responses[i].as_slice(), None))
+                result.push(Job::Response(i))
             }
         }
         let mut needed = BTreeSet::new();
         m.model.require.needed(h, &live, &mut needed);
         if needed.is_empty() {
-            result.push((&self.win, None))
+            result.push(Job::Win)
         }
         for &i in m.order.iter().rev() {
             let step = &m.model.milestones[i];
@@ -135,11 +197,8 @@ impl Goals {
                 && !g.met(&h.times, usize::MAX)
             {
                 g.needed(h, &live, &mut needed);
-            } else if let Some(Some(c)) = h.cursors.get(&i) {
-                let target = self.targets.get(&(i, c.state)).unwrap_or(&self.steps[i]);
-                result.push((target, m.machines[&i].states[c.state].via.as_ref()));
             } else {
-                result.push((&self.steps[i], None));
+                result.push(Job::Step(i));
             }
         }
         Some(result)
@@ -162,10 +221,7 @@ type Signature<'a> = (
     BTreeMap<usize, Option<super::machine::Cursor>>,
 );
 type Projection<'a> = (Vec<u8>, Vec<bool>, Vec<&'a str>, Vec<(usize, usize)>);
-type Branch<'a> = (
-    std::rc::Rc<Node<'a>>,
-    std::collections::btree_set::IntoIter<usize>,
-);
+type Branch<'a> = (std::rc::Rc<Node<'a>>, std::vec::IntoIter<usize>);
 
 // Exact snapshots deduplicate branches with equivalent obligations. The smaller
 // object and target projection affects priority only.
@@ -175,6 +231,9 @@ struct Frontier<'a> {
     visited: HashSet<Projection<'a>>,
     facts: &'a BTreeSet<Leaf>,
     index: &'a Index,
+    scheduler: Option<schedule::Scheduler<'a>>,
+    monitor: &'a Monitor<'a>,
+    goals: &'a Goals,
     depth: usize,
 }
 
@@ -184,8 +243,8 @@ impl<'a> Frontier<'a> {
         vm: &mut Vm,
         h: History<'a>,
         path: Vec<usize>,
-        ready: Vec<Target>,
-        random: bool,
+        ready: Vec<Job>,
+        turn: &crate::vm::Turn,
     ) {
         let n = path.len();
         let left = self.depth - n;
@@ -207,32 +266,40 @@ impl<'a> Frontier<'a> {
             return;
         }
         let prep = index.preparations(vm, left);
-        let distance = ready
-            .iter()
-            .filter_map(|(facts, _)| index.distance(vm, facts, left))
-            .min()
-            .unwrap_or_default();
+        let view = View {
+            vm,
+            text: &turn.text,
+            visited: &turn.visited,
+            ended: turn.ended,
+        };
+        let ranks = self
+            .scheduler
+            .as_ref()
+            .map(|s| s.rank(&view, &h, &ready, left, n));
+        let mut distance = None;
         let mut commands: BTreeSet<_> = prep.iter().copied().collect();
         let mut repeat = false;
-        for (facts, via) in ready {
-            if !facts.is_empty() {
-                let suggestions = index.suggestions(vm, facts, left, via);
-                repeat |= random
-                    && path.last().is_some_and(|&id| {
-                        suggestions.contains(&id)
-                            && facts.iter().any(|fact| index.retry(vm, id, fact))
-                    });
-                commands.extend(suggestions);
+        for job in ready {
+            let (facts, via) = self.goals.target(job, self.monitor, &h);
+            if facts.is_empty() {
+                continue;
             }
+            if let Some(cost) = index.distance(vm, facts, left) {
+                distance = Some(distance.map_or(cost, |d: usize| d.min(cost)));
+            }
+            let suggestions = match &ranks {
+                None => index.suggestions(vm, facts, left, via),
+                Some(schedule) => schedule.jobs.get(&job).cloned().unwrap_or_default(),
+            };
+            repeat |= turn.random
+                && path.last().is_some_and(|&id| {
+                    suggestions.contains(&id) && facts.iter().any(|fact| index.retry(vm, id, fact))
+                });
+            commands.extend(suggestions);
         }
+        let distance = distance.unwrap_or_default();
         if !commands.is_empty() {
             let mem = vm.memory();
-            let view = View {
-                vm,
-                text: "",
-                visited: &BTreeSet::new(),
-                ended: false,
-            };
             let world = (
                 mem[crate::objects::entries(mem)].to_vec(),
                 self.facts
@@ -247,7 +314,7 @@ impl<'a> Frontier<'a> {
             );
             let fresh = self.visited.insert(world);
             // Ordinary moves can advance the same queue while pursuing another goal.
-            let (advance, work): (BTreeSet<_>, BTreeSet<_>) = commands
+            let (advance, work): (Vec<_>, Vec<_>) = commands
                 .into_iter()
                 .partition(|&id| index.advances_turns(id));
             let node = std::rc::Rc::new(Node {
@@ -256,7 +323,12 @@ impl<'a> Frontier<'a> {
                 path,
             });
             let only_clock = work.is_empty();
-            for (productive, candidates) in [(true, work), (only_clock, advance)] {
+            let buckets = if let Some(schedule) = ranks {
+                schedule.order(work, advance, &prep)
+            } else {
+                vec![(true, work), (only_clock, advance)]
+            };
+            for (productive, candidates) in buckets {
                 if candidates.is_empty() {
                     continue;
                 }
@@ -285,36 +357,21 @@ pub(crate) fn solve(
     depth: usize,
     seed: u32,
     budget: usize,
-    execute: bool,
+    mode: Mode,
 ) -> Result<Value> {
     let oracle: Model = serde_json::from_str(oracle)?;
     let mut vm = goal::boot(story, seed)?;
     let (mut monitor, mut history) = Monitor::new(&oracle, &vm)?;
-    if !execute {
+    if mode == Mode::Scaffold {
         monitor.machines.retain(|_, m| m.constraints_only());
         history
             .cursors
             .retain(|i, _| monitor.machines.contains_key(i));
     }
     let goals = Goals::compile(&monitor, &history);
-    let facts = goals
-        .steps
-        .iter()
-        .chain(&goals.responses)
-        .chain(goals.targets.values())
-        .flatten()
-        .chain(&goals.win)
-        .cloned()
-        .collect();
-    let spec = Spec::grounding(
-        seed,
-        &facts,
-        match &monitor.never {
-            Some(Predicate::Goal(t)) => Some(t.clone()),
-            _ => None,
-        },
-    );
-    let index = Index::ground(model, &mut Vm::new(&vm.game, seed), &spec)?;
+    let (index, facts) = goals.ground(model, &vm, &monitor, seed, mode == Mode::Causal)?;
+    let scheduler =
+        (mode == Mode::Causal).then(|| schedule::Scheduler::new(&monitor, &goals, &index));
     let trace = std::env::var_os("INVISISOLVER_TRACE").is_some();
     let mut frontier = Frontier {
         pending: BTreeMap::new(),
@@ -322,6 +379,9 @@ pub(crate) fn solve(
         visited: HashSet::new(),
         facts: &facts,
         index: &index,
+        scheduler,
+        monitor: &monitor,
+        goals: &goals,
         depth,
     };
     let mut best = vec![];
@@ -352,7 +412,7 @@ pub(crate) fn solve(
             }
             if h.failure.is_some() || goal::death_banner(&turn.text) {
                 pruned += 1;
-            } else if let Some(ready) = goals.ready(&monitor, &h) {
+            } else if let Some(ready) = Goals::jobs(&monitor, &h) {
                 won = oracle.require.met(&h.times, n + 1)
                     && h.rules.iter().all(|r| r.start.is_none())
                     && monitor.win.holds(&view);
@@ -372,7 +432,7 @@ pub(crate) fn solve(
                     break;
                 }
                 if !turn.ended && !vm.asks_key() && n < depth && executed < budget {
-                    frontier.expand(&mut vm, h, path, ready, turn.random);
+                    frontier.expand(&mut vm, h, path, ready, &turn);
                 }
             } else {
                 pruned += 1;

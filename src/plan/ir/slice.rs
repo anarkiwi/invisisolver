@@ -198,6 +198,7 @@ struct Edge<'a> {
 type Write<'a> = (u64, &'a Value, Term);
 #[derive(Default)]
 struct Index<'a> {
+    inventory: bool,
     frames: HashMap<u64, contexts::Frame<'a>>,
     handlers: HashMap<u64, Vec<&'a Value>>,
     actions: HashMap<u64, Vec<&'a Value>>,
@@ -256,7 +257,7 @@ impl<'a> Index<'a> {
 }
 
 fn ground(
-    nouns: &HashMap<u64, String>,
+    index: &Index,
     code: &Code,
     vm: &Vm,
     path: &Path,
@@ -333,21 +334,30 @@ fn ground(
                 if !branch.bind(Variable(var), n) || !branch.compatible() {
                     continue;
                 }
-                let Some(noun) = nouns.get(&n) else {
+                let Some(noun) = index.nouns.get(&n) else {
                     continue;
                 };
                 let flags = rows(&slot["search_flags"]);
-                branch.requires.insert(
-                    if flags.iter().any(|v| {
-                        *v == "HAVE" || *v == "HELD" && !flags.iter().any(|f| *f == "ON-GROUND")
-                    }) {
-                        format!("in=#{n}:#{who}")
-                    } else {
-                        format!("here=#{n}")
-                    },
-                );
                 let mut names = words.clone();
                 names.push(noun.clone());
+                let held = flags.iter().any(|v| {
+                    *v == "HAVE" || *v == "HELD" && !flags.iter().any(|f| *f == "ON-GROUND")
+                });
+                if index.inventory
+                    && !held
+                    && n != u64::from(who)
+                    && (slot["search_mask"] == 0
+                        || flags.iter().any(|v| *v == "CARRIED" || *v == "HELD"))
+                {
+                    let mut carried = branch.clone();
+                    carried.requires.insert(format!("in=#{n}:#{who}"));
+                    candidates.push((carried, names.clone()));
+                }
+                branch.requires.insert(if held {
+                    format!("in=#{n}:#{who}")
+                } else {
+                    format!("here=#{n}")
+                });
                 candidates.push((branch, names));
             }
         }
@@ -436,7 +446,7 @@ impl<'a> Index<'a> {
                 continue;
             }
             for row in self.handlers.get(&r).into_iter().flatten() {
-                ground(&self.nouns, code, vm, &path, row, &effect, out);
+                ground(self, code, vm, &path, row, &effect, out);
             }
             if let Some(action) = role(code.dispatcher, "action")
                 && let Some((_, _, verbs)) = path.tests.iter().find(|(v, w, _)| *v == action && *w)
@@ -448,7 +458,7 @@ impl<'a> Index<'a> {
                     }
                     if branch.bind(Variable(v), n) && branch.compatible() {
                         for row in verbs.iter().filter_map(|v| self.actions.get(v)).flatten() {
-                            ground(&self.nouns, code, vm, &branch, row, &effect, out);
+                            ground(self, code, vm, &branch, row, &effect, out);
                         }
                     }
                 }
@@ -470,12 +480,14 @@ pub(super) fn regress(
     vm: &Vm,
     goals: &BTreeSet<Leaf>,
     blocked: &BTreeSet<u64>,
+    inventory: bool,
     out: &mut Vec<Rule>,
 ) {
     let Some(paths) = code.ir.get("effect_paths") else {
         return;
     };
-    let index = Index::new(code, vm, paths, blocked);
+    let mut index = Index::new(code, vm, paths, blocked);
+    index.inventory = inventory;
     let mut pending = goals.clone();
     let mut seen = BTreeSet::new();
     let mut derived = Vec::new();
