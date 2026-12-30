@@ -1,10 +1,10 @@
 # Planning from recovered ZIL
 
-The experimental planner reads [dezorkify ZIL recovery data](https://github.com/anarkiwi/dezorkify/blob/8360c614/docs/zil-ir.md). It links writes to candidate inputs, executes them in the original story and replays a solution from a fresh start. The player supplies a goal. The planner supplies the commands.
+The experimental planner reads [dezorkify ZIL recovery data](https://github.com/anarkiwi/dezorkify/blob/7744e847/docs/zil-ir.md). It links writes to candidate inputs, executes them in the original story and replays a solution from a fresh start. The player supplies a goal. The planner supplies the commands.
 
 ## Experimental planner
 
-[Build the solver and prepare the fixtures](../README.md#build). Separately install dezorkify with `zil --ir` and its [matching MLIR plugin](https://github.com/anarkiwi/dezorkify/blob/8360c614/docs/zil.md#mlir-setup). The runtime dependency pinned by Cargo provides the VM. Regenerate older sidecars with the CLI and plugin at the pinned revision. The solver requires IR 1.2 or later in the 1.x series.
+[Build the solver and prepare the fixtures](../README.md#build). Separately install dezorkify with `zil --ir` and its [matching MLIR plugin](https://github.com/anarkiwi/dezorkify/blob/7744e847/docs/zil.md#mlir-setup). The runtime dependency pinned by Cargo provides the VM. Regenerate older sidecars with the CLI and plugin at the pinned revision. The solver requires IR 1.3 or later in the 1.x series.
 
 ```sh
 umask 077
@@ -55,11 +55,11 @@ Routing also considers global gates and guarded literal destinations returned by
 
 ### Scheduled effects
 
-In V3 the planner recognizes a bounded scan over fixed-size records. It follows the indirect call back to a word load, checks that the same record supplies an enable flag and a countdown, and finds the elapsed-time global subtracted from the countdown before a conditional call. Each prompt supplies the live record range, active entries and packed routine addresses.
+In V3 the planner consumes [story-managed queues](https://github.com/anarkiwi/dezorkify/blob/7744e847/docs/zil-ir.md#story-managed-queues) from `effect_paths.queues`. A missing queue disables this inference. At each prompt it evaluates supported zero tests and clock comparisons into the scanner, reads the current base and starting offset, and checks each record's enable flag, delay and packed callback. Record offsets and stride are bytes.
 
-A callback can write a literal attribute, global or object parent, or register another callback through a queue lookup and delay setter. The planner traces these registration links backwards, including cycles. An enabled record with a nonzero delay makes its possible effects candidates. Conditions inside the callback can still prevent a write.
+A callback context can lead to writes in helpers and to enabled registrations of other callbacks. A lookup by itself can identify an existing record. Scheduling a successor requires a nonzero enable write and no conflicting or unknown enable or delay writes. An inventory traversal can make possession of a particular object a prerequisite. For example, Zork I's thief can open the egg during a turn scan after acquiring it. Set `INVISISOLVER_TRACE=1` to inspect `queue` lines for potential effects. Replay determines which branches actually execute.
 
-When the first actionable dependency has a pending event, the planner prefers the argument-free handler with the largest positive literal store to the elapsed-time global at entry. Each input consumes one command and the next snapshot determines whether to keep advancing. If the preferred search fails, it retries the phase with ordinary writers alongside the clock action, sharing the original budget. This preference can miss a shorter route or spend the budget before a retry. The next snapshot accounts for requeued events and actions that consume different amounts of time.
+For a one-tick countdown, the planner can propose `wait` when its zero-object handler calls the scanner. Milestone search defers that choice when ordinary actions can pursue other goals and advance time. For a variable clock the planner prefers the argument-free handler with the largest positive literal store to the elapsed-time global at entry. If preferred planning fails, `--plan` retries with alternative writers under the same budget. A scanner can supply deadlines even if the adapter finds no command to advance time.
 
 ### Avoiding player death
 
@@ -69,7 +69,7 @@ For V3, the planner locates inline prints of the banner and sites matching requi
 
 ### Move budgets for fatal callbacks
 
-At each prompt the planner matches enabled queue records to fatal branches by packed callback address, even when the callback never writes the requested goal. For a positive delay and a literal firing threshold, the first firing takes `max(1, delay − threshold)` unit moves. A recurring delay of −1 fires on the next scan. For an unconditional counter increment followed by a stage equality, add the remaining firings after the first, counting one scan per move.
+At each prompt the planner matches enabled queue records to fatal branches by packed callback address, even when the callback never writes the requested goal. When the scanner compares the updated delay to a literal threshold, the first firing takes `max(1, delay − threshold)` clock units at unit cost. A comparison against the original delay takes one additional scan before applying that minimum. A recurring delay of −1 fires on the next scan. For an unconditional counter increment followed by a stage equality, add the remaining firings after the first, counting one scan per move.
 
 The preferred search works on the earliest unmet safeguard first. It reserves the firing command for an action that can establish safety before the scan. An unconditional fatal branch leaves one fewer move. Working backwards from safety, each prerequisite consumes a recurring scan until the planner reaches the first firing. Earlier actions must spend strictly less than the remaining clock time in total. The search depth still counts commands.
 

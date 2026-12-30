@@ -1,20 +1,22 @@
-//! Recover countdown scans and resolve their indirect calls from live records.
+//! Resolve story queue callbacks against live records and scanner arithmetic.
+mod effects;
 use super::{Code, Leaf, Value, aliases, guards, literal, rows};
 use crate::{goal, objects};
 use std::collections::{HashMap, HashSet};
 
 pub(crate) struct Timer {
-    pub command: String,
+    pub command: Option<String>,
     costs: Costs,
     base: u8,
-    starts: Vec<u8>,
+    starts: Vec<Start>,
     extent: usize,
     stride: usize,
     enabled: usize,
     delay: usize,
-    threshold: Option<i16>,
+    threshold: i16,
     callback: usize,
-    effects: HashMap<Leaf, HashSet<u16>>,
+    effects: effects::Effects,
+    pub(crate) unit: bool,
 }
 
 fn origin<'a>(body: &'a [Value], operand: &Value) -> Option<&'a Value> {
@@ -29,9 +31,90 @@ fn slot(operand: &Value) -> Option<u8> {
         .checked_sub(16)
 }
 
-fn field(load: &Value, cursor: &Value) -> Option<usize> {
-    (load["op"] == "loadw" && load["operands"][0] == *cursor).then_some(())?;
-    Some(usize::from(u16::try_from(literal(&load["operands"][1])?).ok()?) * 2)
+enum Offset {
+    Fixed(u16),
+    Global(u8),
+}
+
+struct Gate {
+    slot: u8,
+    delta: i16,
+    op: goal::Compare,
+    value: i16,
+    when: bool,
+}
+
+impl Gate {
+    fn parse(body: &[Value], test: &Value, when: bool) -> Option<Self> {
+        let variable = &test["operands"][0];
+        let slot = slot(variable)?;
+        let delta = if let Some(write) = origin(body, &test["origins"][0]) {
+            let [effect] = rows(&write["effects"]) else {
+                return None;
+            };
+            if effect["kind"] != "adjust"
+                || literal(&effect["variable"]) != variable["variable"].as_u64()
+            {
+                return None;
+            }
+            effect["delta"].as_i64()?.try_into().ok()?
+        } else if rows(&test["origins"][0]).iter().all(|v| v == variable) {
+            0
+        } else {
+            return None;
+        };
+        let (op, value) = match test["op"].as_str()? {
+            "jz" => (goal::Compare::Eq, 0),
+            "jg" => (
+                goal::Compare::Gt,
+                u16::try_from(literal(&test["operands"][1])?).ok()? as i16,
+            ),
+            _ => return None,
+        };
+        Some(Self {
+            slot,
+            delta,
+            op,
+            value,
+            when,
+        })
+    }
+
+    fn holds(&self, mem: &[u8]) -> bool {
+        let actual = goal::global(mem, self.slot).wrapping_add(self.delta);
+        self.op.holds(actual, self.value) == self.when
+    }
+}
+
+struct Start {
+    offset: Offset,
+    tests: Vec<Gate>,
+}
+
+impl Start {
+    fn parse(body: &[Value], site: &Value, source: &Value) -> Option<Self> {
+        let offset = if let Some(n) = source["constant"].as_u64() {
+            Offset::Fixed(n.try_into().ok()?)
+        } else {
+            Offset::Global(slot(source)?)
+        };
+        let tests = guards(body, site)
+            .map(|(test, when)| Gate::parse(body, test, when))
+            .collect::<Option<Vec<_>>>()?;
+        if tests.len() != rows(&site["guards"]).len() {
+            return None;
+        }
+        Some(Self { offset, tests })
+    }
+
+    fn active(&self, mem: &[u8]) -> Option<usize> {
+        self.tests.iter().all(|gate| gate.holds(mem)).then(|| {
+            usize::from(match self.offset {
+                Offset::Fixed(n) => n,
+                Offset::Global(v) => goal::global(mem, v) as u16,
+            })
+        })
+    }
 }
 
 fn fixed_cost(body: &[Value], clock: u8) -> Option<usize> {
@@ -51,7 +134,7 @@ fn fixed_cost(body: &[Value], clock: u8) -> Option<usize> {
 
 type Costs = [HashMap<String, usize>; 2];
 
-fn actions(code: &Code, clock: u8) -> Option<(String, Costs)> {
+fn actions(code: &Code, clock: u8) -> (Option<String>, Costs) {
     let mut costs: [HashMap<&str, Option<usize>>; 2] = Default::default();
     let mut advances = vec![];
     for row in rows(&code.ir["syntax"]["alternatives"]) {
@@ -92,44 +175,9 @@ fn actions(code: &Code, clock: u8) -> Option<(String, Costs)> {
             let cost = *costs[0].get(word)?;
             (cost > 0).then_some((cost, word))
         })
-        .max_by_key(|&(cost, _)| cost)?
-        .1;
-    Some((command.to_owned(), costs))
-}
-
-fn callee<'a>(code: &Code<'a>, call: &Value) -> Option<&'a [Value]> {
-    let [target] = rows(&call["call"]["targets"]) else {
-        return None;
-    };
-    code.bodies.get(&target.as_u64()?).copied()
-}
-
-// An enabled record returned by a delay setter whose lookup stores the callback.
-fn registration(code: &Code, body: &[Value], store: &Value, fields: [usize; 3]) -> Option<u16> {
-    let [enabled, delay, callback] = fields;
-    let at = |i: &Value, offset: usize| {
-        i["op"] == "storew" && literal(&i["operands"][1]) == Some((offset / 2) as u64)
-    };
-    if !at(store, enabled) || literal(&store["operands"][2])? == 0 {
-        return None;
-    }
-    let call = origin(body, &store["origins"][0])?;
-    let setter = callee(code, call)?;
-    let write = setter
-        .iter()
-        .find(|i| at(i, delay) && i["operands"][2]["variable"] == 2)?;
-    let lookup = origin(setter, &write["origins"][0])?;
-    if lookup["call"]["arguments"][0]["variable"] != 1
-        || !setter
-            .iter()
-            .any(|i| i["op"] == "ret" && origin(setter, &i["origins"][0]) == Some(lookup))
-        || !callee(code, lookup)?
-            .iter()
-            .any(|i| at(i, callback) && i["operands"][2]["variable"] == 1)
-    {
-        return None;
-    }
-    u16::try_from(literal(&call["call"]["arguments"][0])?).ok()
+        .max_by_key(|&(cost, _)| cost)
+        .map(|(_, word)| word.to_owned());
+    (command, costs)
 }
 
 pub(super) fn fact(effect: &Value) -> Option<Leaf> {
@@ -155,101 +203,112 @@ pub(super) fn fact(effect: &Value) -> Option<Leaf> {
     }
 }
 
-fn producers(code: &Code, fields: [usize; 3]) -> HashMap<Leaf, HashSet<u16>> {
-    let mut effects = HashMap::<Leaf, HashSet<u16>>::new();
-    let mut parents = HashMap::<u16, Vec<u16>>::new();
-    for (&address, body) in &code.bodies {
-        let Ok(packed) = u16::try_from(address / 2) else {
-            continue;
-        };
-        if packed == 0 || !address.is_multiple_of(2) {
-            continue;
-        }
-        for site in *body {
-            if let Some(child) = registration(code, body, site, fields) {
-                parents.entry(child).or_default().push(packed);
+fn advance(code: &Code, scanner: u64) -> Option<String> {
+    rows(&code.ir["syntax"]["alternatives"])
+        .iter()
+        .find_map(|row| {
+            if row["arity"] != 0 || !aliases(row).any(|a| a == "wait") {
+                return None;
             }
-            for leaf in rows(&site["effects"]).iter().filter_map(fact) {
-                effects.entry(leaf).or_default().insert(packed);
-            }
-        }
-    }
-    for writers in effects.values_mut() {
-        let mut pending: Vec<_> = writers.iter().copied().collect();
-        while let Some(child) = pending.pop() {
-            for &parent in parents.get(&child).into_iter().flatten() {
-                if writers.insert(parent) {
-                    pending.push(parent)
-                }
-            }
-        }
-    }
-    effects
+            code.bodies
+                .get(&row["handler"]["address"].as_u64()?)?
+                .iter()
+                .any(|i| matches!(rows(&i["call"]["targets"]), [id] if *id == scanner))
+                .then(|| "wait".to_owned())
+        })
 }
 
 impl Timer {
-    fn scan(code: &Code, body: &[Value], call: &Value) -> Option<Self> {
-        let target = origin(body, &call["origins"][0])?;
-        let cursor = &target["operands"][0];
-        let callback = field(target, cursor)?;
-        let guard = |op: &str| {
-            guards(body, call)
-                .find(|(i, when)| !when && i["op"] == op)
-                .map(|(i, _)| i)
-        };
-        let expired = guard("jg")?;
-        let threshold = literal(&expired["operands"][1]).and_then(|n| i16::try_from(n).ok());
-        let sub = origin(body, &expired["origins"][0])?;
-        if sub["op"] != "sub" {
-            return None;
-        }
-        let clock = slot(&sub["operands"][1])?;
-        let read = origin(body, &sub["origins"][0])?;
-        let delay = field(read, cursor)?;
-        let stored = body.iter().any(|i| {
-            i["op"] == "storew"
-                && i["operands"][0] == *cursor
-                && i["operands"][1] == read["operands"][1]
-                && origin(body, &i["origins"][2]) == Some(sub)
-        });
-        if !stored {
-            return None;
-        }
-        let enabled = guards(body, call)
-            .filter(|(i, when)| !when && i["op"] == "jz")
-            .filter_map(|(i, _)| field(origin(body, &i["origins"][0])?, cursor))
-            .find(|&offset| offset != delay && offset != callback)?;
-        let bound = guard("je")?;
-        if bound["operands"][0] != *cursor {
-            return None;
-        }
-        let end = origin(body, &bound["origins"][1])?;
-        let base = slot(&end["operands"][0])?;
-        let extent = usize::from(u16::try_from(literal(&end["operands"][1])?).ok()?);
-        let mut sources = rows(&target["origins"][0]).iter().filter_map(|s| {
-            body.iter().find(|i| {
-                i["pc"] == s["result"] && i["op"] == "add" && i["store"] == cursor["variable"]
-            })
-        });
-        let initial = sources
-            .clone()
-            .find(|i| i["operands"][0] == end["operands"][0])?;
-        let starts: Vec<_> = rows(&initial["origins"][1])
-            .iter()
-            .filter_map(slot)
-            .collect();
-        let step = sources.find(|i| i["operands"][0] == *cursor)?;
-        let stride = usize::from(u16::try_from(literal(&step["operands"][1])?).ok()?);
-        if end["op"] != "add"
-            || starts.is_empty()
+    fn scan(code: &Code, q: &Value) -> Option<Self> {
+        let scanner = q["scanner"].as_u64()?;
+        let body = *code.bodies.get(&scanner)?;
+        let at = |pc: &Value| body.iter().find(|i| i["pc"] == *pc);
+        let bytes = |v: &Value| u16::try_from(v.as_u64()?).ok().map(usize::from);
+        let base = slot(&q["base"])?;
+        let extent = bytes(&q["limit"])?;
+        let stride = bytes(&q["stride"])?;
+        let callback = bytes(&q["callback_offset"])?;
+        let enabled = bytes(&q["enabled"]["offset"])?;
+        let delay = bytes(&q["delay"]["offset"])?;
+        let initial = at(&q["start"])?;
+        let step = at(&q["advance"])?;
+        if initial["operands"][0] != q["base"]
+            || literal(&step["operands"][1]) != Some(stride as u64)
             || callback == delay
+            || enabled == callback
+            || enabled == delay
             || stride < enabled.max(delay).max(callback) + 2
             || stride > extent
         {
             return None;
         }
-        let (command, costs) = actions(code, clock)?;
-        let effects = producers(code, [enabled, delay, callback]);
+        let starts = match rows(&initial["origin_paths"]) {
+            [] => {
+                let [source] = rows(&initial["origins"][1]) else {
+                    return None;
+                };
+                vec![Start::parse(body, initial, source)?]
+            }
+            paths => paths
+                .iter()
+                .filter_map(|p| Start::parse(body, p, &p["origins"][1]))
+                .collect(),
+        };
+        if starts.is_empty() {
+            return None;
+        }
+        let store = at(&q["countdown"])?;
+        let sub = origin(body, &store["origins"][2])?;
+        let read = origin(body, &sub["origins"][0])?;
+        if sub["op"] != "sub" || read["pc"] != q["delay"]["read"] {
+            return None;
+        }
+        let expiry = rows(&q["invocations"]).iter().find_map(|inv| {
+            let call = at(&inv["pc"])?;
+            guards(body, inv).find_map(|(test, when)| {
+                if when
+                    || test["op"] != "jg"
+                    || !guards(body, call).any(|(i, w)| i == test && w == when)
+                {
+                    return None;
+                }
+                let source = origin(body, &test["origins"][0])?;
+                let threshold = i16::try_from(literal(&test["operands"][1])?).ok()?;
+                if source == sub {
+                    Some((false, threshold))
+                } else if source == read {
+                    Some((true, threshold))
+                } else {
+                    None
+                }
+            })
+        })?;
+        let (before, threshold) = expiry;
+        let unit = literal(&sub["operands"][1]) == Some(1);
+        let (command, costs, threshold) = if unit {
+            // A pre-decrement comparison consumes one more scan at the boundary.
+            (
+                advance(code, scanner),
+                Costs::default(),
+                threshold.checked_sub(i16::from(before))?,
+            )
+        } else {
+            if before {
+                return None;
+            }
+            let (command, costs) = actions(code, slot(&sub["operands"][1])?);
+            (command, costs, threshold)
+        };
+        let effects = effects::producers(code, q);
+        if std::env::var_os("INVISISOLVER_TRACE").is_some() {
+            for (effect, writers) in &effects {
+                for (packed, guard) in writers {
+                    eprintln!(
+                        "queue scanner={scanner} packed={packed} guard={guard:?} effect={effect:?}"
+                    );
+                }
+            }
+        }
         Some(Self {
             command,
             costs,
@@ -262,17 +321,18 @@ impl Timer {
             threshold,
             callback,
             effects,
+            unit,
         })
     }
 
     fn live<'a>(&self, mem: &'a [u8]) -> impl Iterator<Item = (u16, i16)> + 'a {
         let word = |slot| usize::from(goal::global(mem, slot) as u16);
         let base = word(self.base);
-        // All valid starting offsets select suffixes of the same record array.
+
         let records = self
             .starts
             .iter()
-            .map(|&slot| word(slot))
+            .filter_map(|start| start.active(mem))
             .filter(|&start| {
                 start <= self.extent && (self.extent - start).is_multiple_of(self.stride)
             })
@@ -287,11 +347,20 @@ impl Timer {
         })
     }
 
-    pub(crate) fn pending(&self, mem: &[u8], fact: &Leaf) -> bool {
-        self.effects.get(fact).is_some_and(|writers| {
-            self.live(mem)
-                .any(|(callback, _)| writers.contains(&callback))
-        })
+    pub(crate) fn pending<'a>(
+        &'a self,
+        mem: &'a [u8],
+        fact: &Leaf,
+    ) -> impl Iterator<Item = Option<&'a Leaf>> + 'a {
+        self.effects
+            .get(fact)
+            .into_iter()
+            .flatten()
+            .filter_map(move |(packed, guard)| {
+                self.live(mem)
+                    .any(|(callback, _)| callback == *packed)
+                    .then_some(guard.as_ref())
+            })
     }
 
     pub(crate) fn cost(&self, command: &str) -> Option<usize> {
@@ -307,27 +376,17 @@ impl Timer {
     pub(super) fn windows<'a>(&self, mem: &'a [u8]) -> impl Iterator<Item = (u16, usize)> + 'a {
         let threshold = self.threshold;
         self.live(mem).filter_map(move |(callback, delay)| {
-            let ticks = delay.saturating_sub(threshold?).max(0) as usize;
+            let ticks = delay.saturating_sub(threshold).max(0) as usize;
             (callback != 0).then_some((callback, ticks))
         })
     }
 }
 
 pub(super) fn discover(code: &Code) -> Vec<Timer> {
-    let mut scans = vec![];
-    for (&address, body) in &code.bodies {
-        for call in body
-            .iter()
-            .filter(|i| i["call"]["target"]["variable"].is_u64())
-        {
-            if let Some(scan) = Timer::scan(code, body, call) {
-                scans.push((address, scan));
-                break;
-            }
-        }
-    }
-    scans.sort_by_key(|(address, _)| *address);
-    scans.into_iter().map(|(_, timer)| timer).collect()
+    rows(&code.ir["effect_paths"]["queues"])
+        .iter()
+        .filter_map(|q| Timer::scan(code, q))
+        .collect()
 }
 
 #[cfg(test)]
@@ -370,6 +429,8 @@ mod tests {
         ir["dictionary"] = json!([]);
         ir["story"] = json!({"sha256":vm.game.program.story().sha256()});
         let write = json!({"kind":"variable","variable":{"small":22},"value":{"small":1}});
+        ir["effect_paths"]["contexts"][0]["routine"] = json!(2 * u32::from(packed));
+        ir["effect_paths"]["queues"][0]["registrations"][0]["packed"] = json!(packed);
         ir["routines"][3]["id"] = json!(2 * u32::from(packed));
         ir["routines"][3]["instructions"][0]["effects"] = json!([write]);
         let solve = |data: &Value, depth, budget| {
@@ -392,11 +453,16 @@ mod tests {
     #[test]
     fn live_queue_tracks_activation_expiry_and_replacement() {
         let timer = scans(&fixture()).pop().unwrap();
-        assert_eq!(timer.command, "rest");
+        assert_eq!(timer.command.as_deref(), Some("rest"));
         let mut mem = memory();
-        let active = |m: &[u8]| timer.pending(m, &Leaf::Flag(3, 4, true));
+        let active = |m: &[u8]| timer.pending(m, &Leaf::Flag(3, 4, true)).next().is_some();
         assert!(active(&mem));
-        assert!(!timer.pending(&mem, &Leaf::Flag(3, 4, false)));
+        assert!(
+            timer
+                .pending(&mem, &Leaf::Flag(3, 4, false))
+                .next()
+                .is_none()
+        );
         mem[267] = 0;
         assert!(!active(&mem));
         mem[267] = 1;
@@ -415,6 +481,66 @@ mod tests {
         assert!(!active(&mem));
         mem[70] = 2;
         assert!(!active(&mem));
+    }
+
+    #[test]
+    fn inventory_guard_survives_the_live_record_lookup() {
+        let mut ir = fixture();
+        let body = ir["routines"][3]["instructions"].as_array_mut().unwrap();
+        body.insert(
+            0,
+            json!({"pc":598,"op":"je","operands":[{"variable":2},{"small":3}],
+            "origins":[[{"result":594},{"result":596}],[{"constant":3}]]}),
+        );
+        body.insert(
+            0,
+            json!({"pc":596,"op":"get_sibling","origins":[[{"result":594},{"result":596}]]}),
+        );
+        body.insert(
+            0,
+            json!({"pc":594,"op":"get_child","operands":[{"small":9}]}),
+        );
+        ir["effect_paths"]["contexts"][0]["sites"][0]["guards"] = json!([{"pc":598,"when":true}]);
+        let timer = scans(&ir).pop().unwrap();
+        let mem = memory();
+        let leaf = Leaf::Flag(3, 4, true);
+        assert_eq!(
+            timer.pending(&mem, &leaf).next(),
+            Some(Some(&Leaf::Parent(3, 9)))
+        );
+    }
+
+    #[test]
+    fn scanner_checks_the_incremented_time_before_dispatch() {
+        let body =
+            json!([{"pc":10,"effects":[{"kind":"adjust","variable":{"small":22},"delta":1}]}]);
+        let test =
+            json!({"op":"jg","operands":[{"variable":22},{"small":7}],"origins":[[{"result":10}]]});
+        let gate = Gate::parse(rows(&body), &test, false).unwrap();
+        let mut mem = memory();
+        mem[77] = 6;
+        assert!(gate.holds(&mem));
+        mem[77] = 7;
+        assert!(!gate.holds(&mem));
+    }
+
+    #[test]
+    fn scan_start_tracks_the_selected_path() {
+        let mut ir = fixture();
+        let body = &mut ir["routines"][0]["instructions"];
+        body[0]["origin_paths"] = json!([
+            {"guards":[{"pc":405,"when":true}],"origins":[{},{"constant":0}]},
+            {"guards":[{"pc":405,"when":false}],"origins":[{},{"variable":20}]}
+        ]);
+        body.as_array_mut()
+            .unwrap()
+            .insert(0, json!({"pc":405,"op":"jz","operands":[{"variable":22}]}));
+        let timer = scans(&ir).pop().unwrap();
+        let mut mem = memory();
+        mem[73] = 16;
+        assert_eq!(timer.live(&mem).next(), Some((300, 7)));
+        mem[77] = 1;
+        assert_eq!(timer.live(&mem).next(), None);
     }
 
     #[test]
@@ -466,24 +592,19 @@ mod tests {
     }
 
     #[test]
-    fn registration_links_a_later_callback() {
+    fn unit_clock_uses_original_delay_and_requires_queue_evidence() {
         let mut ir = fixture();
-        ir["routines"].as_array_mut().unwrap().extend([
-            json!({"id":700,"instructions":[
-                {"pc":701,"call":{"targets":[800],"arguments":[{"large":300},{"small":7}]}},
-                {"op":"storew","operands":[{},{"small":1},{"small":1}],"origins":[[{"result":701}]]}]}),
-            json!({"id":800,"instructions":[
-                {"pc":801,"call":{"targets":[900],"arguments":[{"variable":1}]}},
-                {"op":"storew","operands":[{},{"small":2},{"variable":2}],"origins":[[{"result":801}]]},
-                {"op":"ret","origins":[[{"result":801}]]}]}),
-            json!({"id":900,"instructions":[{"op":"storew","operands":[{},{"small":3},{"variable":1}]}]})
-        ]);
-        let mut mem = memory();
-        mem[270..272].copy_from_slice(&350u16.to_be_bytes());
-        let active = |ir: &Value| scans(ir)[0].pending(&mem, &Leaf::Flag(3, 4, true));
-        assert!(active(&ir));
-        ir["routines"][4]["instructions"][1]["operands"][2]["small"] = json!(0);
-        assert!(!active(&ir));
+        let body = &mut ir["routines"][0]["instructions"];
+        body[8]["operands"][1] = json!({"small":1});
+        body[10]["origins"][0] = json!([{"result":427}]);
+        assert!(scans(&ir)[0].command.is_none());
+        ir["syntax"]["alternatives"][0]["aliases"] = json!([{"text":"wait"}]);
+        ir["routines"][1]["instructions"][0]["call"] = json!({"targets":[400]});
+        let timer = scans(&ir).pop().unwrap();
+        assert_eq!(timer.command.as_deref(), Some("wait"));
+        assert_eq!(timer.windows(&memory()).next(), Some((300, 7)));
+        ir["effect_paths"]["queues"] = json!([]);
+        assert!(scans(&ir).is_empty());
     }
 
     #[test]
@@ -499,6 +620,6 @@ mod tests {
         }
         let mut ir = fixture();
         ir["routines"][2]["instructions"][0]["effects"][0]["variable"] = json!({"small":36});
-        assert_eq!(scans(&ir)[0].command, "pause");
+        assert_eq!(scans(&ir)[0].command.as_deref(), Some("pause"));
     }
 }

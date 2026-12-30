@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 
 fn fixture(ada: u16, coin: u16, hub: u16) -> Value {
     json!({
-        "schema":[1,2],"version":3,
+        "schema":[1,3],"version":3,
         "dictionary":[{"address":700,"text":"ada"},{"address":702,"text":"coin"}],
         "objects":[
             {"id":ada,"name":"Ada","parent":hub,"properties":[{"id":8,"data":[2,188]}],
@@ -188,7 +188,7 @@ fn shared_routines_do_not_join_commands_to_unrelated_sites() -> Result<()> {
     let mut vm = goal::boot(&story, 1)?;
     begin(&mut vm, &[])?;
     let mut ir = json!({
-        "schema":[1,2],"version":3,
+        "schema":[1,3],"version":3,
         "dispatch":{"candidates":[{"actor":[19],"action":[20],"direct":[21],"indirect":[22],
             "stages":[{"pc":90,"sources":[{"read":86,"phase":"preaction"}]}]}]},
         "syntax":{"alternatives":[

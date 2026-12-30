@@ -65,7 +65,7 @@ impl Window {
 
 pub(crate) struct Index {
     pub(crate) commands: Vec<String>,
-    timers: Vec<(usize, ir::Timer)>,
+    timers: Vec<(Option<usize>, ir::Timer)>,
     protections: ir::Safety,
     world: ir::World,
     writers: Vec<Writer>,
@@ -202,7 +202,7 @@ impl Index {
             index.writers.push(Writer { command, guards });
         }
         for timer in model.timers {
-            let id = intern(timer.command.clone())?;
+            let id = timer.command.clone().map(&mut intern).transpose()?;
             index.timers.push((id, timer));
         }
 
@@ -252,6 +252,12 @@ impl Index {
         deferred: &mut bool,
     ) -> Vec<usize> {
         self.regress(vm, roots, left, prefer, deferred, None)
+    }
+
+    pub(crate) fn advances_turns(&self, id: usize) -> bool {
+        self.timers
+            .iter()
+            .any(|(command, timer)| *command == Some(id) && timer.unit)
     }
 
     fn regress(
@@ -306,6 +312,7 @@ impl Index {
         };
         let mut visited = HashMap::<&Leaf, Vec<Vec<Window>>>::new();
         let mut commands = BTreeSet::new();
+        let mut clock = BTreeSet::new();
         while let Some((fact, remaining, bounds)) = queue.pop_front() {
             let seen = visited.entry(fact).or_default();
             if fact.holds(&view)
@@ -331,20 +338,36 @@ impl Index {
                     continue;
                 }
             }
-            for (id, _) in self.timers.iter().filter(|(id, timer)| {
-                timer.pending(vm.memory(), fact)
-                    && reserve(&bounds, *id).is_some()
-                    && (!prefer
-                        || due.iter().all(|&(mut w, _)| {
+            for (id, timer) in &self.timers {
+                let Some(id) = id else {
+                    continue;
+                };
+                for guard in timer.pending(vm.memory(), fact) {
+                    let Some(next) = reserve(&bounds, *id) else {
+                        continue;
+                    };
+                    if let Some(condition) = guard
+                        && !condition.holds(&view)
+                    {
+                        if remaining > 1 {
+                            queue.push_back((condition, remaining - 1, next));
+                        }
+                        continue;
+                    }
+                    if prefer
+                        && !due.iter().all(|&(mut w, _)| {
                             w.scans -= 1;
                             w.reserve(&self.timers[w.timer].1, &self.commands[*id])
-                        }))
-            }) {
-                if prefer && commands.is_empty() {
-                    *deferred = true;
-                    return vec![*id];
+                        })
+                    {
+                        continue;
+                    }
+                    if prefer && commands.is_empty() && !timer.unit {
+                        *deferred = true;
+                        return vec![*id];
+                    }
+                    clock.insert(*id);
                 }
-                commands.insert(*id);
             }
             let required = via.filter(|_| roots.contains(&fact));
             // An explicit transfer can target a recipient that rejects ordinary insertion.
@@ -405,6 +428,11 @@ impl Index {
                     commands.insert(writer.command);
                 }
             }
+        }
+        if prefer && !commands.is_empty() {
+            *deferred |= !clock.is_empty();
+        } else {
+            commands.extend(clock);
         }
         commands.into_iter().collect()
     }
