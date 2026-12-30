@@ -1,5 +1,10 @@
 //! Enumerate parser dispatches from one unchanged input prompt.
+mod grounding;
 mod lexicon;
+mod syntax;
+pub(crate) use grounding::Grounding;
+use syntax::Forms;
+pub(crate) use syntax::Syntax;
 #[cfg(test)]
 mod tests;
 
@@ -32,6 +37,7 @@ enum Pairs {
 #[derive(Default)]
 struct Options {
     ir: Option<String>,
+    bind: Option<Intent>,
     seed: u32,
     prefix: Vec<String>,
     aliases: bool,
@@ -47,6 +53,22 @@ impl Options {
         for arg in args {
             match arg.split_once('=') {
                 Some(("--seed", n)) => o.seed = n.parse()?,
+                Some(("--bind", s)) => {
+                    ensure!(o.bind.is_none(), "duplicate --bind");
+                    let fields = s
+                        .split(':')
+                        .map(str::parse::<u16>)
+                        .collect::<Result<Vec<_>, _>>()?;
+                    let [actor, action, direct, indirect] = fields[..] else {
+                        bail!("expected --bind=ACTOR:ACTION:DIRECT:INDIRECT")
+                    };
+                    o.bind = Some(Intent {
+                        actor: (actor != 0).then_some(actor),
+                        action,
+                        direct,
+                        indirect,
+                    });
+                }
                 Some(("--ir", s)) => o.ir = Some(s.to_owned()),
                 Some(("--from", s)) => {
                     o.prefix = fs::read_to_string(s)?.lines().map(String::from).collect()
@@ -64,6 +86,13 @@ impl Options {
                 _ => bail!("unknown parser option {arg}"),
             }
         }
+        ensure!(
+            o.bind.is_none()
+                || !args
+                    .iter()
+                    .any(|s| s == "--aliases" || s.starts_with("--pairs=")),
+            "--bind uses all aliases and fixed arguments, omit --aliases and --pairs"
+        );
         Ok(o)
     }
 }
@@ -72,7 +101,10 @@ fn rows(v: &Value) -> &[Value] {
     v.as_array().map_or(&[], Vec::as_slice)
 }
 fn word(v: &Value) -> Option<&str> {
-    v["text"].as_str().filter(|s| {
+    token(&v["text"])
+}
+fn token(v: &Value) -> Option<&str> {
+    v.as_str().filter(|s| {
         !s.is_empty()
             && !s.contains([',', '.', ';', '"'])
             && !s.chars().any(|c| c.is_whitespace() || c.is_control())
@@ -84,7 +116,7 @@ struct Dispatch {
     entry: u32,
     actor: Option<u8>,
     roles: [u8; 3],
-    stages: Vec<u32>,
+    stages: dezorkify::Pcs,
 }
 impl Dispatch {
     fn new(ir: &Value, game: &Game) -> Result<Self> {
@@ -114,13 +146,20 @@ impl Dispatch {
         let [Some(action), Some(direct), Some(indirect)] = roles else {
             bail!("ambiguous dispatcher roles")
         };
-        let mut stages = rows(&dispatcher["stages"])
+        let mut stages = dezorkify::Pcs::default();
+        for pc in rows(&dispatcher["stages"])
             .iter()
             .filter(|s| !rows(&s["sources"]).is_empty())
             .filter_map(|s| u32::try_from(s["pc"].as_u64()?).ok())
-            .collect::<Vec<_>>();
+        {
+            ensure!(
+                (pc as usize) < game.story().len(),
+                "invalid handler call site"
+            );
+            stages.insert(pc);
+        }
         ensure!(!stages.is_empty(), "no recovered handler call sites");
-        stages.sort_unstable();
+
         let entry = rows(&ir["routines"])
             .iter()
             .find(|r| r["id"] == routine)
@@ -146,17 +185,38 @@ impl Observer for Watch<'_> {
         if pc == self.d.entry {
             self.entered = true;
         }
-        !self.entered || pc < self.d.stages[0] || self.d.stages.binary_search(&pc).is_err()
+        !self.entered || !self.d.stages.contains(pc)
     }
+}
+
+#[derive(Clone, Copy, Ord, PartialOrd, Eq, PartialEq, Hash, Serialize, Debug)]
+pub(crate) struct Intent {
+    pub actor: Option<u16>,
+    pub action: u16,
+    pub direct: u16,
+    pub indirect: u16,
 }
 
 #[derive(Clone, Copy, Ord, PartialOrd, Eq, PartialEq, Serialize, Debug)]
 struct Binding {
-    actor: Option<u16>,
-    action: u16,
-    direct: u16,
-    indirect: u16,
+    #[serde(flatten)]
+    intent: Intent,
     stage: u32,
+}
+
+impl Dispatch {
+    fn binding(&self, vm: &Machine, stage: u32) -> Binding {
+        let [action, direct, indirect] = self.roles.map(|id| vm.global(id));
+        Binding {
+            intent: Intent {
+                actor: self.actor.map(|n| vm.global(n)),
+                action,
+                direct,
+                indirect,
+            },
+            stage,
+        }
+    }
 }
 
 #[derive(Default, Serialize)]
@@ -199,16 +259,7 @@ fn probe(
         entered: false,
     };
     Ok(match vm.run(&mut watch, INSTRUCTIONS) {
-        Stop::Observer => {
-            let [action, direct, indirect] = dispatch.roles.map(|id| vm.global(id));
-            ResultKind::Hit(Binding {
-                actor: dispatch.actor.map(|n| vm.global(n)),
-                action,
-                direct,
-                indirect,
-                stage: vm.pc(),
-            })
-        }
+        Stop::Observer => ResultKind::Hit(dispatch.binding(vm, vm.pc())),
         Stop::Line { .. } if watch.entered => ResultKind::Intercepted,
         Stop::Line { .. } => ResultKind::Line,
         Stop::Key { .. } => ResultKind::Key,
@@ -216,74 +267,6 @@ fn probe(
         Stop::Fault(_) => ResultKind::Fault,
         Stop::Budget => ResultKind::Budget,
     })
-}
-
-fn aliases(row: &Value, all: bool) -> Vec<&str> {
-    let mut names: Vec<_> = rows(&row["aliases"]).iter().filter_map(word).collect();
-    if !all {
-        names.sort_unstable_by_key(|s| (s.len(), *s));
-        names.truncate(1);
-    }
-    names
-}
-
-#[derive(Default)]
-struct Forms {
-    words: BTreeSet<String>,
-    unary: BTreeSet<String>,
-    binary: BTreeSet<(String, String)>,
-}
-impl Forms {
-    fn new(ir: &Value, all: bool) -> Self {
-        let mut forms = Self::default();
-        forms.words.extend(
-            rows(&ir["dictionary"])
-                .iter()
-                .filter_map(word)
-                .map(str::to_owned),
-        );
-        fn prep(slot: &Value, all: bool) -> Vec<&str> {
-            if slot["preposition"].is_null() {
-                vec![""]
-            } else {
-                aliases(slot, all)
-            }
-        }
-        for row in rows(&ir["syntax"]["alternatives"]) {
-            let slots = rows(&row["slots"]);
-            if row["arity"] != slots.len() {
-                continue;
-            }
-            for verb in aliases(row, all) {
-                forms.words.insert(verb.to_owned());
-                let [first, rest @ ..] = slots else { continue };
-                for a in prep(first, all) {
-                    let prefix = if a.is_empty() {
-                        format!("{verb} ")
-                    } else {
-                        format!("{verb} {a} ")
-                    };
-                    match rest {
-                        [] => {
-                            forms.unary.insert(prefix);
-                        }
-                        [second] => {
-                            for b in prep(second, all) {
-                                let join = if b.is_empty() {
-                                    " ".into()
-                                } else {
-                                    format!(" {b} ")
-                                };
-                                forms.binary.insert((prefix.clone(), join));
-                            }
-                        }
-                        _ => (),
-                    }
-                }
-            }
-        }
-        forms
-    }
 }
 
 #[derive(Default, Serialize)]
@@ -391,7 +374,7 @@ fn pair_phrases<'a>(
             Pairs::Profiles | Pairs::Active => {
                 profiles[i]
                     .iter()
-                    .any(|(_, b)| b.direct != 0 || b.indirect != 0)
+                    .any(|(_, b)| b.intent.direct != 0 || b.intent.indirect != 0)
                     && (mode == Pairs::Active || seen.insert((signature(&nouns[i]), &profiles[i])))
             }
         })
@@ -426,6 +409,9 @@ fn prompt(vm: &mut Vm, prefix: &[String]) -> Result<(State, usize)> {
 fn enumerate(game: &Arc<Game>, ir: &Value, o: &Options) -> Result<Value> {
     let dispatch = Dispatch::new(ir, game)?;
     let (prompt, startup_enters) = prompt(&mut Vm::new(game, o.seed), &o.prefix)?;
+    if let Some(intent) = o.bind {
+        return grounding::inverse(game, ir, o, intent, &dispatch, &prompt, startup_enters);
+    }
     let mut config = Game::config(o.seed);
     config.text = false;
     let mut scan = Sweep {

@@ -190,22 +190,11 @@ impl<'a> Planner<'a> {
         objects::flag(self.vm.memory(), item, bit)
     }
     fn delta(&self, line: &str, old: &[u8]) {
-        let mem = self.vm.memory();
-        let globals = (0..240)
-            .filter_map(|i| {
-                let n = goal::global(mem, i);
-                (goal::global(old, i) != n).then_some((i, n))
-            })
-            .collect::<BTreeMap<_, _>>();
-        let moves = (1..=self.vm.game.objects())
-            .filter_map(|i| {
-                let n = self.holder(i);
-                (objects::parent(old, i) != n).then_some((i, n))
-            })
-            .collect::<BTreeMap<_, _>>();
-        let flags = (1..=self.vm.game.objects())
-            .flat_map(|i| objects::flipped(old, mem, i).map(move |f| (i, f)))
-            .collect::<Vec<_>>();
+        let crate::vm::Delta {
+            moves,
+            flags,
+            globals,
+        } = crate::vm::Delta::between(old, self.vm.memory(), self.vm.game.objects());
         eprintln!(
             "{}",
             json!({"line":line,"pc":format!("{:x}",self.vm.pc()),"globals":globals,"moves":moves,"flags":flags,"text":self.turn.text})

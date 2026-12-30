@@ -16,6 +16,7 @@ use vm::{Game, State, Vm};
 
 const USAGE: &str = "usage: invisisolver STORY GOAL DEPTH [SEED [--world|--world-globals|--discovery|--guided] [--states=N] [--from=FILE] COMMAND ...]
        invisisolver STORY --parser [--ir=FILE] [--seed=N] [--from=FILE] [--aliases] [--pairs=none|profiles|active|all]
+       invisisolver STORY --parser --bind=ACTOR:ACTION:DIRECT:INDIRECT [--ir=FILE] [--seed=N] [--from=FILE]
        invisisolver STORY --derive IR
        invisisolver STORY --compare ORACLE GRAPH
        invisisolver STORY --oracle MODEL RUN

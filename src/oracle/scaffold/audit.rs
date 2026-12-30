@@ -179,7 +179,7 @@ pub(crate) fn explain(story: &[u8], model: &str, oracle: &str, run: &str) -> Res
     let mut vm = goal::boot(story, seed)?;
     let (monitor, mut h) = Monitor::new(&oracle, &vm)?;
     let goals = Goals::compile(&monitor, &h);
-    let (index, _) = goals.ground(model, &vm, &monitor, seed, true)?;
+    let (index, _) = goals.ground(serde_json::from_str(model)?, &vm, &monitor, seed, true)?;
     let scheduler = Scheduler::new(&monitor, &goals, &index);
     let mut probe = Vm::new(&vm.game, seed);
     let mut execution = super::super::machine::Log::new();

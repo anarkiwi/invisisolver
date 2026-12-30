@@ -187,7 +187,7 @@ fn recurring_death_limits_an_independent_prerequisite_chain() -> Result<()> {
 
     let spec = Spec::load(path, &story, Some(1))?;
     let mut probe = goal::boot(&story, 1)?;
-    let mut model = load(&ir.to_string(), &mut probe, &spec, false)?;
+    let mut model = from_ir(&ir, &mut probe, &spec, false)?;
     model
         .rules
         .iter_mut()
@@ -221,7 +221,7 @@ fn recurring_death_limits_an_independent_prerequisite_chain() -> Result<()> {
 
     ir["routines"][3]["instructions"][4]["guards"] = json!([{"pc":603,"when":true}]);
     let mut probe = goal::boot(&story, 1)?;
-    let model = load(&ir.to_string(), &mut probe, &spec, false)?;
+    let model = from_ir(&ir, &mut probe, &spec, false)?;
     let index = Index::compile(&probe, model)?;
     let next = |vm: &Vm| {
         index.candidates(
@@ -280,7 +280,7 @@ fn shorter_route_spends_the_countdown_before_the_safeguard() -> Result<()> {
     )?;
     let spec = Spec::load(file.path().to_str().unwrap(), &story, Some(1))?;
     let mut probe = goal::boot(&story, 1)?;
-    let mut model = load(&ir.to_string(), &mut probe, &spec, false)?;
+    let mut model = from_ir(&ir, &mut probe, &spec, false)?;
     model
         .rules
         .extend(serde_json::from_value::<Vec<Rule>>(json!([

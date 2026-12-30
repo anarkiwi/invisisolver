@@ -47,6 +47,8 @@ for game in zork1 suspended; do
 done
 ```
 
+[Parser diagnostics](parser.md#observe-a-destination-search) expose dispatches and unresolved commands under `search.parser`.
+
 `search.navigation` counts observations across the full search, including abandoned branches.
 
 | Field | Meaning |

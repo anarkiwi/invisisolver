@@ -170,10 +170,12 @@ fn noun_and_adjective_roles_split_equal_unary_profiles() {
     ]});
     let nouns = lexicon::phrases(&ir);
     let binding = Binding {
-        actor: None,
-        action: 1,
-        direct: 2,
-        indirect: 0,
+        intent: Intent {
+            actor: None,
+            action: 1,
+            direct: 2,
+            indirect: 0,
+        },
         stage: 3,
     };
     let profiles = vec![vec![(0, binding)]; nouns.len()];
@@ -194,5 +196,134 @@ fn prefix_can_respond_to_a_key_prompt() -> Result<()> {
     vm.line("second")?;
     assert!(vm.run(&BTreeSet::new())?.text.contains("second"));
     assert!(prompt(&mut Vm::new(&game, 1), &["key".into()]).is_err());
+    Ok(())
+}
+
+#[test]
+fn inverse_options_require_one_fixed_binding() {
+    for args in [
+        vec!["--bind=1:2:3"],
+        vec!["--bind=1:2:3:x"],
+        vec!["--bind=1:2:3:4", "--pairs=all"],
+        vec!["--bind=0:1:2:0", "--aliases"],
+        vec!["--bind=1:2:3:0", "--bind=2:1:4:0"],
+    ] {
+        assert!(Options::parse(&args.into_iter().map(String::from).collect::<Vec<_>>()).is_err());
+    }
+}
+
+#[test]
+#[ignore = "requires fixtures"]
+fn inverse_replays_each_alias_and_observes_a_transfer() -> Result<()> {
+    let (story, mut ir) = fixture()?;
+    ir["dictionary"][0]["address"] = json!(257);
+    ir["dictionary"][1]["address"] = json!(258);
+    ir["dictionary"][2]["address"] = json!(259);
+    ir["objects"] = json!([
+        {"id":230,"properties":[{"id":18,"data":[1,1,1,2]}]},
+        {"id":76,"properties":[{"id":18,"data":[1,3]}]}
+    ]);
+    ir["syntax"]["alternatives"][2]["action"] = json!(96);
+    let game = Game::new(&story)?;
+    let mut options = Options::parse(&["--bind=44:96:76:230".into()])?;
+    let closed = enumerate(&game, &ir, &options)?;
+    assert_eq!(closed["candidates"], 2);
+    assert_eq!(closed["matched"], 0);
+    options.prefix.push("open mailbox".into());
+    let open = enumerate(&game, &ir, &options)?;
+    assert_eq!(open["matched"], 2);
+    assert_eq!(open["attempts"][0]["input"], "get leafle from box");
+    for attempt in rows(&open["attempts"]) {
+        assert_eq!(attempt["changes"]["moves"]["76"], 44);
+        assert_eq!(attempt["dispatches"][0]["stage"], 22957);
+        assert_eq!(attempt["outcome"], "line");
+    }
+    ir["dispatch"]["candidates"][0]["actor"] = json!([146, 147]);
+    assert!(enumerate(&game, &ir, &options).is_err());
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires fixtures"]
+fn addressed_dispatches_keep_selection_and_movement_separate() -> Result<()> {
+    let game = Game::new(&fs::read("target/suspended.z3")?)?;
+    let ir = json!({
+        "schema":[1,4],"version":3,"story":{"sha256":game.program.story().sha256()},
+        "dispatch":{"perform":25954,"candidates":[{"routine":25954,"action":[145],"direct":[143],"indirect":[144],"actor":[130],
+        "stages":[{"pc":26076,"sources":[{"phase":"actor"}]}]}]},
+        "routines":[{"id":25954,"entry":25969}],
+        "dictionary":[{"address":257,"text":"waldo","data":[128]}],
+        "objects":[{"id":155,"properties":[{"id":18,"data":[1,1]}]},{"id":156,"properties":[{"id":18,"data":[1,1]}]}],
+        "syntax":{"alternatives":[{"action":106,"arity":1,"slots":[{}],"aliases":[{"text":"go"}],"handler":{"address":100}}]},
+        "exits":{"readers":[{"routine":100}],"directions":[{"number":28,"words":["n"]}]}
+    });
+    let options = Options::parse(&["--bind=155:106:28:0".into()])?;
+    let report = enumerate(&game, &ir, &options)?;
+    let attempt = rows(&report["attempts"])
+        .iter()
+        .find(|a| a["input"] == "waldo, n")
+        .unwrap();
+    assert_eq!(attempt["matched"], true);
+    assert_eq!(attempt["dispatches"][0]["action"], 98);
+    assert_eq!(attempt["dispatches"][1]["actor"], 155);
+    assert_eq!(attempt["changes"]["moves"]["155"], 113);
+    let mut vm = Vm::new(&game, 1);
+    let (start, _) = prompt(&mut vm, &[])?;
+    let mut observer = Grounding::new(&ir, &game)?;
+    let watch = BTreeSet::new();
+    let line = "waldo, n";
+    for actor in [155, 156] {
+        vm.restore(&start);
+        observer.execute(&mut vm, &watch, (), (0, line), Some(actor), false)?;
+        assert_eq!(crate::objects::parent(vm.memory(), 155), 113);
+    }
+    let stats = observer.report();
+    assert_eq!(stats["matched"], 1);
+    assert_eq!(stats["ambiguous"], 2);
+    assert_eq!(stats["multiple"], 2);
+    assert_eq!(stats["unresolved"][line]["mismatched"], 1);
+    assert_eq!(stats["observed_actions"], 1);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires fixtures"]
+fn destination_counts_the_attempt_once_and_replays_it() -> Result<()> {
+    use crate::oracle::scaffold::{Mode, solve};
+    let (story, mut ir) = fixture()?;
+    let mut vm = crate::goal::boot(&story, 1)?;
+    crate::begin(&mut vm, &[])?;
+    let start = crate::goal::global(vm.memory(), 0);
+    vm.line("north")?;
+    vm.run(&BTreeSet::new())?;
+    let end = crate::goal::global(vm.memory(), 0);
+    let atom = format!("global:0={end}");
+    let spec = json!({"version":2,"story_sha256":ir["story"]["sha256"],
+        "milestones":[{"id":"visit","reach":atom}],"require":"visit","win":atom});
+    ir["objects"] = json!([{"id":start},{"id":end}]);
+    ir["syntax"]["alternatives"] = json!([{"action":140,"arity":1,"slots":[{}],"aliases":[{"text":"go"}],"handler":{"address":100}}]);
+    ir["exits"] = json!({"readers":[{"routine":100}],"directions":[{"number":31,"words":["north"]}],
+         "exits":[{"object":start,"to":end,"direction":31,"kind":"to"}]});
+    let probe = |model: &Value| {
+        solve(
+            &story,
+            &model.to_string(),
+            &spec.to_string(),
+            1,
+            1,
+            1,
+            Mode::Destination,
+        )
+    };
+    let run = probe(&ir)?;
+    assert_eq!(run["passed"], true);
+    assert_eq!(run["inputs"], json!(["north"]));
+    assert_eq!(run["executed"], 1);
+    assert_eq!(run["search"]["parser"]["matched"], 1);
+    assert_eq!(run["search"]["parser"]["turns"], 1);
+    ir["dispatch"]["candidates"][0]["stages"] = json!([]);
+    let fallback = probe(&ir)?;
+    assert_eq!(fallback["inputs"], run["inputs"]);
+    assert!(fallback["search"].get("parser").is_none());
     Ok(())
 }
