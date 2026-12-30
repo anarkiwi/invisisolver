@@ -68,7 +68,7 @@ pub(crate) enum Compare {
 }
 
 impl Compare {
-    fn holds(self, a: i16, b: i16) -> bool {
+    pub(crate) fn holds(self, a: i16, b: i16) -> bool {
         match self {
             Self::Eq => a == b,
             Self::Ne => a != b,

@@ -6,6 +6,7 @@ use crate::{
     vm::Vm,
 };
 use anyhow::{Context, Result, bail, ensure};
+pub(crate) use ir::derive;
 use serde::Deserialize;
 use std::collections::{BTreeSet, HashMap, VecDeque};
 
@@ -22,7 +23,7 @@ struct Model {
     world: ir::World,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 struct Rule {
     command: String,
@@ -136,7 +137,40 @@ impl Index {
             let id = intern(timer.command.clone())?;
             index.timers.push((id, timer));
         }
+        index.link_comparisons();
         Ok(index)
+    }
+
+    fn link_comparisons(&mut self) {
+        let mut writes = HashMap::<u8, Vec<(i16, usize)>>::new();
+        for (effect, ids) in &self.producers {
+            if let Leaf::Global(slot, goal::Compare::Eq, value) = *effect {
+                writes
+                    .entry(slot)
+                    .or_default()
+                    .extend(ids.iter().map(|&i| (value, i)));
+            }
+        }
+        for guard in self
+            .writers
+            .iter()
+            .flat_map(|w| &w.guards)
+            .collect::<BTreeSet<_>>()
+        {
+            if let Leaf::Global(slot, op, b) = *guard
+                && op != goal::Compare::Eq
+                && let Some(values) = writes.get(&slot)
+            {
+                let ids = self.producers.entry(guard.clone()).or_default();
+                ids.extend(
+                    values
+                        .iter()
+                        .filter_map(|&(a, id)| op.holds(a, b).then_some(id)),
+                );
+                ids.sort_unstable();
+                ids.dedup();
+            }
+        }
     }
 
     /// Each edge from an effect to a missing prerequisite consumes one command.
@@ -249,6 +283,7 @@ impl Index {
             let Some(writers) = self.producers.get(fact) else {
                 continue;
             };
+            let mut alternatives = std::collections::HashSet::new();
             for &id in writers {
                 let writer = &self.writers[id];
                 let Some(next) = reserve(&bounds, writer.command) else {
@@ -264,6 +299,10 @@ impl Index {
                     }
                 }
                 if ready {
+                    if prefer && !alternatives.insert(&writer.guards) {
+                        *deferred = true;
+                        continue;
+                    }
                     commands.insert(writer.command);
                 }
             }

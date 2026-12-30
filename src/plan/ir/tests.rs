@@ -387,6 +387,33 @@ fn addressed_round_trip_uses_live_containment_and_door_state() -> Result<()> {
         ]
     );
     assert!(plan(&ir, 9).is_err());
+    let graph = derive(&story, &ir.to_string())?;
+    let coin = id("coin");
+    let box_id = id("box");
+    let transfers = rows(&graph["rules"])
+        .iter()
+        .find(|r| r["transfer"]["actor"] == ada)
+        .unwrap();
+    assert!(
+        rows(&transfers["transfer"]["items"])
+            .iter()
+            .any(|i| *i == coin)
+    );
+    assert_eq!(
+        transfers["transfer"]["destinations"][box_id.to_string()],
+        format!("set=#{box_id},1")
+    );
+    let oracle = json!({"version":1,"story_sha256":vm.game.program.story().sha256(),"win":"in=coin:box",
+    "require":["delivery"],"milestones":[
+        {"id":"take","reach":"in=coin:Ada"},
+        {"id":"open","reach":"set=box,1"},
+        {"id":"delivery","reach":"within=coin:box","after":["open","take"]}
+    ]});
+    let report = crate::oracle::compare(&story, &oracle.to_string(), &graph.to_string())?;
+    assert_eq!(
+        report["matched"],
+        json!([["open", "delivery"], ["take", "delivery"]])
+    );
     ir["dispatch"]["candidates"][0]["actor"] = json!([19, 22]);
     assert!(plan(&ir, 10).is_err());
     Ok(())
@@ -431,4 +458,60 @@ fn room_interception_is_specific_to_the_actor_direction_and_dispatch_phase() {
     assert_eq!(blocked(&ir, 11), None);
     ir["calls"][0]["call"]["arguments"][0]["small"] = json!(2);
     assert_eq!(blocked(&ir, 10), None);
+}
+
+#[test]
+#[ignore = "requires fixtures"]
+fn exit_callback_regresses_through_nonzero_and_attribute_tests() -> Result<()> {
+    let story = fs::read("target/world.z3")?;
+    let vm = goal::boot(&story, 1)?;
+    let hall = objects::resolve("Hall", &vm)?;
+    let hatch = objects::resolve("hatch", &vm)?;
+    let coin = objects::resolve("coin", &vm)?;
+    let mut ir = json!({"schema":[1,0],"version":3,"story":{"sha256":vm.game.program.story().sha256()},
+        "dispatch":{"perform":1,"candidates":[{"routine":1,"action":[21]}]},
+        "objects":[{"id":hall,"name":"Hall"}],"dictionary":[],
+        "exits":{"directions":[{"number":3,"words":["east"]}],"exits":[
+            {"object":1,"direction":3,"kind":"routine","routine":7,"returns":[hall]}]},
+        "routines":[{"id":7,"instructions":[
+            {"pc":1,"op":"jz","operands":[{"variable":22}]},
+            {"pc":2,"op":"test_attr","operands":[{"small":hatch},{"small":1}]},
+            {"pc":3,"op":"je","operands":[{"variable":21},{"small":1}]},
+            {"pc":4,"op":"ret","operands":[{"small":hall}],
+             "guards":[{"pc":1,"when":false},{"pc":2,"when":true},{"pc":3,"when":true}]},
+            {"pc":5,"op":"ret","operands":[{"small":99}]},
+            {"pc":6,"op":"remove_obj","effects":[{"kind":"move","object":{"small":coin},"parent":{"small":0}}]},
+            {"pc":7,"op":"store","effects":[{"kind":"variable","variable":{"small":23},"value":{"large":65535}}]},
+            {"pc":8,"op":"store","effects":[{"kind":"variable","variable":{"small":23},"value":{"variable":2}}]}
+        ]}]
+    });
+    let graph = derive(&story, &ir.to_string())?;
+    assert_eq!(graph["unresolved_writes"], 1);
+    let rules = rows(&graph["rules"]);
+    assert_eq!(rules.len(), 3);
+    assert_eq!(
+        rules[0]["requires"],
+        json!(["global:6!=0", format!("set=#{hatch},1"), "global:0=1"])
+    );
+    assert_eq!(rules[0]["effects"][1], "room=Hall");
+    assert_eq!(rules[1]["effects"][0], format!("out=#{coin}"));
+    assert_eq!(rules[2]["effects"][0], "global:7=-1");
+    ir["exits"]["exits"][0] =
+        json!({"object":1,"direction":3,"kind":"global","global":22,"to":hall});
+    let direct = derive(&story, &ir.to_string())?;
+    assert_eq!(
+        direct["rules"][0]["requires"],
+        json!(["global:0=1", "global:6!=0"])
+    );
+    ir["exits"]["exits"][0] =
+        json!({"object":1,"direction":3,"kind":"routine","routine":7,"returns":[hall]});
+    ir["routines"][0]["instructions"][0]["origins"] = json!([[{"result":7}]]);
+    let graph = derive(&story, &ir.to_string())?;
+    assert_eq!(rows(&graph["rules"][0]["requires"]).len(), 2);
+    ir["dispatch"]["perform"] = Value::Null;
+    let graph = derive(&story, &ir.to_string())?;
+    assert!(graph["dispatcher"].is_null());
+    assert_eq!(graph["rules"][1]["effects"][0], format!("out=#{coin}"));
+    assert!(super::super::solve(&story, &ir.to_string(), "room=Hall", 1, 1, 1).is_err());
+    Ok(())
 }

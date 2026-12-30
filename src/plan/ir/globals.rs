@@ -109,7 +109,7 @@ fn phrases(
     commands
 }
 
-fn store(effect: &Value, dispatcher: &Value) -> Option<String> {
+pub(super) fn store(effect: &Value, dispatcher: &Value) -> Option<String> {
     if effect["kind"] != "variable" {
         return None;
     }
