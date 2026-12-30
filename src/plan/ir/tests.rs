@@ -422,6 +422,32 @@ fn addressed_round_trip_uses_live_containment_and_door_state() -> Result<()> {
         report["matched"],
         json!([["open", "delivery"], ["take", "delivery"]])
     );
+    ir["syntax"]["alternatives"].as_array_mut().unwrap().push(json!({
+        "arity":1,"slots":[{"search_flags":["HELD","HAVE"]}],"aliases":[{"text":"drop"}],"handler":{"address":9}
+    }));
+    ir["routines"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"id":9,"instructions":[
+            {"op":"get_parent","pc":90,"operands":[{"variable":19}]},
+            {"op":"insert_obj","operands":[{"variable":20},{}],"origins":[[],[{"result":90}]]}
+        ]}));
+    let unload = json!({"version":2,"story_sha256":vm.game.program.story().sha256(),"win":"in=coin:Vault",
+    "require":"empty","milestones":[
+        {"id":"take","reach":"in=coin:Ada"},
+        {"id":"empty","reach":"contents:Ada=0","rising":true,"after":["take"]}
+    ]});
+    let result = crate::oracle::scaffold::solve(
+        &story,
+        &ir.to_string(),
+        &unload.to_string(),
+        7,
+        1,
+        7,
+        crate::oracle::scaffold::Mode::Causal,
+    )?;
+    assert_eq!(result["inputs"][6], "ada, drop coin", "{result}");
+    assert_eq!(result["passed"], true);
     ir["dispatch"]["candidates"][0]["actor"] = json!([19, 22]);
     assert!(plan(&ir, 10).is_err());
     Ok(())

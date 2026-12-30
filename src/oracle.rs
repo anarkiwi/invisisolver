@@ -55,15 +55,25 @@ impl Gate {
         self.satisfied(times, before, true)
     }
 
-    fn satisfied(&self, times: &BTreeMap<&str, usize>, at: usize, strict: bool) -> bool {
+    fn matches(&self, test: &impl Fn(&str, bool) -> bool) -> bool {
         match self {
-            Self::Id(id) => times
-                .get(id.as_str())
-                .is_some_and(|&t| t < at || (!strict && t == at)),
-            Self::Earlier { earlier } => times.get(earlier.as_str()).is_some_and(|&t| t < at),
-            Self::All(parts) => parts.iter().all(|p| p.satisfied(times, at, strict)),
-            Self::Any { any } => any.iter().any(|p| p.satisfied(times, at, strict)),
+            Self::Id(id) => test(id, false),
+            Self::Earlier { earlier } => test(earlier, true),
+            Self::All(parts) => parts.iter().all(|p| p.matches(test)),
+            Self::Any { any } => any.iter().any(|p| p.matches(test)),
         }
+    }
+
+    fn satisfied(&self, times: &BTreeMap<&str, usize>, at: usize, strict: bool) -> bool {
+        self.matches(&|id, earlier| {
+            times
+                .get(id)
+                .is_some_and(|&t| t < at || (!strict && !earlier && t == at))
+        })
+    }
+
+    fn current(&self, h: &History) -> bool {
+        self.matches(&|id, _| h.current(id))
     }
 }
 
@@ -85,6 +95,7 @@ struct Milestone {
     strict: bool,
     #[serde(default)]
     rising: bool,
+    live: Option<bool>,
     reach: Expr,
     before: Option<Expr>,
     execution: Option<machine::Spec>,
@@ -132,6 +143,10 @@ impl Model {
             ensure!(
                 m.before.is_none() || self.version == 2,
                 "before needs version 2"
+            );
+            ensure!(
+                m.live.is_none() || self.version == 2,
+                "live needs version 2"
             );
             ensure!(!m.strict || m.after.is_some(), "strict needs prerequisites");
         }
@@ -298,8 +313,19 @@ struct History<'a> {
     first: BTreeMap<&'a str, usize>,
     early: BTreeMap<&'a str, usize>,
     times: BTreeMap<&'a str, usize>,
+    live_missing: BTreeSet<&'a str>,
     failure: Option<Value>,
     rules: Vec<Obligation<'a>>,
+}
+
+impl History<'_> {
+    fn current(&self, id: &str) -> bool {
+        self.times.contains_key(id) && !self.live_missing.contains(id)
+    }
+
+    fn progress(&self) -> usize {
+        self.times.len() - self.live_missing.len()
+    }
 }
 
 impl<'a> Monitor<'a> {
@@ -371,6 +397,7 @@ impl<'a> Monitor<'a> {
             first: BTreeMap::new(),
             early: BTreeMap::new(),
             times: BTreeMap::new(),
+            live_missing: BTreeSet::new(),
             failure: None,
             rules,
         };
@@ -404,6 +431,7 @@ impl<'a> Monitor<'a> {
             prepared,
             unprepared,
             times,
+            live_missing,
             first,
             early,
             failure,
@@ -420,6 +448,13 @@ impl<'a> Monitor<'a> {
         for &i in &self.order {
             let m = &model.milestones[i];
             if times.contains_key(m.id.as_str()) {
+                if m.live == Some(true) {
+                    if self.tests[i].holds(view) {
+                        live_missing.remove(m.id.as_str());
+                    } else {
+                        live_missing.insert(m.id.as_str());
+                    }
+                }
                 continue;
             }
             let was_prepared = prepared[i];
@@ -437,6 +472,10 @@ impl<'a> Monitor<'a> {
                 }
                 if was_prepared && m.eligible(times, n) {
                     times.insert(m.id.as_str(), n);
+                    if m.live == Some(true) {
+                        // The previous-prompt guard applies only to the first completion.
+                        prepared[i] = true;
+                    }
                 } else {
                     early.entry(m.id.as_str()).or_insert(n);
                 }
@@ -512,17 +551,18 @@ fn judge(story: &[u8], model: &Model, run: Run) -> Result<Value> {
             );
         }
     }
+    let required = model.require.current(&history);
     let History {
         rules,
         unprepared,
         prepared,
         times,
+        live_missing,
         first,
         early,
         failure,
         ..
     } = history;
-    let required = model.require.met(&times, total + 1);
     let mut pending = BTreeMap::new();
     let mut responses = BTreeMap::new();
     for r in rules {
@@ -548,7 +588,7 @@ fn judge(story: &[u8], model: &Model, run: Run) -> Result<Value> {
                 continue;
             }
         }
-        if times.contains_key(m.id.as_str()) {
+        if times.contains_key(m.id.as_str()) && !live_missing.contains(m.id.as_str()) {
             continue;
         }
         if m.eligible(&times, total + 1) {
@@ -562,7 +602,7 @@ fn judge(story: &[u8], model: &Model, run: Run) -> Result<Value> {
     }
     Ok(json!({
         "passed":won && required && failure.is_none() && pending.is_empty(),
-        "seed":run.seed,"inputs":total,"win":won,"required":required,"met_at":times,
+        "seed":run.seed,"inputs":total,"win":won,"required":required,"met_at":times,"live_missing":live_missing,
         "execution":execution,"first_at":first,"missed":missed,"strategy_deviations":deviations,
         "unprepared_at":unprepared,"needs_preparation":needs_preparation,
         "early_at":early,"ready":ready,"blocked":blocked,"violation":failure,"pending":pending,"responses":responses
@@ -790,6 +830,46 @@ mod tests {
         assert_eq!(early["passed"], false);
         assert_eq!(early["missed"], json!(["both"]));
         assert_eq!(early["early_at"]["both"], 2);
+        Ok(())
+    }
+
+    #[test]
+    fn live_is_only_valid_on_version_two_milestones() -> Result<()> {
+        let mut model = json!({"version":1,"story_sha256":"","milestones":[
+            {"id":"active","reach":"ended","live":true}],"require":"active","win":"ended"});
+        assert!(
+            serde_json::from_value::<Model>(model.clone())?
+                .order()
+                .is_err()
+        );
+        model["version"] = json!(2);
+        serde_json::from_value::<Model>(model)?.order()?;
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires tests/fixtures.sh"]
+    fn live_status_changes_without_rewriting_history() -> Result<()> {
+        let story = fs::read("target/scheduled.z3")?;
+        let mut model = json!({"version":2,"milestones":[
+            {"id":"active","reach":"global:5=1","live":true,"before":"global:12=0"},
+            {"id":"later","reach":"global:5=3","after":{"earlier":"active"}}],
+            "require":["active","later"],"win":"global:8>=2"});
+        let lost = play(&story, model.clone(), json!(["fetch", "rest"]))?;
+        assert_eq!(lost["required"], false);
+        assert_eq!(lost["met_at"], json!({"active":1,"later":2}));
+        assert_eq!(lost["live_missing"], json!(["active"]));
+        assert_eq!(lost["ready"], json!(["active"]));
+        assert_eq!(lost["needs_preparation"], json!([]));
+        let regained = play(&story, model.clone(), json!(["fetch", "rest", "fetch"]))?;
+        assert_eq!(regained["passed"], true, "{regained}");
+        assert_eq!(regained["met_at"], lost["met_at"]);
+        assert_eq!(regained["live_missing"], json!([]));
+        model["require"] = json!({"any":["active","later"]});
+        assert_eq!(
+            play(&story, model, json!(["fetch", "rest"]))?["passed"],
+            true
+        );
         Ok(())
     }
 

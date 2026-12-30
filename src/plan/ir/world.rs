@@ -372,20 +372,27 @@ impl World {
                 }
             }
         }
-        if !targets.is_empty() {
-            self.inventory(code, vm, targets, actor, direct);
-            if self
-                .exits
-                .values()
-                .flatten()
-                .any(|edge| edge.capacity.is_some())
-                && let Some(verb) = release_verb(code, actor, direct)
-            {
-                for &(item, _) in targets {
-                    if let Some(noun) = noun(code, item) {
-                        let cmd = self.word(format!("{verb} {noun}"));
-                        self.release.insert(item, cmd);
-                    }
+        let release = release_verb(code, actor, direct);
+        let mut items: BTreeSet<_> = targets.iter().map(|&(item, _)| item).collect();
+        if release.is_some() {
+            items.extend(
+                (1..=vm.game.objects())
+                    .filter(|&item| self.actors.contains_key(&objects::parent(mem, item))),
+            );
+        }
+        if !items.is_empty() {
+            self.inventory(code, vm, targets, &items, actor, direct);
+        }
+        if let Some(verb) = release {
+            for item in items {
+                if self
+                    .actors
+                    .keys()
+                    .any(|&who| self.take.contains_key(&(who, item)))
+                    && let Some(noun) = noun(code, item)
+                {
+                    let cmd = self.word(format!("{verb} {noun}"));
+                    self.release.insert(item, cmd);
                 }
             }
         }
@@ -408,12 +415,12 @@ impl World {
         code: &Code,
         vm: &Vm,
         targets: &BTreeSet<(u16, u16)>,
+        items: &BTreeSet<u16>,
         actor: u64,
         direct: u64,
     ) {
         let mem = vm.memory();
         let mut container = None;
-        let items: BTreeSet<_> = targets.iter().map(|&(item, _)| item).collect();
         for row in code.unary() {
             let Some(body) = handler(code, row) else {
                 continue;
@@ -433,7 +440,7 @@ impl World {
                     {
                         container = Some((kind as u8, open as u8));
                     }
-                    for &item in &items {
+                    for &item in items {
                         let Some(n) = noun(code, item) else { continue };
                         let command = self.word(format!("{verb} {n}"));
                         for &who in self.actors.keys() {
@@ -516,6 +523,55 @@ impl World {
         }
     }
 
+    pub(crate) fn primary(&self) -> Option<u16> {
+        self.actors
+            .iter()
+            .find_map(|(&id, actor)| actor.prefix.is_empty().then_some(id))
+    }
+
+    fn pickup(&self, mem: &[u8], who: u16, item: u16) -> Option<usize> {
+        self.take
+            .get(&(who, item))?
+            .iter()
+            .find(|p| p.tests.iter().all(|&g| holds(mem, g)))
+            .map(|p| p.command)
+    }
+
+    pub(crate) fn missed_pickup(&self, mem: &[u8], command: usize) -> Option<(usize, u16)> {
+        let who = self.primary()?;
+        let commands = &self.actors[&who].commands;
+        self.take
+            .keys()
+            .any(|&(actor, item)| {
+                actor == who
+                    && objects::parent(mem, item) != who
+                    && self
+                        .pickup(mem, who, item)
+                        .is_some_and(|id| commands[id] == command)
+            })
+            .then_some((command, who))
+    }
+
+    // Releasing a carried container changes the load by one. Its descendants
+    // stay inside it. Require a pickup binding to support retrieval.
+    fn droppable(&self, mem: &[u8], who: u16, item: u16) -> bool {
+        objects::parent(mem, item) == who && self.pickup(mem, who, item).is_some()
+    }
+
+    pub(crate) fn releases(&self, mem: &[u8], who: u16) -> Vec<(u16, usize)> {
+        let Some(actor) = self.actors.get(&who) else {
+            return vec![];
+        };
+        if self.location(mem, who).is_none() {
+            return vec![];
+        }
+        self.release
+            .iter()
+            .filter(|&(&item, _)| self.droppable(mem, who, item))
+            .map(|(&item, &cmd)| (item, actor.commands[cmd]))
+            .collect()
+    }
+
     // Dijkstra with one command per exit and one for an unmet gate.
     fn route(&self, mem: &[u8], actor: u16, from: u16, to: u16, cargo: u16) -> Option<Vec<usize>> {
         if from == to {
@@ -587,7 +643,7 @@ impl World {
                         .iter()
                         .filter(|&(&item, _)| {
                             item != cargo
-                                && objects::parent(mem, item) == actor
+                                && self.droppable(mem, actor, item)
                                 && !edge
                                     .checks
                                     .iter()
@@ -683,11 +739,7 @@ impl World {
         }
         let holder = objects::parent(mem, item);
         if holder != who {
-            let pickup = self
-                .take
-                .get(&(who, item))?
-                .iter()
-                .find(|p| p.tests.iter().all(|&g| holds(mem, g)))?;
+            let pickup = self.pickup(mem, who, item)?;
             if let Some(&(gate, target, cmd)) = self.reveal.get(&item)
                 && !holds(mem, gate)
             {
@@ -696,7 +748,7 @@ impl World {
                 return Some(vec![path]);
             }
             let mut path = self.access(mem, who, holder, 0)?;
-            path.push(pickup.command);
+            path.push(pickup);
             return Some(vec![path]);
         }
         let path = self.access(mem, who, dest, item)?;
@@ -725,11 +777,15 @@ impl World {
         };
         if let Some(to) = destination {
             if self.rooms.contains(&to)
-                && let Some((&id, actor)) = self.actors.iter().find(|(_, a)| a.prefix.is_empty())
+                && let Some(id) = self.primary()
                 && let Some(path) = self.route(mem, id, goal::global(mem, 0) as u16, to, 0)
                 && path.len() <= left
             {
-                return vec![path.into_iter().map(|i| actor.commands[i]).collect()];
+                return vec![
+                    path.into_iter()
+                        .map(|i| self.actors[&id].commands[i])
+                        .collect(),
+                ];
             }
             return vec![];
         }
@@ -1017,6 +1073,116 @@ mod load_tests {
         assert!(path(&mem, take, 2).is_empty());
         place(&mut mem, 4, 5);
         assert!(path(&mem, Leaf::Parent(4, 7), 2).is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn releases_only_direct_recoverable_items_aboard_vehicle() -> Result<()> {
+        let mut mem = [0; 256];
+        mem[0] = 3;
+        mem[11] = 64;
+        for (child, parent) in [(2, 3), (3, 4), (4, 5), (6, 2), (7, 6), (8, 2), (9, 2)] {
+            place(&mut mem, child, parent);
+        }
+        let mut world = World::default();
+        world.rooms.insert(5);
+        world.actors.insert(
+            2,
+            Actor {
+                prefix: "ada, ".into(),
+                ..Default::default()
+            },
+        );
+        assert_eq!(world.primary(), None);
+        for item in [9, 8, 7, 6] {
+            let cmd = world.word(format!("release {item}"));
+            world.release.insert(item, cmd);
+            let command = world.word(format!("take {item}"));
+            let tests = if item == 8 {
+                vec![(8, 0, true)]
+            } else {
+                vec![]
+            };
+            world
+                .take
+                .insert((2, item), vec![Pickup { command, tests }]);
+        }
+        let mut words = vec![];
+        world.compile(&mut |word| {
+            words.push(word);
+            Ok(words.len() - 1)
+        })?;
+        let releases = world.releases(&mem, 2);
+        assert_eq!(
+            releases
+                .iter()
+                .map(|&(id, cmd)| (id, words[cmd].as_str()))
+                .collect::<Vec<_>>(),
+            [(6, "ada, release 6"), (9, "ada, release 9")]
+        );
+        assert!(world.releases(&mem, 1).is_empty());
+        place(&mut mem, 6, 3);
+        assert_eq!(world.releases(&mem, 2), [releases[1]]);
+        let path = world.routes(&mem, &Leaf::Parent(6, 2), 1);
+        assert_eq!(words[path[0][0]], "ada, take 6");
+        place(&mut mem, 3, 2);
+        assert!(world.releases(&mem, 2).is_empty());
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires fixtures"]
+    fn bind_drop_and_retrieve_without_a_capacity_exit() -> Result<()> {
+        let story = std::fs::read("target/zork1.z3")?;
+        let mut vm = goal::boot(&story, 1)?;
+        let prefix = ["n", "e", "open window", "w", "w", "take sword"].map(String::from);
+        crate::begin(&mut vm, &prefix)?;
+        let who = objects::resolve("cretin", &vm)?;
+        let sword = objects::resolve("sword", &vm)?;
+        let lamp = objects::resolve("brass lantern", &vm)?;
+        let actor = (16..=255u8)
+            .find(|&v| goal::global(vm.memory(), v - 16) as u16 == who)
+            .unwrap();
+        let ir = json!({
+            "objects":[{"id":sword,"properties":[{"data":[0,1]}]},{"id":lamp,"properties":[{"data":[0,2]}]}],
+            "dictionary":[{"address":1,"text":"sword"},{"address":2,"text":"lamp"}],
+            "syntax":{"alternatives":[
+                {"arity":1,"handler":{"address":1},"aliases":[{"text":"drop"}],"slots":[{"search_flags":["HELD","HAVE"]}]},
+                {"arity":1,"handler":{"address":2},"aliases":[{"text":"get"}],"slots":[{}]}]},
+            "drop":[{"op":"get_parent","pc":10,"operands":[{"variable":actor}]},
+                {"op":"insert_obj","operands":[{"variable":60},{}],"origins":[[],[{"result":10}]]}],
+            "get":[{"effects":[{"kind":"move","object":{"variable":60},"parent":{"variable":actor}}]}]
+        });
+        let dispatcher = json!({"actor":[actor],"direct":[60]});
+        let code = Code {
+            ir: &ir,
+            dispatcher: &dispatcher,
+            bodies: HashMap::from([(1, rows(&ir["drop"])), (2, rows(&ir["get"]))]),
+        };
+        let mut world = World::default();
+        world.bind(&code, &vm, &BTreeSet::from([(lamp, who)]));
+        assert_eq!(world.primary(), Some(who));
+        let mut words = vec![];
+        world.compile(&mut |s| {
+            words.push(s);
+            Ok(words.len() - 1)
+        })?;
+        let drop = world.releases(vm.memory(), who);
+        assert_eq!(drop.len(), 1);
+        assert_eq!(drop[0].0, sword);
+        vm.line(&words[drop[0].1])?;
+        vm.run(&BTreeSet::new())?;
+        assert!(world.releases(vm.memory(), who).is_empty());
+        let path = world.routes(vm.memory(), &Leaf::Parent(sword, who), 1);
+        let take = path[0][0];
+        assert_eq!(world.missed_pickup(vm.memory(), take), Some((take, who)));
+        vm.line(&words[take])?;
+        vm.run(&BTreeSet::new())?;
+        assert_eq!(objects::parent(vm.memory(), sword), who);
+        assert_eq!(world.missed_pickup(vm.memory(), take), None);
+        vm.line("get lamp")?;
+        vm.run(&BTreeSet::new())?;
+        assert_eq!(world.releases(vm.memory(), who).len(), 2);
         Ok(())
     }
 

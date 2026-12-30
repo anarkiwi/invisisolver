@@ -27,6 +27,7 @@ The checker returns JSON and exits successfully only for a passing run. Validati
 | `missed` | Milestones whose first observation came too early to count in version 2 |
 | `strategy_deviations` | Suggested predecessor and milestone pairs observed in reverse order or with the predecessor absent |
 | `met_at` | First eligible observation of each reached milestone |
+| `live_missing` | Previously achieved live milestones whose predicates are currently false |
 | `early_at` | First observation before prerequisites were satisfied |
 | `unprepared_at` | First occurrence that failed its previous-boundary check |
 | `needs_preparation` | Ready milestones whose `before` condition is currently false |
@@ -57,7 +58,9 @@ The [JSON Schema](schema/oracle.json) describes the file format. The checker als
 
 ### History and ordering
 
-Write new models with `version: 2`. A milestone latches once. The checker processes prerequisites before dependents and allows forward references. List order carries no scheduling information.
+Write new models with `version: 2`. By default a milestone latches once. The checker processes prerequisites before dependents and allows forward references. List order carries no scheduling information.
+
+Set `"live": true` to require its `reach` predicate to hold again whenever the milestone is checked in `require`. List each such milestone directly in the final gate. Its original `met_at` still satisfies `after` and `earlier`. Restoration does not repeat the first achievement’s `before` check or execution machine. For example, borrowing a deposited treasure reopens its deposit without undoing later milestones. The audit records each restoration as another transition.
 
 | Field | Meaning |
 | --- | --- |
@@ -66,6 +69,7 @@ Write new models with `version: 2`. A milestone latches once. The checker proces
 | `before` | A predicate that must hold at the prompt immediately preceding the input that reaches the milestone |
 | `{"earlier":"id"}` in `after` | Require just this predecessor on a strictly earlier boundary, including inside an alternative |
 | `strict: true` | All prerequisites for this milestone must count on earlier boundaries. |
+| `live: true` | A required milestone must still hold at the end. Temporary losses reopen it. |
 | `rising: true` | Allow a later false-to-true transition if an earlier occurrence was premature. The value before opening is false. |
 | `strategy_after` | IDs normally observed first in the hand strategy. These never affect eligibility, required membership or the verdict. |
 

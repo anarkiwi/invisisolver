@@ -7,6 +7,7 @@ type Requirements = BTreeMap<(Leaf, Option<Leaf>), Facts>;
 
 #[derive(Default)]
 struct Support {
+    unload: BTreeSet<u16>,
     missing: Facts,
     protected: Facts,
     guards: Facts,
@@ -31,6 +32,7 @@ impl Support {
                     .map(|item| Self::evaluate(item, neg, view, via, requirements))
                     .reduce(|mut a, b| {
                         a.missing.extend(b.missing);
+                        a.unload.extend(b.unload);
                         if all {
                             a.protected.extend(b.protected);
                             a.guards.extend(b.guards);
@@ -41,6 +43,17 @@ impl Support {
                         a
                     })
                     .unwrap_or_default()
+            }
+            Predicate::Contents(holder, op, value) => {
+                let mut result = Self::default();
+                let op = if neg { complement(*op) } else { *op };
+                let count = (1..=view.vm.game.objects())
+                    .filter(|&id| crate::objects::parent(view.vm.memory(), id) == *holder)
+                    .count() as i16;
+                if !op.holds(count, *value) && (0..count).any(|n| op.holds(n, *value)) {
+                    result.unload.insert(*holder);
+                }
+                result
             }
             _ => {
                 let mut leaves = vec![];
@@ -79,6 +92,7 @@ pub(super) struct Scheduler<'a> {
 pub(super) struct Schedule {
     pub(super) jobs: BTreeMap<Job, Vec<usize>>,
     ranks: BTreeMap<usize, Rank>,
+    pub(super) borrowers: BTreeSet<Job>,
     pub(super) conflicts: BTreeSet<(Job, Job, Leaf)>,
     pub(super) threats: BTreeMap<usize, Facts>,
 }
@@ -243,6 +257,76 @@ impl<'a> Scheduler<'a> {
         )
     }
 
+    fn spent_tools(&self, mem: &[u8], h: &History, who: u16) -> Vec<usize> {
+        let steps = &self.monitor.model.milestones;
+        let mut spent = BTreeSet::new();
+        let mut retain = BTreeSet::new();
+        let mut record = |fact: &Leaf, done: bool| {
+            if let Leaf::Parent(item, dest) = *fact {
+                if !done {
+                    retain.insert(item);
+                    retain.insert(dest);
+                } else if dest == who {
+                    spent.insert(item);
+                }
+            } else if !done
+                && let Leaf::Here(item) | Leaf::Flag(item, ..) | Leaf::Property(item, ..) = *fact
+            {
+                retain.insert(item);
+            }
+        };
+        for (&(i, _), facts) in &self.goals.targets {
+            for fact in facts {
+                record(fact, h.current(&steps[i].id));
+            }
+        }
+        for (i, step) in steps.iter().enumerate() {
+            if !h.current(&step.id) || step.live == Some(true) {
+                for fact in self.goals.steps[i].iter().chain(&self.goals.preparation[i]) {
+                    record(fact, false);
+                }
+                if let Some(machine) = self.monitor.machines.get(&i) {
+                    for state in &machine.states {
+                        if let Some(keep) = &state.keep {
+                            let mut facts = vec![];
+                            targets(keep, false, &mut facts);
+                            for fact in &facts {
+                                record(fact, false);
+                            }
+                        }
+                        if let Some(fact) = &state.via {
+                            record(fact, false);
+                        }
+                    }
+                }
+            }
+        }
+        for fact in self
+            .goals
+            .win
+            .iter()
+            .chain(self.goals.responses.iter().flatten())
+        {
+            record(fact, false);
+        }
+        let limit = crate::objects::count(mem);
+        for mut item in retain {
+            for _ in 0..limit {
+                if item == 0 || item == who {
+                    break;
+                }
+                spent.remove(&item);
+                item = crate::objects::parent(mem, item);
+            }
+        }
+        self.index
+            .world
+            .releases(mem, who)
+            .into_iter()
+            .filter_map(|(item, id)| spent.contains(&item).then_some(id))
+            .collect()
+    }
+
     pub(super) fn rank(
         &self,
         view: &View,
@@ -250,6 +334,7 @@ impl<'a> Scheduler<'a> {
         ready: &[Job],
         left: usize,
         n: usize,
+        missed: Option<(usize, u16)>,
     ) -> Schedule {
         let vm = view.vm;
         let mut schedule = Schedule::default();
@@ -260,7 +345,7 @@ impl<'a> Scheduler<'a> {
         let steps = &self.monitor.model.milestones;
         let mut needed = BTreeSet::new();
         for &i in &self.required {
-            if !h.times.contains_key(steps[i].id.as_str()) {
+            if !h.current(&steps[i].id) {
                 let job = Job::Step(i);
                 needed.insert(job);
                 tasks
@@ -290,7 +375,26 @@ impl<'a> Scheduler<'a> {
                     .cloned()
             })
             .collect();
+        let mut loans = BTreeMap::<u16, BTreeSet<Job>>::new();
+        if !h.live_missing.is_empty() {
+            for (&(i, _), facts) in &self.goals.targets {
+                if !matches!(h.cursors.get(&i), Some(Some(_))) {
+                    continue;
+                }
+                for fact in facts {
+                    if let Leaf::Parent(item, _) = *fact
+                        && fact.holds(view)
+                    {
+                        loans.entry(item).or_default().insert(Job::Step(i));
+                    }
+                }
+            }
+        }
         let mut users = BTreeMap::<usize, BTreeSet<Job>>::new();
+        let world = &self.index.world;
+        let relief = missed
+            .map(|(_, who)| self.spent_tools(vm.memory(), h, who))
+            .unwrap_or_default();
         for &job in ready {
             let (task, deadline) = &tasks[&job];
             let (_, via) = self.goals.target(job, self.monitor, h);
@@ -309,6 +413,14 @@ impl<'a> Scheduler<'a> {
                             return false;
                         }
                         let deps = &tasks[&other].0;
+                        if let Job::Step(i) = job
+                            && h.live_missing.contains(steps[i].id.as_str())
+                            && let Leaf::Parent(item, _) = fact
+                            && loans.get(item).is_some_and(|jobs| jobs.contains(&other))
+                        {
+                            schedule.borrowers.insert(other);
+                            return true;
+                        }
                         if !location(fact) && deps.guards.iter().any(|g| Index::conflicts(g, fact))
                         {
                             return true;
@@ -343,6 +455,29 @@ impl<'a> Scheduler<'a> {
                         .and_modify(|r| *r = (*r).min(rank))
                         .or_insert(rank);
                 }
+            }
+            let mut drops = BTreeSet::new();
+            for &holder in &task.unload {
+                drops.extend(
+                    world
+                        .releases(vm.memory(), holder)
+                        .into_iter()
+                        .map(|(_, id)| id),
+                );
+            }
+            if missed.is_some_and(|(id, _)| candidates.contains(&id)) {
+                drops.extend(&relief);
+            }
+            for id in drops {
+                candidates.insert(id);
+                users.entry(id).or_default().insert(job);
+                schedule.ranks.entry(id).or_insert(Rank {
+                    deadline: *deadline,
+                    damage: 0,
+                    conflicts: 0,
+                    shared: Reverse(0),
+                    distance: 1,
+                });
             }
             schedule.jobs.insert(job, candidates.into_iter().collect());
         }
