@@ -1,10 +1,10 @@
 # Planning from recovered ZIL
 
-The experimental planner reads [dezorkify ZIL recovery data](https://github.com/anarkiwi/dezorkify/blob/ee3df49/docs/zil-ir.md). It links writes to candidate inputs, executes them in the original story and replays a solution from a fresh start. The player supplies a goal. The planner supplies the commands.
+The experimental planner reads [dezorkify ZIL recovery data](https://github.com/anarkiwi/dezorkify/blob/36fbd5e/docs/zil-ir.md). It links writes to candidate inputs, executes them in the original story and replays a solution from a fresh start. The player supplies a goal. The planner supplies the commands.
 
 ## Experimental planner
 
-[Build the solver and prepare the fixtures](../README.md#build). Separately install dezorkify with `zil --ir` and its [matching MLIR plugin](https://github.com/anarkiwi/dezorkify/blob/ee3df49/docs/zil.md#mlir-setup). The runtime dependency pinned by Cargo provides the VM. Only offline recovery requires the newer CLI and plugin.
+[Build the solver and prepare the fixtures](../README.md#build). Separately install dezorkify with `zil --ir` and its [matching MLIR plugin](https://github.com/anarkiwi/dezorkify/blob/36fbd5e/docs/zil.md#mlir-setup). The runtime dependency pinned by Cargo provides the VM. Only offline recovery requires the newer CLI and plugin.
 
 ```sh
 umask 077
@@ -14,18 +14,32 @@ solver=target/release/invisisolver
 "$solver" target/zork1.z3 --plan target/zork1.json room=Kitchen 4 1 100
 "$solver" target/zork1.z3 --plan target/zork1.json goals=tests/goals/mailbox.json 3 1 100
 "$solver" target/suspended.z3 --plan target/suspended.json global:190=3 1 1 100
+"$solver" target/suspended.z3 --plan target/suspended.json goals=tests/goals/crew.json 20 1 20
+"$solver" target/zork1.z3 --plan target/zork1.json 'in=lunch:small mailbox' 11 1 11
 ```
 
 The last three arguments limit route length, select the seed and limit VM commands across all search phases. Replay is separate. Keep the JSON and ZIL private. The solver checks schema major 1, VM version and story SHA-256. It reads the JSON alone and uses original IDs throughout.
 
 ### What the adapter recovers
 
-* V3 movement uses the status room global. Direct and attribute-gated exits supply possible directions and destinations. For a gate, the adapter follows the dispatcher's direct-object property into a handler and a single helper. It matches the object's argument with the local reaching the write and intersects positive action tests in caller and callee. A one-object syntax line supplies the verb.
-* V3 attribute and inventory goals also use default handlers. The adapter recognizes direct attribute writes and moves from the direct object to the actor, including a move in a called helper. A conditional refusal on the parent's attribute can introduce a container prerequisite. Scope and ownership use the opening snapshot.
+* V3 room goals use the status room global. Direct and attribute-gated exits supply possible directions and destinations. For a gate, the adapter follows the dispatcher's direct-object property into a handler and a single helper. It matches the object's argument with the local reaching the write and intersects positive action tests in caller and callee. A one-object syntax line supplies the verb.
+* V3 attribute and inventory goals also use default handlers. The adapter recognizes direct attribute writes and moves from the direct object to the actor, including a move in a called helper. A conditional refusal on the parent's attribute can introduce a container prerequisite.
 * For literal global writes in syntax handlers, the adapter walks incoming control flow to find actor and direct-object equalities, including alternatives before a join. It generates zero-object commands and addressed one-object commands with recovered prepositions. A returned success value alone never satisfies a global goal.
 * A property vector of dictionary addresses supplies candidate nouns. The first matching prefix of a short-name word takes precedence. Commands can therefore contain accepted dictionary abbreviations such as `mailbo`. The VM resolves the actual object.
 
 Recovery is partial. It needs a selected dispatcher. It can miss other vocabulary, computed targets, deeper calls and changes in scope. Candidate rules can omit guards, earlier interceptions and side effects.
+
+### Actors, routes and containers
+
+The V3 adapter finds actor candidates in literal comparisons with the dispatcher's actor variable. It retains original object IDs to distinguish actors with identical names. The opening actor can take unaddressed commands when the status global names a separate room. When the status global selects the actor, movement uses that actor's parent. Addressed commands carry the actor's dictionary name.
+
+The planner builds a directed graph from exits. Dijkstra's algorithm charges one command per edge and an extra command for a closed gate with an identified opener. A room callback can intercept an exit for one actor. The adapter recognizes an early return guarded by equalities on dispatch phase, actor, movement action and direction. For example, Suspended's Central Chamber intercepts Iris going northeast. Poet can take that exit.
+
+For a goal such as `in=lunch:small mailbox`, the planner follows live parents to the owning actor or room, opens enclosing containers from the outside in, and uses a direct-object move to acquire the item. A move from direct to indirect object supplies candidate two-object commands and their prepositions. The planner reads the destination's location again after pickup. The [world fixture](../tests/world.inf) moves the receiving box to a different room during that command.
+
+The [crew goal](../tests/goals/crew.json) describes one joint final state in Suspended. Waldo must have the crushed box in Central Chamber, Poet must have the cable, and Iris must be in Main Supply Room. The preferred search handles cargo before final positions and follows one route at a time. Each command runs on the VM before the next route calculation. The fallback can interleave candidates when sufficient command budget remains.
+
+The model handles direct and attribute-gated exits. Scripted transport, capacity, general visibility, indirect exchanges between actors, and arbitrary room callbacks remain incomplete. A unary handler can reveal an item when a direct-object equality guards clearing a tested flag on it. Discovering a prerequisite involving several other objects still requires more reasoning. Standalone attribute writers use the opening location.
 
 ### Scheduled effects
 

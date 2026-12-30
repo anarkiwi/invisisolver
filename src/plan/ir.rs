@@ -2,8 +2,10 @@
 mod globals;
 mod safety;
 mod timer;
+mod world;
 pub(super) use safety::Safety;
 pub(super) use timer::Timer;
+pub(super) use world::World;
 #[cfg(test)]
 mod tests;
 
@@ -85,7 +87,10 @@ struct Code<'a> {
     bodies: HashMap<u64, &'a [Value]>,
 }
 
-fn guards<'a>(body: &'a [Value], site: &'a Value) -> impl Iterator<Item = (&'a Value, bool)> {
+fn guards<'a>(
+    body: &'a [Value],
+    site: &'a Value,
+) -> impl Iterator<Item = (&'a Value, bool)> + Clone {
     rows(&site["guards"]).iter().filter_map(|g| {
         Some((
             body.iter().find(|i| i["pc"] == g["pc"])?,
@@ -131,6 +136,10 @@ impl<'a> Code<'a> {
             .flat_map(|s| rows(&s["sources"]))
             .find(|s| s["phase"] == "direct")?["property"]
             .as_u64()?;
+        self.property_handler(id, prop)
+    }
+
+    fn property_handler(&self, id: u64, prop: u64) -> Option<&'a [Value]> {
         let address = rows(&object(self.ir, id)?["fields"])
             .iter()
             .find(|f| f["property"] == prop)?["candidate_routine"]
@@ -230,7 +239,8 @@ impl<'a> Code<'a> {
         }
     }
 
-    fn exits(&self, output: &mut Vec<Rule>) {
+    fn exits(&self, output: &mut Vec<Rule>) -> World {
+        let mut world = World::default();
         let exits = &self.ir["exits"];
         let mut doors = BTreeSet::new();
         for e in rows(&exits["exits"]) {
@@ -252,8 +262,8 @@ impl<'a> Code<'a> {
             };
             let scope = format!("global:0={from}");
             let mut requires = vec![scope.clone()];
-            match e["kind"].as_str() {
-                Some("to") => {}
+            let gate = match e["kind"].as_str() {
+                Some("to") => None,
                 Some("attribute") => {
                     let a = &e["attribute"];
                     let (Some(id), Some(bit), Some(set)) = (
@@ -265,9 +275,11 @@ impl<'a> Code<'a> {
                     };
                     requires.push(flag(id, bit, set));
                     doors.insert((id, bit, set, scope));
+                    Some((id, bit, set))
                 }
                 _ => continue,
-            }
+            };
+            world.edge(from, to, word, gate, world::interception(self, e));
             let mut effects = vec![format!("global:0={to}")];
             if let Some(name) = object(self.ir, to)
                 .and_then(|o| o["name"].as_str())
@@ -284,6 +296,7 @@ impl<'a> Code<'a> {
         for (id, bit, set, scope) in doors {
             self.attribute(id, bit, set, &scope, output);
         }
+        world
     }
 }
 
@@ -322,30 +335,40 @@ pub(super) fn load(text: &str, vm: &mut Vm, spec: &Spec) -> Result<Model> {
     globals::rules(&ir, dispatcher, &mut rules);
     let mut timers = vec![];
     let mut protections = Safety::default();
+    let mut world = World::default();
     if vm.game.version() == 3 {
         timers = timer::discover(&code);
-        code.exits(&mut rules);
+        world = code.exits(&mut rules);
         begin(vm, &[])?;
         protections = safety::derive(&code, vm, spec, &mut rules);
-        for phase in spec.phases() {
+        let phases = spec.phases();
+        let mut targets = BTreeSet::new();
+        for phase in &phases {
             let mut facts = vec![];
             roots(&phase.test, &mut facts)?;
             for fact in facts {
-                code.inventory(vm, fact, &mut rules);
+                code.flag_writer(vm, fact, &mut rules);
+                if let Leaf::Parent(item, dest) = *fact {
+                    targets.insert((item, dest));
+                }
             }
         }
+        world.bind(&code, vm, &targets);
     }
     eprintln!(
-        "ZIL IR {} rules from {} routines, {} countdown scans",
+        "ZIL IR {} rules from {} routines, {} countdown scans, {} actors, {} rooms",
         rules.len(),
         code.bodies.len(),
-        timers.len()
+        timers.len(),
+        world.actors.len(),
+        world.rooms.len()
     );
     Ok(Model {
         story_sha256,
         rules,
         timers,
         protections,
+        world,
     })
 }
 
@@ -381,76 +404,17 @@ fn container_gate(body: &[Value], direct: u64) -> Option<(u64, u64)> {
 }
 
 impl Code<'_> {
-    fn inventory(&self, vm: &Vm, fact: &Leaf, out: &mut Vec<Rule>) {
-        let (Some(direct), Some(actor)) = (
-            role(self.dispatcher, "direct"),
-            role(self.dispatcher, "actor"),
-        ) else {
-            return;
-        };
-        let mem = vm.memory();
-        let player = goal::global(mem, (actor - 16) as u8) as u16;
-        let (id, gate) = match *fact {
-            Leaf::Parent(id, dest) if player == dest => (id, None),
-            Leaf::Flag(id, bit, set) => (id, Some((bit, set))),
-            _ => return,
-        };
-        let parent = objects::parent(mem, id);
-        if parent == 0 {
-            return;
-        }
-        if let Some((bit, set)) = gate {
-            self.attribute(
-                id.into(),
-                bit.into(),
-                set,
-                &format!("global:0={parent}"),
-                out,
-            );
-            return;
-        }
-        let Some(noun) = nouns(self.ir, id.into()).into_iter().next() else {
-            return;
-        };
-        for row in self.unary() {
-            let Some(body) = row["handler"]["address"]
-                .as_u64()
-                .and_then(|addr| self.bodies.get(&addr))
-            else {
-                continue;
-            };
-            let helpers = body
-                .iter()
-                .flat_map(|i| rows(&i["call"]["targets"]))
-                .filter_map(|t| self.bodies.get(&t.as_u64()?));
-            for code in std::iter::once(body).chain(helpers) {
-                let Some(site) = code.iter().find(|i| {
-                    rows(&i["effects"]).iter().any(|e| {
-                        e["kind"] == "move"
-                            && e["object"]["variable"] == direct
-                            && e["parent"]["variable"] == actor
-                    })
-                }) else {
-                    continue;
-                };
-                let mut requires = self.direct_guards(code, site, direct, id.into());
-                let mut room = parent;
-                if let Some((kind, bit)) = container_gate(code, direct)
-                    && kind < u64::from(objects::attributes(mem))
-                    && objects::flag(mem, parent, kind as u8)
-                {
-                    room = objects::parent(mem, parent);
-                    requires.push(flag(parent.into(), bit, true));
-                    self.attribute(parent.into(), bit, true, &format!("global:0={room}"), out);
-                }
-                requires.push(format!("global:0={room}"));
-                for verb in aliases(row) {
-                    out.push(Rule {
-                        command: format!("{verb} {noun}"),
-                        requires: requires.clone(),
-                        effects: vec![format!("in=#{id}:#{player}")],
-                    });
-                }
+    fn flag_writer(&self, vm: &Vm, fact: &Leaf, out: &mut Vec<Rule>) {
+        if let Leaf::Flag(id, bit, set) = *fact {
+            let parent = objects::parent(vm.memory(), id);
+            if parent != 0 {
+                self.attribute(
+                    id.into(),
+                    bit.into(),
+                    set,
+                    &format!("global:0={parent}"),
+                    out,
+                );
             }
         }
     }

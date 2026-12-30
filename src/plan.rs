@@ -18,6 +18,8 @@ struct Model {
     timers: Vec<ir::Timer>,
     #[serde(skip)]
     protections: ir::Safety,
+    #[serde(skip)]
+    world: ir::World,
 }
 
 #[derive(Deserialize)]
@@ -64,6 +66,7 @@ struct Index {
     commands: Vec<String>,
     timers: Vec<(usize, ir::Timer)>,
     protections: ir::Safety,
+    world: ir::World,
     writers: Vec<Writer>,
     producers: HashMap<Leaf, Vec<usize>>,
 }
@@ -96,6 +99,7 @@ impl Index {
             commands: vec![],
             timers: vec![],
             protections: model.protections,
+            world: model.world,
             writers: vec![],
             producers: HashMap::new(),
         };
@@ -110,6 +114,7 @@ impl Index {
                 index.commands.len() - 1
             }))
         };
+        index.world.compile(&mut intern)?;
         for rule in model.rules {
             ensure!(
                 !rule.effects.is_empty(),
@@ -226,6 +231,21 @@ impl Index {
                 }
                 commands.insert(*id);
             }
+            for route in self.world.routes(vm.memory(), fact, remaining) {
+                if let Some(&first) = route.first()
+                    && route
+                        .iter()
+                        .rev()
+                        .try_fold(bounds.clone(), |b, &id| reserve(&b, id))
+                        .is_some()
+                {
+                    if prefer && commands.is_empty() {
+                        *deferred = true;
+                        return vec![first];
+                    }
+                    commands.insert(first);
+                }
+            }
             let Some(writers) = self.producers.get(fact) else {
                 continue;
             };
@@ -289,6 +309,8 @@ pub(crate) fn solve(
         |vm, start, test, goal, left| {
             let mut facts = vec![];
             roots(test, &mut facts)?;
+            // Moving to retrieve cargo can invalidate an actor's final location.
+            facts.sort_by_key(|fact| index.world.arrival(fact));
             let search = Search {
                 game: &vm.game,
                 seed,

@@ -1,0 +1,76 @@
+Global location;
+Global score;
+Global turns;
+Global actor;
+Attribute container;
+Attribute opened;
+Object Hub "Hub";
+Object player "player" Hub;
+Object Ada "Ada" Hub;
+Object Hall "Hall";
+Object box "box" Hall has container;
+Object hatch "hatch" Hall;
+Object Vault "Vault";
+Object chest "chest" Vault has container;
+Object pouch "pouch" chest has container;
+Object coin "coin" pouch;
+
+Array line -> 80;
+Array tokens -> 34;
+
+[ Word n i;
+    i = 4 * n - 2;
+    return tokens->i * 256 + tokens->(i + 1);
+];
+
+[ Order room verb noun;
+    room = parent(actor);
+    verb = Word(3);
+    switch (tokens->1) {
+        3:
+            switch (verb) {
+                'east': if (room == Hub) move actor to Hall;
+                'north': if (room == Hall && hatch has opened) move actor to Vault;
+                'south': if (room == Vault) move actor to Hall;
+                'west': if (room == Hall) move actor to Hub;
+            }
+        4:
+            noun = Word(4);
+            if (verb == 'open') {
+                switch (noun) {
+                    'hatch': if (room == Hall) give hatch opened;
+                    'chest': if (room == Vault) give chest opened;
+                    'pouch': if (room == Vault && chest has opened) give pouch opened;
+                    'box': if (room == Hub && box in room) give box opened;
+                }
+            }
+            if (verb == 'take' && noun == 'coin' && room == Vault &&
+                chest has opened && pouch has opened && coin in pouch) {
+                move coin to actor;
+                move box to Hub;
+            }
+        6:
+            if (verb == 'put' && Word(4) == 'coin' && Word(5) == 'in' &&
+                Word(6) == 'box' && room == Hub && box has opened && coin in actor)
+                move coin to box;
+    }
+];
+
+[ Main;
+    location = Hub;
+    score = 0;
+    turns = 0;
+    actor = player;
+    line->0 = 79;
+    tokens->0 = 8;
+    while (true) {
+        print "> ";
+        @sread line tokens;
+        if (tokens->1 >= 3 && Word(1) == 'ada' && tokens->8 == 1 &&
+            line->(tokens->9) == ',') {
+            actor = Ada;
+            Order();
+            actor = player;
+        }
+    }
+];
