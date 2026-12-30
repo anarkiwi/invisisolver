@@ -1,0 +1,57 @@
+Global location;
+Global score;
+Global turns;
+Global sealed;
+Object Airlock "Airlock";
+Object Dock "Dock";
+Array event --> 2;
+Array line -> 80;
+Array tokens -> 34;
+
+[ Vent command;
+    if (sealed == 0) {
+        if (command ~= 'leak') print "^**** You have died ****^";
+        quit;
+    }
+    print "The pressure drops.^";
+];
+
+[ Main command cost callback tuned;
+    location = Airlock;
+    score = 0;
+    turns = 0;
+    event-->0 = 2;
+    event-->1 = Vent;
+    line->0 = 79;
+    tokens->0 = 8;
+    while (true) {
+        print "> ";
+        @sread line tokens;
+        if (tokens->1 ~= 1) continue;
+        command = (tokens->2) * 256 + tokens->3;
+        cost = 1;
+        switch (command) {
+            'tune': tuned = 1; continue;
+            'read':
+                if (tuned) print "SIGNAL^";
+                continue;
+            'rush', 'leak': cost = 2;
+            'wait': print "Time passes.^";
+            'seal': if (location == Airlock) sealed = 1;
+            'east': location = Dock;
+            'ring':
+                if (location == Dock && event-->0 == 0) {
+                    print "VICTORY^";
+                    quit;
+                }
+            default: continue;
+        }
+        if (event-->0 == 0) continue;
+        event-->0 = event-->0 - cost;
+        if (event-->0 <= 0) {
+            event-->0 = 0;
+            callback = event-->1;
+            callback(command);
+        }
+    }
+];

@@ -16,7 +16,7 @@ pub(super) struct Trace {
     started: bool,
     written: Pcs,
     effects: BTreeSet<u32>,
-    reads: Pcs,
+    pub(super) reads: Pcs,
     pub(super) reset: bool,
 }
 

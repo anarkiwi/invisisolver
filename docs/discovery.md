@@ -27,7 +27,7 @@ This is an incomplete policy. Locals, the evaluation stack, parser history, inpu
 Each evaluator result includes one `levels` row per attempted depth, including the final batch. For a row with a vocabulary of size K,
 
 - `frontier × K − skipped` gives eligible command slots. Subtract `executed` for eligible slots left untested at a budget or goal stop. `skipped_deaths` is part of `skipped`.
-- `executed = deaths + idle + ended + hits + duplicates + fresh`. Only discovery separates deaths and idle responses. Other policies classify them by their ordinary effect.
+- `executed = deaths + idle + ended + hits + duplicates + fresh`. Discovery and the first guided pass separate deaths and idle responses. See [guided accounting](guided.md#accounting) for cached probes. Other policies classify them by their ordinary effect.
 - `fresh` counts new, non-winning line states under the policy's key. It includes states at the depth bound and in the hit batch. `fresh × K` is an upper bound on slots for one further level from these states. It excludes any untested branches. `unchanged_world` counts fresh states whose object entries and first global match the parent.
 - `turns` counts probes through the first hit in command order. `executed` includes the rest of its batch. Neither counts fresh replay. Tracing adds CPU and memory cost per probe.
 
@@ -57,7 +57,9 @@ Seven commands to depth five give 19,607 nonempty command sequences. Exact dedup
 
 The two story cases have 149 and 15 fresh alternatives in their last batches. Continuing those branches for one more turn with the same four commands would offer up to 596 and 60 additional probes. These counts describe bounded openings. They cannot estimate a full game's search space. Discovery tied the exact control on these cases and remains experimental.
 
-## Next pruning experiments
+## Further pruning
+
+[Guided search](guided.md) implements a first pass over these experiments and measures recovery when the projection is incomplete.
 
 1. **Group navigation states with a fallback.** The `world` key reduced the house case to 176 probes and 60 fresh alternatives at depth four. It also lost all three compiled puzzles at the first level. Try one representative per object table and room first. Split groups on differences in observed inputs, pending callbacks, locals and random state. Keep the other exact snapshots for a second pass. Compare work and route length at identical bounds.
 2. **Separate parser writes from puzzle effects.** In the house case every fresh state changed the object table or first global. Identify which changes are read by movement, puzzle or hazard branches. Test pairs of same-room snapshots with identical commands before suppressing a difference. Keep any difference that changes an outcome, including timer and inventory changes.

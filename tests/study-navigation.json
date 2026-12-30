@@ -1,0 +1,6 @@
+[
+  {"name":"deadline","story":"target/deadline.z3","seed":1,"goal":"VICTORY","depth":3,"budget":399,"commands":["rush","wait","ring","east","read","tune","seal"]},
+  {"name":"local","story":"target/deadline.z3","seed":1,"goal":"SIGNAL","depth":2,"budget":56,"commands":["rush","wait","ring","east","read","tune","seal"]},
+  {"name":"local-only","story":"target/deadline.z3","seed":1,"goal":"SIGNAL","depth":2,"budget":6,"commands":["read","tune"]},
+  {"name":"silent","story":"target/deadline.z3","seed":1,"goal":"VICTORY","depth":3,"budget":399,"commands":["leak","wait","ring","east","read","tune","seal"]}
+]

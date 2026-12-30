@@ -14,7 +14,7 @@ use search::{Goal, Outcome, Policy, Search, Work, advance, play};
 use std::{collections::BTreeSet, env, fs};
 use vm::{Game, State, Vm};
 
-const USAGE: &str = "usage: invisisolver STORY GOAL DEPTH [SEED [--world|--world-globals|--discovery] [--states=N] [--from=FILE] COMMAND ...]
+const USAGE: &str = "usage: invisisolver STORY GOAL DEPTH [SEED [--world|--world-globals|--discovery|--guided] [--states=N] [--from=FILE] COMMAND ...]
        invisisolver STORY --parser [--ir=FILE] [--seed=N] [--from=FILE] [--aliases] [--pairs=none|profiles|active|all]
        invisisolver STORY --derive IR
        invisisolver STORY --compare ORACLE GRAPH
