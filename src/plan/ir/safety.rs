@@ -204,7 +204,7 @@ fn writers(code: &Code, vm: &Vm, safe: &Leaf, output: &mut Vec<Rule>) {
         Leaf::Flag(id, bit, _)
             if id > 0 && id <= vm.game.objects() && bit < objects::attributes(vm.memory()) =>
         {
-            code.inventory(vm, safe, output)
+            code.flag_writer(vm, safe, output)
         }
         Leaf::Parent(child, parent)
             if child > 0

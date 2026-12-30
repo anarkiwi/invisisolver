@@ -310,3 +310,125 @@ fn shorter_route_spends_the_countdown_before_the_safeguard() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+#[ignore = "requires fixtures"]
+fn addressed_round_trip_uses_live_containment_and_door_state() -> Result<()> {
+    let story = fs::read("target/world.z3")?;
+    let vm = goal::boot(&story, 1)?;
+    let id = |name| objects::resolve(name, &vm).unwrap();
+    let (hub, hall, vault, ada, hatch) =
+        (id("Hub"), id("Hall"), id("Vault"), id("Ada"), id("hatch"));
+    let mut ir = json!({
+        "schema":[1,0],"version":3,"story":{"sha256":vm.game.program.story().sha256()},
+        "dispatch":{"perform":1,"candidates":[{"routine":1,"actor":[19],"direct":[20],"indirect":[21]}]},
+        "dictionary":[],"objects":[],
+        "exits":{"directions":[{"number":1,"words":["east"]},{"number":2,"words":["north"]},
+            {"number":3,"words":["south"]},{"number":4,"words":["west"]}],
+            "exits":[{"object":hub,"to":hall,"direction":1,"kind":"to"},
+              {"object":hall,"to":vault,"direction":2,"kind":"attribute","attribute":{"object":hatch,"number":1,"set":true}},
+              {"object":vault,"to":hall,"direction":3,"kind":"to"},{"object":hall,"to":hub,"direction":4,"kind":"to"}]},
+        "syntax":{"alternatives":[
+            {"arity":1,"slots":[{}],"aliases":[{"text":"take"}],"handler":{"address":6}},
+            {"arity":1,"slots":[{}],"aliases":[{"text":"open"}],"handler":{"address":7}},
+            {"arity":2,"slots":[{},{"preposition":1,"aliases":[{"text":"in"}]}],"aliases":[{"text":"put"}],"handler":{"address":8}}]},
+        "routines":[{"id":1,"instructions":[]},
+            {"id":6,"instructions":[
+                {"pc":10,"op":"je","operands":[{"variable":19},{"small":ada}]},
+                {"pc":11,"op":"get_parent","operands":[{"variable":20}]},
+                {"pc":12,"op":"test_attr","operands":[{},{"small":0}],"origins":[[{"result":11}]]},
+                {"pc":13,"op":"test_attr","operands":[{},{"small":1}],"origins":[[{"result":11}]],
+                    "guards":[{"pc":12,"when":true}],"branch":{"to":"rfalse","when":false}},
+                {"guards":[{"pc":10,"when":true}],"effects":[{"kind":"move","object":{"variable":20},"parent":{"variable":19}}]}]},
+            {"id":7,"instructions":[{"effects":[{"kind":"attribute","object":{"variable":20},"attribute":{"small":1},"value":true}]}]},
+            {"id":8,"instructions":[{"effects":[{"kind":"move","object":{"variable":20},"parent":{"variable":21}}]}]}]
+    });
+    for (i, name) in ["Ada", "hatch", "box", "chest", "pouch", "coin"]
+        .iter()
+        .enumerate()
+    {
+        ir["dictionary"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"address":i+1,"text":name.to_lowercase()}));
+        ir["objects"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"id":id(name),"name":name,"properties":[{"data":[0,i+1]}]}));
+    }
+    let file = tempfile::NamedTempFile::new()?;
+    fs::write(
+        file.path(),
+        r#"{"goals":[{"id":"deliver","final":{"all":["in=Ada:Hub","in=player:Hub","in=coin:box"]}}]}"#,
+    )?;
+    let plan = |data: &Value, depth| {
+        crate::plan::solve(
+            &story,
+            &data.to_string(),
+            file.path().to_str().unwrap(),
+            depth,
+            1,
+            10,
+        )
+    };
+    assert_eq!(
+        plan(&ir, 10)?,
+        [
+            "ada, east",
+            "ada, open hatch",
+            "ada, north",
+            "ada, open chest",
+            "ada, open pouch",
+            "ada, take coin",
+            "ada, south",
+            "ada, west",
+            "ada, open box",
+            "ada, put coin in box"
+        ]
+    );
+    assert!(plan(&ir, 9).is_err());
+    ir["dispatch"]["candidates"][0]["actor"] = json!([19, 22]);
+    assert!(plan(&ir, 10).is_err());
+    Ok(())
+}
+
+#[test]
+fn room_interception_is_specific_to_the_actor_direction_and_dispatch_phase() {
+    let mut ir = json!({
+        "objects":[{"id":5,"fields":[{"property":9,"candidate_routine":4}]}],
+        "exits":{"readers":[{"at":21,"routine":20}]},
+        "syntax":{"alternatives":[{"action":7,"handler":{"address":20}}]},
+        "dispatcher":{"routine":1,"actor":[19],"action":[22],"direct":[20],
+            "stages":[{"pc":13,"sources":[{"phase":"room","property":9}]}]},
+        "calls":[{"pc":13,"call":{"arguments":[{"small":1}]}}],
+        "room":[]
+    });
+    let mut guards = vec![];
+    for (var, value) in [(1, 1), (19, 3), (22, 7), (20, 10)] {
+        guards.push(json!({"pc":var,"when":true}));
+        ir["room"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"pc":var,"op":"je",
+            "operands":[{"variable":var},{"small":value}],"branch":{"when":false,"to":"rfalse"}}));
+    }
+    ir["room"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"op":"rtrue","guards":guards}));
+    let blocked = |ir: &Value, direction| {
+        let code = Code {
+            ir,
+            dispatcher: &ir["dispatcher"],
+            bodies: HashMap::from([(1, rows(&ir["calls"])), (4, rows(&ir["room"]))]),
+        };
+        world::interception(
+            &code,
+            &json!({"object":5,"reader":21,"direction":direction}),
+        )
+    };
+    assert_eq!(blocked(&ir, 10), Some(3));
+    assert_eq!(blocked(&ir, 11), None);
+    ir["calls"][0]["call"]["arguments"][0]["small"] = json!(2);
+    assert_eq!(blocked(&ir, 10), None);
+}
