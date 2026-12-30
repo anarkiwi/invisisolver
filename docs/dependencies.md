@@ -30,6 +30,22 @@ The extractor reads dominating tests, including signed comparisons, zero tests, 
 
 V3 recovery also uses the opening state at seed 1. It binds actors and objects and reads item access through enclosing containers. Actor exits retain the actor ID and exclude intercepted routes. Pickup rules use the opening location, which may change during play. A `transfer` rule records eligible item IDs for an actor and the opening condition for each destination. This represents the combinations compactly. The comparator instantiates the pairs appearing in the oracle. Only a VM replay can establish whether a specific transfer works, including the effects of capacity, location and intervening actions.
 
+### Computed moves
+
+For a move with nonliteral operands the extractor follows reaching constants, equality guards and forwarded local arguments back through calls with one target. Each candidate records the write site and a `calls` array of caller routine and call PC pairs in execution order. In V3 a room handler can also supply the current room. The extractor keeps guards from the calls and the write. Detaching an object establishes its absence from every container. Moving it to another direct parent may still leave it inside the original container.
+
+`unresolved_writes` counts the original nonliteral sites even if some bindings succeed. An operand with several origins can have a different guard on each incoming path. The merged guards can omit those conditions. The extractor skips pairs of ambiguous operands and follows only one witness per repeated call edge and binding.
+
+### Contributions to a total
+
+The graph's `sums` array describes a global computed by adding a base global to a helper's return value. The helper must accumulate a property over a child and sibling traversal and return the accumulator. The graph records zero-based `slot` and `base`, the container and property numbers, and the calculation sites.
+
+The report's `contributions` links direct deposits to milestones testing the resulting global. Each row identifies the source and target milestones, the item, its initial signed property value and a zero-based index into `sums`. Properties can change and a contribution alone cannot establish the requested total. Contributions remain separate from direct matches. Check simultaneous containment and the base value on replay before adding them up.
+
+```sh
+jq '.contributions[] | select(.to=="complete-case")' target/diff.json
+```
+
 ## Reading the report
 
 A direct candidate edge needs one rule with a prerequisite implied by a source milestone literal and an effect implying a destination literal. For example, an exact write of 1 supplies a nonzero guard. Direct containment can satisfy an ancestor test. A shared room from a compound source milestone is listed separately in `location_only` when it is the sole evidence.

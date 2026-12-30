@@ -15,6 +15,15 @@ struct Graph {
     version: u32,
     story_sha256: String,
     rules: Vec<Rule>,
+    #[serde(default)]
+    sums: Vec<ChildSum>,
+}
+
+#[derive(Deserialize)]
+struct ChildSum {
+    slot: u8,
+    container: u16,
+    property: u8,
 }
 
 #[derive(Deserialize)]
@@ -76,6 +85,7 @@ enum Atom {
     State(Leaf),
     Outside(u16, u16),
     Within(u16, u16),
+    NotWithin(u16, u16),
 }
 
 impl Atom {
@@ -122,6 +132,7 @@ impl Atom {
             }
             (State(Parent(a, p)), Self::Within(b, q)) => a == b && p == q,
             (State(Parent(a, p)), Self::Outside(b, q)) => a == b && p != q,
+            (State(Parent(a, 0)), Self::NotWithin(b, _)) => a == b,
             _ => self == guard,
         }
     }
@@ -163,7 +174,8 @@ impl<'a> Coverage<'a> {
                 }
                 let atom = match Predicate::parse(expr, story, vm)? {
                     Predicate::Goal(Test::Leaf(leaf, _)) => Atom::from(leaf, neg, vm),
-                    Predicate::Within(a, p) if !neg => Some(Atom::Within(a, p)),
+                    Predicate::Within(a, p) if neg => Some(Atom::NotWithin(a, p)),
+                    Predicate::Within(a, p) => Some(Atom::Within(a, p)),
                     _ => None,
                 };
                 if let Some(atom) = atom {
@@ -239,6 +251,30 @@ pub(crate) fn compare(story: &[u8], oracle: &str, graph: &str) -> Result<Value> 
         .values_mut()
         .flat_map(|n| std::mem::take(&mut n.literals))
         .collect();
+    let mut contributions = vec![];
+    for (index, sum) in graph.sums.iter().enumerate() {
+        for (from, _, source) in &literals {
+            let Atom::State(Leaf::Parent(item, parent)) = source else {
+                continue;
+            };
+            if *parent != sum.container {
+                continue;
+            }
+            let Some(value) =
+                objects::property(vm.memory(), *item, sum.property).filter(|&v| v != 0)
+            else {
+                continue;
+            };
+            for (to, _, target) in &literals {
+                if from != to
+                    && matches!(target,Atom::State(Leaf::Global(slot,_,_)) if *slot==sum.slot)
+                {
+                    contributions
+                        .push(json!({"from":from,"to":to,"sum":index,"item":item,"value":value}));
+                }
+            }
+        }
+    }
     let mut unmatched = [BTreeSet::new(), BTreeSet::new()];
     let mut cache = BTreeMap::new();
     let mut candidates = BTreeSet::new();
@@ -336,7 +372,7 @@ pub(crate) fn compare(story: &[u8], oracle: &str, graph: &str) -> Result<Value> 
             "nodes_with_effects":nodes.values().filter(|n|!n.matched.is_empty()).count()},
         "location_only":context.difference(&candidates).collect::<Vec<_>>(),
         "witnesses":evidence.iter().map(|(&(a,b),&i)|json!([a,b,i])).collect::<Vec<_>>(),
-        "nodes":nodes,"matched":matched,"missing":missing,"extra":extra,
+        "contributions":contributions,"nodes":nodes,"matched":matched,"missing":missing,"extra":extra,
         "alternatives":{"matched":choices,"missing":absent},
         "unmatched":{"requires":unmatched[0],"effects":unmatched[1]}
     }))
@@ -356,6 +392,54 @@ mod tests {
         assert!(!implies_value(Gt, i16::MAX, Eq, i16::MAX));
         assert!(!implies_value(Le, 0, Ne, 0));
         assert!(!implies_value(Eq, 1, Lt, 1));
+    }
+
+    #[test]
+    #[ignore = "requires fixtures"]
+    fn a_contribution_does_not_establish_the_total() -> Result<()> {
+        let story = std::fs::read("target/zork1.z3")?;
+        let game = Game::new(&story)?;
+        let vm = Vm::new(&game, 1);
+        let digest = game.program.story().sha256();
+        let container = objects::resolve("trophy case", &vm)?;
+        let item = objects::resolve("painting", &vm)?;
+        let graph = json!({"version":1,"story_sha256":digest,"rules":[],
+            "sums":[{"slot":1,"container":container,"property":12}]});
+        let oracle = json!({"version":1,"story_sha256":digest,"win":"ended","require":["done"],
+            "milestones":[{"id":"deposit","reach":"in=painting:trophy case"},
+            {"id":"done","reach":"score=350","after":["deposit"]}]});
+        let report = compare(&story, &oracle.to_string(), &graph.to_string())?;
+        assert_eq!(
+            report["contributions"],
+            json!([{"from":"deposit","to":"done","item":item,"sum":0,"value":6}])
+        );
+        assert_eq!(report["missing"], json!([["deposit", "done"]]));
+        assert_eq!(report["nodes"]["done"]["missing"], json!(["score=350"]));
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires fixtures"]
+    fn detachment_and_reparenting_have_distinct_implications() -> Result<()> {
+        let story = std::fs::read("target/world.z3")?;
+        let game = Game::new(&story)?;
+        let vm = Vm::new(&game, 1);
+        let coin = objects::resolve("coin", &vm)?;
+        let digest = game.program.story().sha256();
+        let oracle = json!({"version":1,"story_sha256":digest,"win":"ended","require":["gone"],
+            "milestones":[{"id":"gone","reach":{"all":[{"not":"in=coin:chest"},{"not":"within=coin:chest"}]}}]});
+        let matched = |effect: &str| -> Result<Value> {
+            let graph = json!({"version":1,"story_sha256":digest,"rules":[{"requires":[],"effects":[effect]}]});
+            Ok(compare(&story, &oracle.to_string(), &graph.to_string())?["nodes"]["gone"]["matched"].clone())
+        };
+        assert_eq!(
+            matched(&format!("out=#{coin}"))?,
+            json!(["not(in=coin:chest)", "not(within=coin:chest)"])
+        );
+        assert_eq!(matched("in=coin:pouch")?, json!(["not(in=coin:chest)"]));
+        assert_eq!(matched("in=coin:chest")?, json!([]));
+        assert_eq!(matched("out=pouch")?, json!([]));
+        Ok(())
     }
 
     #[test]
