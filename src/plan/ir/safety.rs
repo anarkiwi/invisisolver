@@ -1,5 +1,6 @@
 //! Find conditions that separate a desired write from a forbidden outcome.
 use super::{Code, Leaf, Rule, Spec, Value, Vm, aliases, guards, literal, nouns, rows, timer};
+use crate::plan::Window;
 use crate::{
     goal::{self, Test},
     objects,
@@ -68,12 +69,17 @@ impl Safety {
         &'a self,
         timers: &[(usize, timer::Timer)],
         view: &goal::View,
-    ) -> impl Iterator<Item = (usize, usize, Option<&'a Leaf>)> {
+    ) -> impl Iterator<Item = (Window, Option<&'a Leaf>)> {
         let mem = view.vm.memory();
         timers
             .iter()
-            .flat_map(move |(_, timer)| timer.windows(mem))
-            .flat_map(move |(callback, first, cost)| {
+            .enumerate()
+            .flat_map(move |(id, (_, timer))| {
+                timer
+                    .windows(mem)
+                    .map(move |(callback, ticks)| (id, callback, ticks))
+            })
+            .flat_map(move |(timer, callback, ticks)| {
                 self.deadlines
                     .get(&callback)
                     .into_iter()
@@ -86,7 +92,14 @@ impl Safety {
                             .ok()?,
                             None => 0,
                         };
-                        Some((first + repeats, cost, d.safe.as_ref()))
+                        Some((
+                            Window {
+                                timer,
+                                ticks,
+                                scans: repeats + usize::from(d.safe.is_some()),
+                            },
+                            d.safe.as_ref(),
+                        ))
                     })
             })
     }

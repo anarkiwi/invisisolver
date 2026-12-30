@@ -7,7 +7,7 @@ use crate::{
 };
 use anyhow::{Context, Result, bail, ensure};
 use serde::Deserialize;
-use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -31,6 +31,33 @@ struct Rule {
 struct Writer {
     command: usize,
     guards: Vec<Leaf>,
+}
+
+/// Regress through the final scans first, then through the initial countdown.
+#[derive(Clone, Copy)]
+struct Window {
+    timer: usize,
+    ticks: usize,
+    scans: usize,
+}
+
+impl Window {
+    fn reserve(&mut self, timer: &ir::Timer, command: &str) -> bool {
+        if self.scans > 0 {
+            self.scans -= 1;
+            return true;
+        }
+        let cost = timer.cost(command).unwrap_or(1);
+        if cost >= self.ticks {
+            return false;
+        }
+        self.ticks -= cost;
+        true
+    }
+
+    fn covers(&self, other: &Self) -> bool {
+        self.timer == other.timer && self.scans >= other.scans && self.ticks >= other.ticks
+    }
 }
 
 struct Index {
@@ -123,50 +150,59 @@ impl Index {
             ended: false,
         };
         let mut due = vec![];
-        let mut horizon = left;
-        let mut can_advance = true;
-        for (moves, cost, safe) in self.protections.due(&self.timers, &view) {
+        let mut limits = vec![];
+        for (window, safe) in self.protections.due(&self.timers, &view) {
             match safe {
                 Some(guard) if self.producers.contains_key(guard) && !guard.holds(&view) => {
-                    due.push((moves, guard));
-                    can_advance &= cost < moves;
+                    due.push((window, guard));
                 }
                 None if prefer => {
-                    horizon = horizon.min(moves - 1);
-                    can_advance &= cost < moves;
+                    limits.push(window);
                     *deferred = true;
                 }
                 _ => {}
             }
         }
-        if horizon == 0 {
-            return vec![];
-        }
         let mut queue = VecDeque::new();
-        if let Some(limit) = due.iter().map(|&(n, _)| n).min() {
+        let urgency = |w: &Window| w.ticks.saturating_sub(1) + w.scans;
+        if let Some(limit) = due.iter().map(|(w, _)| urgency(w)).min() {
             *deferred = true;
-            for (moves, safe) in due {
-                if !prefer || moves == limit {
-                    queue.push_back((safe, horizon.min(moves)));
+            for &(window, safe) in &due {
+                if !prefer || urgency(&window) == limit {
+                    let mut bounds = limits.clone();
+                    bounds.push(window);
+                    queue.push_back((safe, left, bounds));
                 }
             }
         }
         if !prefer || queue.is_empty() {
-            queue.extend(roots.iter().map(|&leaf| (leaf, horizon)));
+            queue.extend(roots.iter().map(|&leaf| (leaf, left, limits.clone())));
         }
-        let mut visited = HashSet::new();
+        let reserve = |bounds: &[Window], id: usize| {
+            let mut next = bounds.to_vec();
+            next.iter_mut()
+                .all(|w| w.reserve(&self.timers[w.timer].1, &self.commands[id]))
+                .then_some(next)
+        };
+        let mut visited = HashMap::<&Leaf, Vec<Vec<Window>>>::new();
         let mut commands = BTreeSet::new();
-        while let Some((fact, remaining)) = queue.pop_front() {
-            if !visited.insert(fact) || fact.holds(&view) {
+        while let Some((fact, remaining, bounds)) = queue.pop_front() {
+            let seen = visited.entry(fact).or_default();
+            if fact.holds(&view)
+                || seen.iter().any(|old| {
+                    old.len() == bounds.len() && old.iter().zip(&bounds).all(|(a, b)| a.covers(b))
+                })
+            {
                 continue;
             }
+            seen.push(bounds.clone());
             if let Some(guards) = self.protections.guards.get(fact) {
                 let mut missing = false;
                 for guard in guards {
                     if !guard.holds(&view) {
                         missing = true;
                         if remaining > 1 {
-                            queue.push_back((guard, remaining - 1));
+                            queue.push_back((guard, remaining - 1, bounds.clone()));
                         }
                     }
                 }
@@ -175,11 +211,15 @@ impl Index {
                     continue;
                 }
             }
-            for (id, _) in self
-                .timers
-                .iter()
-                .filter(|(_, timer)| (!prefer || can_advance) && timer.pending(vm.memory(), fact))
-            {
+            for (id, _) in self.timers.iter().filter(|(id, timer)| {
+                timer.pending(vm.memory(), fact)
+                    && reserve(&bounds, *id).is_some()
+                    && (!prefer
+                        || due.iter().all(|&(mut w, _)| {
+                            w.scans -= 1;
+                            w.reserve(&self.timers[w.timer].1, &self.commands[*id])
+                        }))
+            }) {
                 if prefer && commands.is_empty() {
                     *deferred = true;
                     return vec![*id];
@@ -191,12 +231,15 @@ impl Index {
             };
             for &id in writers {
                 let writer = &self.writers[id];
+                let Some(next) = reserve(&bounds, writer.command) else {
+                    continue;
+                };
                 let mut ready = true;
                 for guard in &writer.guards {
                     if !guard.holds(&view) {
                         ready = false;
                         if remaining > 1 {
-                            queue.push_back((guard, remaining - 1));
+                            queue.push_back((guard, remaining - 1, next.clone()));
                         }
                     }
                 }

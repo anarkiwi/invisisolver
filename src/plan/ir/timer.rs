@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 pub(crate) struct Timer {
     pub command: String,
-    advance: usize,
+    costs: Costs,
     base: u8,
     starts: Vec<u8>,
     extent: usize,
@@ -34,27 +34,67 @@ fn field(load: &Value, cursor: &Value) -> Option<usize> {
     Some(usize::from(u16::try_from(literal(&load["operands"][1])?).ok()?) * 2)
 }
 
-// Prefer the largest unconditional advance among argument-free handlers.
-fn advance<'a>(code: &'a Code, clock: u8) -> Option<(i16, &'a str)> {
-    rows(&code.ir["syntax"]["alternatives"])
+fn fixed_cost(body: &[Value], clock: u8) -> Option<usize> {
+    let mut writes = body
         .iter()
-        .filter(|row| row["arity"] == 0)
-        .filter_map(|row| {
-            let body = code.bodies.get(&row["handler"]["address"].as_u64()?)?;
-            let [write, ..] = *body else { return None };
-            let [effect] = rows(&write["effects"]) else {
-                return None;
-            };
-            if effect["kind"] != "variable"
-                || literal(&effect["variable"])? != u64::from(clock) + 16
-                || !rows(&write["guards"]).is_empty()
-            {
-                return None;
-            }
-            let amount = i16::try_from(literal(&effect["value"])?).ok()?;
-            (amount > 0).then_some((amount, aliases(row).next()?))
+        .flat_map(|i| rows(&i["effects"]).iter().map(move |e| (i, e)))
+        .filter(|(_, e)| {
+            e["kind"] == "variable" && literal(&e["variable"]) == Some(u64::from(clock) + 16)
+        });
+    let (site, effect) = writes.next()?;
+    if !rows(&site["guards"]).is_empty() || writes.next().is_some() {
+        return None;
+    }
+    let amount = i16::try_from(literal(&effect["value"])?).ok()?;
+    Some(amount as usize)
+}
+
+type Costs = [HashMap<String, usize>; 2];
+
+fn actions(code: &Code, clock: u8) -> Option<(String, Costs)> {
+    let mut costs: [HashMap<&str, Option<usize>>; 2] = Default::default();
+    let mut advances = vec![];
+    for row in rows(&code.ir["syntax"]["alternatives"]) {
+        let Some(arity @ 0..=1) = row["arity"].as_u64() else {
+            continue;
+        };
+        let body = row["handler"]["address"]
+            .as_u64()
+            .and_then(|id| code.bodies.get(&id));
+        let amount = body.and_then(|b| fixed_cost(b, clock));
+        for alias in aliases(row) {
+            costs[arity as usize]
+                .entry(alias)
+                .and_modify(|old| {
+                    if *old != amount {
+                        *old = None;
+                    }
+                })
+                .or_insert(amount);
+        }
+        if arity == 0
+            && let Some(word) = aliases(row).next()
+            && let Some(first) = body.and_then(|b| b.first())
+            && fixed_cost(std::slice::from_ref(first), clock).is_some()
+        {
+            advances.push(word);
+        }
+    }
+    let costs: Costs = costs.map(|entries| {
+        entries
+            .into_iter()
+            .filter_map(|(word, cost)| Some((word.to_owned(), cost?)))
+            .collect()
+    });
+    let command = advances
+        .into_iter()
+        .filter_map(|word| {
+            let cost = *costs[0].get(word)?;
+            (cost > 0).then_some((cost, word))
         })
-        .max_by_key(|(amount, _)| *amount)
+        .max_by_key(|&(cost, _)| cost)?
+        .1;
+    Some((command.to_owned(), costs))
 }
 
 fn callee<'a>(code: &Code<'a>, call: &Value) -> Option<&'a [Value]> {
@@ -208,11 +248,11 @@ impl Timer {
         {
             return None;
         }
-        let (amount, word) = advance(code, clock)?;
+        let (command, costs) = actions(code, clock)?;
         let effects = producers(code, [enabled, delay, callback]);
         Some(Self {
-            command: word.to_owned(),
-            advance: amount as usize,
+            command,
+            costs,
             base,
             starts,
             extent,
@@ -254,15 +294,21 @@ impl Timer {
         })
     }
 
-    /// Packed routine, unit moves through first firing, and moves spent by the clock action.
-    pub(super) fn windows<'a>(
-        &self,
-        mem: &'a [u8],
-    ) -> impl Iterator<Item = (u16, usize, usize)> + 'a {
-        let (threshold, advance) = (self.threshold, self.advance);
+    pub(crate) fn cost(&self, command: &str) -> Option<usize> {
+        let mut words = command
+            .rsplit_once(',')
+            .map_or(command, |(_, phrase)| phrase)
+            .split_whitespace();
+        let verb = words.next()?;
+        self.costs.get(words.count())?.get(verb).copied()
+    }
+
+    /// Clock units until the first firing. Nonpositive delays fire on the next scan.
+    pub(super) fn windows<'a>(&self, mem: &'a [u8]) -> impl Iterator<Item = (u16, usize)> + 'a {
+        let threshold = self.threshold;
         self.live(mem).filter_map(move |(callback, delay)| {
-            let moves = delay.saturating_sub(threshold?).max(1) as usize;
-            (callback != 0).then_some((callback, moves, advance.min(moves)))
+            let ticks = delay.saturating_sub(threshold?).max(0) as usize;
+            (callback != 0).then_some((callback, ticks))
         })
     }
 }
@@ -372,31 +418,51 @@ mod tests {
     }
 
     #[test]
-    fn windows_include_the_firing_turn_and_limit_fast_advances() {
+    fn windows_and_command_costs_use_the_scan_clock() {
         let mut ir = fixture();
         let timer = scans(&ir).pop().unwrap();
         let mut mem = memory();
-        assert_eq!(timer.windows(&mem).next(), Some((300, 6, 3)));
+        assert_eq!(timer.cost("pause"), Some(1));
+        assert_eq!(timer.cost("rest"), Some(3));
+        assert_eq!(timer.cost("rest lamp"), None);
+        assert_eq!(timer.windows(&mem).next(), Some((300, 6)));
         ir["routines"][0]["instructions"][10]["operands"][1] = json!({"small":0});
-        assert_eq!(scans(&ir)[0].windows(&mem).next(), Some((300, 7, 3)));
-        for (delay, moves) in [
+        assert_eq!(scans(&ir)[0].windows(&mem).next(), Some((300, 7)));
+        for (delay, ticks) in [
             (0i16, None),
-            (1, Some(1)),
+            (1, Some(0)),
             (2, Some(1)),
             (3, Some(2)),
-            (-1, Some(1)),
+            (-1, Some(0)),
         ] {
             mem[268..270].copy_from_slice(&delay.to_be_bytes());
-            assert_eq!(timer.windows(&mem).next(), moves.map(|n| (300, n, n)));
+            assert_eq!(timer.windows(&mem).next(), ticks.map(|n| (300, n)));
         }
         mem[298..304].copy_from_slice(&[0, 1, 0, 4, 1, 45]);
         assert_eq!(
             timer.windows(&mem).collect::<Vec<_>>(),
-            [(300, 1, 1), (301, 3, 3)]
+            [(300, 0), (301, 3)]
         );
         mem[73] = 16;
-        assert_eq!(timer.windows(&mem).next(), Some((301, 3, 3)));
+        assert_eq!(timer.windows(&mem).next(), Some((301, 3)));
         assert_eq!(timer.windows(&mem[..303]).next(), None);
+    }
+
+    #[test]
+    fn conditional_and_ambiguous_costs_are_unknown() {
+        let mut ir = fixture();
+        let syntax = &mut ir["syntax"]["alternatives"];
+        syntax.as_array_mut().unwrap().extend([
+            json!({"arity":0,"aliases":[{"text":"pause"}],"handler":{"address":520}}),
+            json!({"arity":1,"aliases":[{"text":"use"}],"handler":{"address":500}}),
+        ]);
+        let timer = scans(&ir).pop().unwrap();
+        assert_eq!(timer.cost("pause"), None);
+        assert_eq!(timer.cost("robot, use lever"), Some(1));
+        ir["routines"][1]["instructions"][0]["effects"][0]["value"] = json!({"small":0});
+        assert_eq!(scans(&ir)[0].cost("use lever"), Some(0));
+        ir["routines"][1]["instructions"][0]["guards"] = json!([{"pc":2,"when":true}]);
+        assert_eq!(scans(&ir)[0].cost("use lever"), None);
     }
 
     #[test]
