@@ -5,6 +5,8 @@ Global queue;
 Global first;
 Global elapsed;
 Global beacon;
+Global armed;
+Global stage;
 Object Station "Station";
 Array events --> 24;
 Array line -> 80;
@@ -12,6 +14,14 @@ Array tokens -> 34;
 
 [ Light;
     beacon = 1;
+];
+
+[ Alert;
+    stage++;
+    if (stage == 3) {
+        beacon = 2;
+        if (armed ~= 1) print "^**** You have died ****^";
+    }
 ];
 
 [ Main command row handler;
@@ -22,6 +32,9 @@ Array tokens -> 34;
     events-->5 = 1;
     events-->6 = 7;
     events-->7 = Light;
+    events-->9 = 1;
+    events-->10 = -1;
+    events-->11 = Alert;
     line->0 = 79;
     tokens->0 = 8;
     while (true) {
@@ -31,11 +44,16 @@ Array tokens -> 34;
         switch (command) {
             'rest': elapsed = 3;
             'pause': elapsed = 1;
-            'press': beacon = 1;
+            'press': beacon = 1; armed = 1; elapsed = 1;
             default: continue;
         }
         for (row = queue + first : row < queue + 48 : row = row + 8) {
             if (row-->1 == 0 || row-->2 == 0) continue;
+            if (row-->2 == -1) {
+                handler = row-->3;
+                handler();
+                continue;
+            }
             row-->2 = row-->2 - elapsed;
             if (row-->2 > 1) continue;
             row-->2 = 0;

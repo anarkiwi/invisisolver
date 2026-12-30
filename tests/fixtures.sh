@@ -4,6 +4,7 @@ mkdir -p target
 inform6 -v3 tests/puzzle.inf target/puzzle.z3
 inform6 -v3 tests/timed.inf target/timed.z3
 inform6 -v3 tests/scheduled.inf target/scheduled.z3
+inform6 -v3 tests/hazard.inf target/hazard.z3
 inform6 -v3 tests/counter.inf target/counter.z3
 inform6 -v4 tests/windows.inf target/windows.z4
 inform6 -v5 tests/windows.inf target/windows.z5

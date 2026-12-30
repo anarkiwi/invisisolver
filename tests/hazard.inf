@@ -1,0 +1,42 @@
+Global location;
+Global score;
+Global turns;
+Global marker;
+Object Bridge "Bridge";
+Object -> Pilot "pilot";
+Object -> Harness "harness";
+Array line -> 80;
+Array tokens -> 34;
+
+[ Main command;
+    location = Bridge;
+    score = 0;
+    turns = 0;
+    line->0 = 79;
+    tokens->0 = 8;
+    print "A bridge spans the ravine.^";
+    while (true) {
+        print "> ";
+        @sread line tokens;
+        if (tokens->1 == 0) continue;
+        command = (tokens->2) * 256 + tokens->3;
+        switch (command) {
+            'clip':
+                if (tokens->1 == 2 && (tokens->6) * 256 + tokens->7 == 'harness')
+                    move Pilot to Harness;
+            'jump':
+                if (Pilot in Harness) marker = 3;
+                else print "^**** You have died ****^";
+            'risk':
+                marker = 1;
+                print "^**** You have died ****^";
+            'rescue':
+                if (marker == 1) marker = 2;
+            'safe':
+                if (marker == 0) {
+                    marker = 2;
+                    print "The guide quotes ~You have died~ as a warning.^";
+                }
+        }
+    }
+];

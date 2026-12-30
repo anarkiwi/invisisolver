@@ -5,12 +5,14 @@ use std::collections::{HashMap, HashSet};
 
 pub(crate) struct Timer {
     pub command: String,
+    advance: usize,
     base: u8,
     starts: Vec<u8>,
     extent: usize,
     stride: usize,
     enabled: usize,
     delay: usize,
+    threshold: Option<i16>,
     callback: usize,
     effects: HashMap<Leaf, HashSet<u16>>,
 }
@@ -33,7 +35,7 @@ fn field(load: &Value, cursor: &Value) -> Option<usize> {
 }
 
 // Prefer the largest unconditional advance among argument-free handlers.
-fn advance<'a>(code: &'a Code, clock: u8) -> Option<&'a str> {
+fn advance<'a>(code: &'a Code, clock: u8) -> Option<(i16, &'a str)> {
     rows(&code.ir["syntax"]["alternatives"])
         .iter()
         .filter(|row| row["arity"] == 0)
@@ -53,7 +55,6 @@ fn advance<'a>(code: &'a Code, clock: u8) -> Option<&'a str> {
             (amount > 0).then_some((amount, aliases(row).next()?))
         })
         .max_by_key(|(amount, _)| *amount)
-        .map(|(_, word)| word)
 }
 
 fn callee<'a>(code: &Code<'a>, call: &Value) -> Option<&'a [Value]> {
@@ -91,7 +92,7 @@ fn registration(code: &Code, body: &[Value], store: &Value, fields: [usize; 3]) 
     u16::try_from(literal(&call["call"]["arguments"][0])?).ok()
 }
 
-fn fact(effect: &Value) -> Option<Leaf> {
+pub(super) fn fact(effect: &Value) -> Option<Leaf> {
     let number = |operand: &Value| u16::try_from(literal(operand)?).ok();
     match effect["kind"].as_str()? {
         "attribute" => Some(Leaf::Flag(
@@ -157,6 +158,7 @@ impl Timer {
                 .map(|(i, _)| i)
         };
         let expired = guard("jg")?;
+        let threshold = literal(&expired["operands"][1]).and_then(|n| i16::try_from(n).ok());
         let sub = origin(body, &expired["origins"][0])?;
         if sub["op"] != "sub" {
             return None;
@@ -206,40 +208,61 @@ impl Timer {
         {
             return None;
         }
-        let command = advance(code, clock)?.to_owned();
+        let (amount, word) = advance(code, clock)?;
         let effects = producers(code, [enabled, delay, callback]);
         Some(Self {
-            command,
+            command: word.to_owned(),
+            advance: amount as usize,
             base,
             starts,
             extent,
             stride,
             enabled,
             delay,
+            threshold,
             callback,
             effects,
         })
     }
 
-    pub(crate) fn pending(&self, mem: &[u8], fact: &Leaf) -> bool {
-        let Some(writers) = self.effects.get(fact) else {
-            return false;
-        };
+    fn live<'a>(&self, mem: &'a [u8]) -> impl Iterator<Item = (u16, i16)> + 'a {
         let word = |slot| usize::from(goal::global(mem, slot) as u16);
         let base = word(self.base);
-        let Some(table) = mem.get(base..base + self.extent) else {
-            return false;
-        };
-        self.starts.iter().any(|&slot| {
-            let Some(records) = table.get(word(slot)..) else {
-                return false;
-            };
-            records.len().is_multiple_of(self.stride)
-                && records.chunks_exact(self.stride).any(|record| {
-                    objects::word(record, self.enabled) != 0
-                        && objects::word(record, self.delay) != 0
-                        && writers.contains(&objects::word(record, self.callback))
-                })
+        // All valid starting offsets select suffixes of the same record array.
+        let records = self
+            .starts
+            .iter()
+            .map(|&slot| word(slot))
+            .filter(|&start| {
+                start <= self.extent && (self.extent - start).is_multiple_of(self.stride)
+            })
+            .min()
+            .and_then(|start| mem.get(base + start..base + self.extent))
+            .unwrap_or_default();
+        let (enabled, delay, callback) = (self.enabled, self.delay, self.callback);
+        records.chunks_exact(self.stride).filter_map(move |record| {
+            let delay = objects::word(record, delay) as i16;
+            (objects::word(record, enabled) != 0 && delay != 0)
+                .then(|| (objects::word(record, callback), delay))
+        })
+    }
+
+    pub(crate) fn pending(&self, mem: &[u8], fact: &Leaf) -> bool {
+        self.effects.get(fact).is_some_and(|writers| {
+            self.live(mem)
+                .any(|(callback, _)| writers.contains(&callback))
+        })
+    }
+
+    /// Packed routine, unit moves through first firing, and moves spent by the clock action.
+    pub(super) fn windows<'a>(
+        &self,
+        mem: &'a [u8],
+    ) -> impl Iterator<Item = (u16, usize, usize)> + 'a {
+        let (threshold, advance) = (self.threshold, self.advance);
+        self.live(mem).filter_map(move |(callback, delay)| {
+            let moves = delay.saturating_sub(threshold?).max(1) as usize;
+            (callback != 0).then_some((callback, moves, advance.min(moves)))
         })
     }
 }
@@ -346,6 +369,34 @@ mod tests {
         assert!(!active(&mem));
         mem[70] = 2;
         assert!(!active(&mem));
+    }
+
+    #[test]
+    fn windows_include_the_firing_turn_and_limit_fast_advances() {
+        let mut ir = fixture();
+        let timer = scans(&ir).pop().unwrap();
+        let mut mem = memory();
+        assert_eq!(timer.windows(&mem).next(), Some((300, 6, 3)));
+        ir["routines"][0]["instructions"][10]["operands"][1] = json!({"small":0});
+        assert_eq!(scans(&ir)[0].windows(&mem).next(), Some((300, 7, 3)));
+        for (delay, moves) in [
+            (0i16, None),
+            (1, Some(1)),
+            (2, Some(1)),
+            (3, Some(2)),
+            (-1, Some(1)),
+        ] {
+            mem[268..270].copy_from_slice(&delay.to_be_bytes());
+            assert_eq!(timer.windows(&mem).next(), moves.map(|n| (300, n, n)));
+        }
+        mem[298..304].copy_from_slice(&[0, 1, 0, 4, 1, 45]);
+        assert_eq!(
+            timer.windows(&mem).collect::<Vec<_>>(),
+            [(300, 1, 1), (301, 3, 3)]
+        );
+        mem[73] = 16;
+        assert_eq!(timer.windows(&mem).next(), Some((301, 3, 3)));
+        assert_eq!(timer.windows(&mem[..303]).next(), None);
     }
 
     #[test]

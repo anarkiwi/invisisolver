@@ -33,7 +33,19 @@ In V3 the planner recognizes a bounded scan over fixed-size records. It follows 
 
 A callback can write a literal attribute, global or object parent, or register another callback through a queue lookup and delay setter. The planner traces these registration links backwards, including cycles. An enabled record with a nonzero delay makes its possible effects candidates. Conditions inside the callback can still prevent a write.
 
-When the first actionable dependency has a pending event, the planner prefers the argument-free handler with the largest positive literal store to the elapsed-time global at entry. Each input consumes one command and the next snapshot determines whether to keep advancing. If the preferred search fails, it retries the phase with ordinary writers alongside the clock action, sharing the original budget. This preference can miss a shorter route or spend the budget before a retry. The planner does not predict the exact trigger time or guarantee that a later deadline can be met.
+When the first actionable dependency has a pending event, the planner prefers the argument-free handler with the largest positive literal store to the elapsed-time global at entry. Each input consumes one command and the next snapshot determines whether to keep advancing. If the preferred search fails, it retries the phase with ordinary writers alongside the clock action, sharing the original budget. This preference can miss a shorter route or spend the budget before a retry. The next snapshot accounts for requeued events and actions that consume different amounts of time.
+
+### Avoiding player death
+
+`--plan` adds a required [never condition](goals.md#atoms) for the `death` banner. Search discards the command before accepting a goal or expanding a successor, even when the story offers another prompt. Fresh replay checks the same constraint. For other death messages or silent losses, supply required `never` conditions such as a death instruction address or a game-state test. An ending alone can also mean victory.
+
+For V3, the planner locates inline prints of the banner and sites matching required `pc` or `text` exclusions, including alternatives in `any`. It looks for a branch with a desired write on one side and a forbidden site or a direct call to its routine on the other. A literal containment test or attribute test can then supply a protective prerequisite. The planner first tries commands that establish the safe condition, including moving an object into a container through its handler. A different writer may bypass that branch, so the fallback search can still try direct writers. Both passes prune observed deaths.
+
+### Move budgets for fatal callbacks
+
+At each prompt the planner matches enabled queue records to fatal branches by packed callback address, even when the callback never writes the requested goal. For a positive delay and a literal firing threshold, the first firing takes `max(1, delay − threshold)` unit moves. A recurring delay of −1 fires on the next scan. For an unconditional counter increment followed by a stage equality, add the remaining firings after the first, counting one scan per move.
+
+The preferred search works on the earliest unmet safeguard first. It caps prerequisite chains at the available moves, including the firing move when the command can establish safety before the scan. An unconditional fatal branch leaves one fewer move. The clock action spends its recovered time increment up to the first firing and is deferred if it would reach the fatal stage. These bounds assume unit time for ordinary actions and consecutive scans for repeated stages. Unknown command costs, conditional scheduling and cancellation can change the deadline. The fallback can explore alternate routes under the original depth limit. Observed deaths always prune the route.
 
 ### Handwritten models
 
@@ -90,12 +102,13 @@ R5C30 finds or allocates a six-byte record by callback in word 2. R5C1C writes t
 
 The initial queue contains R5822. Its first invocation schedules R7664 with a delay of 240 plus RANDOM(90). R7664 requeues itself with −1 and increments G39. At stage 1 it sets bit 11 of bulkhead 182. At stage 3 it clears bit 11 of bulkhead 182. At stage 5 the departure path enables R7B24 and disables R7664. Being in safety web 230 bypasses a random hazard. The earlier partial order is to get through the bulkhead before closure and into the web before departure. A fixed count of player commands cannot be read from the delay.
 
-Track the record and clock alongside object changes. Two snapshots with identical objects and globals can differ in the queue, which [world-globals](search.md#state-keys) omits. The catalog pins release 37. To reproduce the pod test, use a private copy of release 39 and its matching sidecar. The goal covers entry only.
+Track the record and clock alongside object changes. Two snapshots with identical objects and globals can differ in the queue, which [world-globals](search.md#state-keys) omits. The catalog pins release 37. To reproduce the pod test, use a private copy of release 39 and its matching sidecar. The room goal covers entry only. For a safe landing, R7B24 tests whether the player is in the web. One branch calls the death routine and the other sets G216 to 15. The second goal lets the planner infer the web action from that branch.
 
 ```sh
 umask 077
 dezorkify zil target/planetfall.z3 --ir target/planetfall.json >target/planetfall.zil
 target/release/invisisolver target/planetfall.z3 --plan target/planetfall.json 'room=Escape Pod' 11 1 100
+target/release/invisisolver target/planetfall.z3 --plan target/planetfall.json global:216=15 24 1 100
 ```
 
 For the seed sweep, vary the seed from 1 through 100 with the same goal, depth and budget. The [synthetic queue](../tests/plans/timer.json) and [test story](../tests/scheduled.inf) exercise a different record layout and command vocabulary in CI.
@@ -121,6 +134,6 @@ The second way to connect Whiz matters for planning. V-HELP contains another wri
 
 ## Remaining work
 
-[The first IR export](https://github.com/anarkiwi/dezorkify/pull/85) supplies identities, dispatch candidates, control flow and effects. Further work includes following longer call chains, identifying vocabulary through parser reads, resolving scope at each prompt and planning around callback guards, cancellation and competing deadlines.
+[The first IR export](https://github.com/anarkiwi/dezorkify/pull/85) supplies identities, dispatch candidates, control flow and effects. Further work includes following longer call chains, identifying vocabulary through parser reads, resolving scope at each prompt and resolving more complex callback guards, cancellation and action-dependent clock costs.
 
 Compare literal search builds on both [Stoneburner suites](stoneburner.md) with `--protect-work`. Test generation separately with no input commands. Check alternate writers, wrong actors, closed exits and different queue states. Measure candidate coverage and false predicted effects independently of replay success.
