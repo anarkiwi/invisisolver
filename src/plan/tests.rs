@@ -106,3 +106,24 @@ fn phases_share_command_budget_and_check_final_state() -> Result<()> {
     assert_eq!(plan(3)?, ["open mailbox", "get leaflet", "close mailbox"]);
     Ok(())
 }
+
+#[test]
+#[ignore = "requires fixtures"]
+fn prune_death_before_success_and_before_the_next_input() -> Result<()> {
+    let story = fs::read("target/hazard.z3")?;
+    let mut rules = json!([
+        {"command":"risk","requires":[],"effects":["global:3=1"]},
+        {"command":"rescue","requires":["global:3=1"],"effects":["global:3=2"]}
+    ]);
+    let plan = |rules: &Value, goal| solve(&story, &model(&story, rules.clone())?, goal, 2, 1, 4);
+    for goal in ["global:3=1", "global:3=2"] {
+        let err = plan(&rules, goal).unwrap_err();
+        assert!(format!("{err:#}").contains("no route"));
+    }
+    rules
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"command":"safe","requires":[],"effects":["global:3=2"]}));
+    assert_eq!(plan(&rules, "global:3=2")?, ["safe"]);
+    Ok(())
+}

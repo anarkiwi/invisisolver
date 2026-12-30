@@ -16,6 +16,8 @@ struct Model {
     rules: Vec<Rule>,
     #[serde(skip)]
     timers: Vec<ir::Timer>,
+    #[serde(skip)]
+    protections: ir::Safety,
 }
 
 #[derive(Deserialize)]
@@ -34,13 +36,17 @@ struct Writer {
 struct Index {
     commands: Vec<String>,
     timers: Vec<(usize, ir::Timer)>,
+    protections: ir::Safety,
     writers: Vec<Writer>,
     producers: HashMap<Leaf, Vec<usize>>,
 }
 
 fn persistent(leaf: &Leaf) -> Result<()> {
     ensure!(
-        !matches!(leaf, Leaf::Text(_) | Leaf::Pc(_) | Leaf::Ended),
+        !matches!(
+            leaf,
+            Leaf::Text(_) | Leaf::Pc(_) | Leaf::Ended | Leaf::Death
+        ),
         "expected a prompt state condition, got {leaf:?}"
     );
     Ok(())
@@ -62,6 +68,7 @@ impl Index {
         let mut index = Self {
             commands: vec![],
             timers: vec![],
+            protections: model.protections,
             writers: vec![],
             producers: HashMap::new(),
         };
@@ -115,17 +122,63 @@ impl Index {
             visited: &BTreeSet::new(),
             ended: false,
         };
-        let mut queue: VecDeque<_> = roots.iter().map(|&leaf| (leaf, left)).collect();
+        let mut due = vec![];
+        let mut horizon = left;
+        let mut can_advance = true;
+        for (moves, cost, safe) in self.protections.due(&self.timers, &view) {
+            match safe {
+                Some(guard) if self.producers.contains_key(guard) && !guard.holds(&view) => {
+                    due.push((moves, guard));
+                    can_advance &= cost < moves;
+                }
+                None if prefer => {
+                    horizon = horizon.min(moves - 1);
+                    can_advance &= cost < moves;
+                    *deferred = true;
+                }
+                _ => {}
+            }
+        }
+        if horizon == 0 {
+            return vec![];
+        }
+        let mut queue = VecDeque::new();
+        if let Some(limit) = due.iter().map(|&(n, _)| n).min() {
+            *deferred = true;
+            for (moves, safe) in due {
+                if !prefer || moves == limit {
+                    queue.push_back((safe, horizon.min(moves)));
+                }
+            }
+        }
+        if !prefer || queue.is_empty() {
+            queue.extend(roots.iter().map(|&leaf| (leaf, horizon)));
+        }
         let mut visited = HashSet::new();
         let mut commands = BTreeSet::new();
         while let Some((fact, remaining)) = queue.pop_front() {
             if !visited.insert(fact) || fact.holds(&view) {
                 continue;
             }
+            if let Some(guards) = self.protections.guards.get(fact) {
+                let mut missing = false;
+                for guard in guards {
+                    if !guard.holds(&view) {
+                        missing = true;
+                        if remaining > 1 {
+                            queue.push_back((guard, remaining - 1));
+                        }
+                    }
+                }
+                if missing && prefer {
+                    *deferred = true;
+                    continue;
+                }
+            }
             for (id, _) in self
                 .timers
                 .iter()
-                .filter(|(_, timer)| timer.pending(vm.memory(), fact))
+                .filter(|(_, timer)| (!prefer || can_advance) && timer.pending(vm.memory(), fact))
             {
                 if prefer && commands.is_empty() {
                     *deferred = true;
@@ -180,7 +233,8 @@ pub(crate) fn solve(
     seed: u32,
     mut budget: usize,
 ) -> Result<Vec<String>> {
-    let spec = Spec::load(goal, story, Some(seed))?;
+    let mut spec = Spec::load(goal, story, Some(seed))?;
+    spec.forbid_death();
     let mut probe = goal::boot(story, seed)?;
     let model = ir::load(model, &mut probe, &spec)?;
     let index = Index::compile(&probe, model)?;

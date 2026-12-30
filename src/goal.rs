@@ -57,7 +57,7 @@ struct File {
     goals: Vec<Entry>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) enum Compare {
     Eq,
     Ne,
@@ -80,7 +80,7 @@ impl Compare {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) enum Leaf {
     Parent(u16, u16),
     Flag(u16, u8, bool),
@@ -92,6 +92,7 @@ pub(crate) enum Leaf {
     Text(String),
     Pc(usize),
     Ended,
+    Death,
 }
 
 /// A predicate over one step of a run.
@@ -126,6 +127,19 @@ fn clock(mem: &[u8]) -> i16 {
     global(mem, 1) * 60 + global(mem, 2)
 }
 
+pub(crate) fn death_banner(text: &str) -> bool {
+    text.lines().any(|line| {
+        let line = line.trim();
+        let mut words = line.trim_matches('*').split_whitespace();
+        line.starts_with('*')
+            && line.ends_with('*')
+            && ["you", "have", "died"]
+                .into_iter()
+                .all(|word| words.next().is_some_and(|w| w.eq_ignore_ascii_case(word)))
+            && words.next().is_none()
+    })
+}
+
 impl Leaf {
     pub(crate) fn holds(&self, view: &View) -> bool {
         let mem = view.vm.memory();
@@ -142,6 +156,7 @@ impl Leaf {
             Self::Text(s) => view.text.contains(s),
             Self::Pc(pc) => view.visited.contains(pc),
             Self::Ended => view.ended,
+            Self::Death => death_banner(view.text),
         }
     }
 
@@ -169,6 +184,9 @@ impl Test {
     /// Parse one atom. Unknown forms are errors so that a typo cannot become a text goal.
     pub(crate) fn atom(spec: &str, story: &[u8], vm: &Vm) -> Result<Self> {
         let leaf = |leaf| Ok(Self::Leaf(leaf, spec.to_owned()));
+        if spec == "death" {
+            return leaf(Leaf::Death);
+        }
         if spec == "ended" {
             return leaf(Leaf::Ended);
         }
@@ -581,7 +599,19 @@ impl Spec {
         phases
     }
 
-    fn nevers(&self) -> Vec<Test> {
+    pub(crate) fn forbid_death(&mut self) {
+        let mut id = "player-death".to_owned();
+        while self.goals.iter().any(|g| g.id == id) {
+            id.push('_');
+        }
+        self.goals.push(Declared {
+            id,
+            required: true,
+            rule: Rule::Never(Test::Leaf(Leaf::Death, "player death".into())),
+        });
+    }
+
+    pub(crate) fn nevers(&self) -> Vec<Test> {
         let required = self.goals.iter().filter(|g| g.required);
         required
             .filter_map(|g| match &g.rule {

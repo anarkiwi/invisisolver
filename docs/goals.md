@@ -20,7 +20,7 @@ solver=target/release/invisisolver
     {"id": "leaflet", "reach": "in=leaflet:cretin", "while": "room=West of House", "by": 5},
     {"id": "shut", "reach": "clear=small mailbox,11", "after": ["leaflet"]},
     {"id": "tidy", "final": {"all": ["clear=small mailbox,11", "in=leaflet:cretin"]}},
-    {"id": "alive", "never": {"any": ["ended", "text=You have died"]}},
+    {"id": "alive", "never": {"any": ["ended", "death"]}},
     {"id": "points", "reach": "score>=350", "required": false}
   ]
 }
@@ -50,6 +50,7 @@ A condition is an atom or `{"all": [...]}`, `{"any": [...]}` or `{"not": ...}`.
 | `text=WORDS` | the command's output contains the words, case-sensitive |
 | `pc=HEX` | the command ran the instruction at this address |
 | `prompt=HEX` | the story waits at the input instruction at this address, which tells a restart question from the usual prompt |
+| `death` | a standalone line reads `*** You have died ***`, ignoring case, spacing and the number of stars on each side |
 | `ended` | the story has stopped or waits for a single key |
 
 Objects are named by their short name, without regard to case. Where two names differ only in case, the exact spelling picks one. `#N` names an object by number. Unknown forms and names are errors, as are ambiguous names.

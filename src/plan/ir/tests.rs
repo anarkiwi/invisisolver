@@ -87,3 +87,147 @@ fn inventory_uses_parent_test_and_replays() -> Result<()> {
     assert!(solve(&ir).unwrap_err().to_string().contains("schema"));
     Ok(())
 }
+
+#[test]
+#[ignore = "requires fixtures"]
+fn invert_a_fatal_call_guard_before_attempting_the_action() -> Result<()> {
+    let story = fs::read("target/hazard.z3")?;
+    let vm = goal::boot(&story, 1)?;
+    let pilot = objects::resolve("pilot", &vm)?;
+    let harness = objects::resolve("harness", &vm)?;
+    let mut ir = json!({
+        "schema":[1,0],"version":3,"story":{"sha256":vm.game.program.story().sha256()},
+        "dispatch":{"perform":6,"candidates":[{"routine":6,"action":[66],"direct":[67],
+            "stages":[{"sources":[{"phase":"direct","property":5}]}]}]},
+        "objects":[{"id":harness,"name":"harness","properties":[{"data":[0,2]}],
+            "fields":[{"property":5,"candidate_routine":30}]}],
+        "dictionary":[{"address":2,"text":"harness"}],
+        "syntax":{"alternatives":[
+            {"arity":0,"slots":[],"aliases":[{"text":"jump"}],"handler":{"address":10}},
+            {"arity":1,"action":7,"slots":[{"preposition":null}],"aliases":[{"text":"clip"}]}
+        ]},
+        "routines":[
+            {"id":10,"entry":11,"instructions":[
+                {"pc":11,"op":"jin","operands":[{"small":pilot},{"small":harness}],"successors":[12,13]},
+                {"pc":12,"guards":[{"pc":11,"when":true}],"effects":[{"kind":"variable","variable":{"small":19},"value":{"small":3}}]},
+                {"pc":13,"guards":[{"pc":11,"when":false}],"call":{"targets":[20]}}
+            ]},
+            {"id":20,"entry":21,"instructions":[{"pc":21}]},
+            {"id":30,"entry":31,"instructions":[
+                {"pc":31,"op":"je","operands":[{"variable":66},{"small":7}]},
+                {"pc":32,"guards":[{"pc":31,"when":true}],"effects":[{"kind":"move","object":{"small":pilot},"parent":{"small":harness}}]}
+            ]}
+        ]
+    });
+    let file = tempfile::NamedTempFile::new()?;
+    fs::write(
+        file.path(),
+        r#"{"goals":[{"id":"land","reach":"global:3=3"},{"id":"fatal","never":"pc=15"}]}"#,
+    )?;
+    let run = |ir: &Value| {
+        super::super::solve(
+            &story,
+            &ir.to_string(),
+            file.path().to_str().unwrap(),
+            2,
+            1,
+            2,
+        )
+    };
+    assert_eq!(run(&ir)?, ["clip harness", "jump"]);
+    ir["routines"][0]["instructions"][2]["guards"][0]["when"] = json!(true);
+    assert!(run(&ir).is_err());
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires fixtures"]
+fn recurring_death_limits_an_independent_prerequisite_chain() -> Result<()> {
+    use crate::plan::Index;
+    let story = fs::read("target/scheduled.z3")?;
+    let mut vm = goal::boot(&story, 1)?;
+    begin(&mut vm, &[])?;
+    let base = goal::global(vm.memory(), 3) as usize;
+    let packed = objects::word(vm.memory(), base + 22);
+    let mut ir: Value = serde_json::from_str(include_str!("../../../tests/plans/timer.json"))?;
+    ir["dictionary"] = json!([]);
+    ir["story"] = json!({"sha256":vm.game.program.story().sha256()});
+    ir["routines"][3] = json!({"id":u32::from(packed)*2,"instructions":[
+        {"pc":601,"op":"inc","operands":[{"small":24}]},
+        {"pc":603,"op":"je","operands":[{"variable":24},{"small":3}]},
+        {"pc":607,"guards":[{"pc":603,"when":true}],
+         "effects":[{"kind":"variable","variable":{"small":22},"value":{"small":2}}]},
+        {"pc":610,"op":"je","operands":[{"variable":23},{"small":1}]},
+        {"pc":614,"guards":[{"pc":603,"when":true},{"pc":610,"when":false}],"call":{"targets":[800]}}
+    ]});
+    ir["routines"].as_array_mut().unwrap().extend([
+        json!({"id":800,"instructions":[{"pc":801}]}),
+        json!({"id":900,"entry":901,"instructions":[{"pc":901,"effects":[
+            {"kind":"variable","variable":{"small":23},"value":{"small":1}}]}]}),
+    ]);
+    ir["syntax"]["alternatives"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"arity":0,"slots":[],"handler":{"address":900},"aliases":[{"text":"press"}]}));
+    let file = tempfile::NamedTempFile::new()?;
+    fs::write(
+        file.path(),
+        r#"{"goals":[{"id":"done","reach":"global:6=2"},{"id":"loss","never":"pc=321"}]}"#,
+    )?;
+    let path = file.path().to_str().unwrap();
+    assert_eq!(
+        crate::plan::solve(&story, &ir.to_string(), path, 3, 1, 3)?,
+        ["press", "rest", "rest"]
+    );
+
+    let spec = Spec::load(path, &story, Some(1))?;
+    let mut probe = goal::boot(&story, 1)?;
+    let mut model = load(&ir.to_string(), &mut probe, &spec)?;
+    model
+        .rules
+        .iter_mut()
+        .find(|r| r.command == "press")
+        .unwrap()
+        .requires
+        .push("global:9=1".into());
+    model.rules.push(Rule {
+        command: "unlock".into(),
+        requires: vec![],
+        effects: vec!["global:9=1".into()],
+    });
+    let index = Index::compile(&probe, model)?;
+    let candidates = |vm: &Vm| {
+        index.candidates(
+            vm,
+            &[&Leaf::Global(6, goal::Compare::Eq, 2)],
+            8,
+            true,
+            &mut false,
+        )
+    };
+    for _ in 0..2 {
+        let ids = candidates(&vm);
+        assert_eq!(ids.len(), 1);
+        assert_eq!(index.commands[ids[0]], "unlock");
+        vm.line("pause")?;
+        vm.run(&BTreeSet::new())?;
+    }
+    assert!(candidates(&vm).is_empty());
+
+    ir["routines"][3]["instructions"][4]["guards"] = json!([{"pc":603,"when":true}]);
+    let mut probe = goal::boot(&story, 1)?;
+    let model = load(&ir.to_string(), &mut probe, &spec)?;
+    let index = Index::compile(&probe, model)?;
+    let next = |vm: &Vm| {
+        index.candidates(
+            vm,
+            &[&Leaf::Global(6, goal::Compare::Eq, 2)],
+            8,
+            true,
+            &mut false,
+        )
+    };
+    assert_eq!(index.commands[next(&probe)[0]], "rest");
+    assert!(next(&vm).is_empty());
+    Ok(())
+}
