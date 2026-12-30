@@ -3,6 +3,7 @@
 A Rust solver for Z-machine stories of versions 3 to 5. [dezorkify](https://github.com/anarkiwi/dezorkify) is its interpreter.
 
 - [Full-game planning](docs/solve.md) uses hand-authored objectives and puzzle methods, recovered ZIL IR and live VM search across nine story releases.
+- [Destination routing](docs/navigation.md) finds and verifies routes to rooms, actors and objects.
 - [Experimental planning](docs/zil.md) derives candidate commands from dezorkify ZIL IR and checks their effects in the VM.
 - [V3 model audit](docs/audit.md) checks predicted effects against VM execution.
 - [Hand solution oracles](docs/oracle.md) check milestone dependencies and endings on fresh VM runs.

@@ -8,6 +8,8 @@ invisisolver STORY --audit IR COMMANDS SEED [PROBES] [--watch=HEX,...]
 invisisolver STORY --derive IR
 invisisolver STORY --compare ORACLE GRAPH
 invisisolver STORY --causal MODEL ORACLE DEPTH SEED BUDGET
+invisisolver STORY --destination MODEL ORACLE DEPTH SEED BUDGET
+invisisolver STORY --navigate MODEL ATOM DEPTH SEED BUDGET
 invisisolver STORY --explain-run MODEL ORACLE RUN
 invisisolver STORY --execute MODEL ORACLE DEPTH SEED BUDGET
 invisisolver STORY --scaffold MODEL ORACLE DEPTH SEED BUDGET
@@ -82,6 +84,10 @@ Use [parser search](parser.md) to enumerate inputs and their observed dispatch a
 ## Differential audit
 
 See [V3 model audit](audit.md) for input formats and coverage reports.
+
+## Destination routing
+
+`--navigate MODEL ATOM DEPTH SEED BUDGET` plans for a single [state condition](goals.md#atoms). `--destination MODEL ORACLE DEPTH SEED BUDGET` uses the same experimental [navigator](navigation.md) inside causal milestone search. Both report replay and navigation counters in JSON. An unmet goal returns exit status 1.
 
 ## Planning with a milestone graph
 

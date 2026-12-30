@@ -8,7 +8,8 @@ import pytest
 from tools import progress
 
 
-def test_causal_curve(capsys):
+@pytest.mark.parametrize("planner", ["causal", "destination"])
+def test_planner_curve(capsys, planner):
     """A small rule set reaches the kitchen and then exhausts its frontier."""
     progress.main(
         [
@@ -16,6 +17,7 @@ def test_causal_curve(capsys):
             "tests/oracles/zork1.json",
             "--model",
             "tests/plans/house.json",
+            *(["--destination"] if planner == "destination" else []),
             "--budgets",
             "1",
             "50",
@@ -25,6 +27,7 @@ def test_causal_curve(capsys):
         ]
     )
     report = json.loads(capsys.readouterr().out)
+    assert report["mode"] == planner
     assert report["supplied"]["handwritten_rules"] == 7
     early, later = report["series"]
     assert early["mean_retained_on_replay"] == 0
@@ -36,6 +39,8 @@ def test_causal_curve(capsys):
     for row in later["runs"]:
         assert row["stop"] == "frontier"
         assert row["probes"] == row["search"]["last_progress_probe"] == 4
+        if planner == "destination":
+            assert row["search"]["navigation"]["verified_steps"] == 0
         replay = row["replay"]
         assert replay["coverage"] == 1 / 48
         assert replay["score"] == 10
@@ -110,5 +115,37 @@ def test_reject_invalid_inputs():
         progress.main(args + ["--seeds", "1", "1"])
     with pytest.raises(SystemExit):
         progress.main(args + ["--depth", "1"])
+    with pytest.raises(SystemExit):
+        progress.main(args + ["--destination"])
+    with pytest.raises(SystemExit):
+        progress.main(
+            args[:2]
+            + [
+                "--model",
+                "tests/plans/house.json",
+                "--destination",
+                "--domain",
+                "unused.json",
+            ]
+        )
     with pytest.raises(RuntimeError):
         progress.invoke(["target/release/invisisolver", "--oracle"])
+
+
+def test_single_destination():
+    """Reach a named room without supplying a milestone graph."""
+    command = [
+        "target/release/invisisolver",
+        "target/zork1.z3",
+        "--navigate",
+        "tests/plans/house.json",
+        "room=Kitchen",
+        "4",
+        "1",
+    ]
+    partial = progress.invoke(command + ["3"])
+    assert partial["blocked"]["reason"] == "budget"
+    planned = progress.invoke(command + ["4"])
+    assert planned["passed"]
+    assert planned["inputs"] == ["north", "east", "open window", "west"]
+    assert planned["verdict"]["score"] == 10

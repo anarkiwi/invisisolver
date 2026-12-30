@@ -10,7 +10,7 @@ struct Recording {
     inputs: Vec<Value>,
 }
 
-fn atom(leaf: &Leaf) -> String {
+pub(super) fn atom(leaf: &Leaf) -> String {
     use goal::Compare::*;
     let op = |c| match c {
         Eq => "=",

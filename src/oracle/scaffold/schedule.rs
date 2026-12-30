@@ -113,6 +113,7 @@ impl Schedule {
         advance: Vec<usize>,
         prep: &[usize],
         recovery: &BTreeSet<usize>,
+        continuation: Option<usize>,
     ) -> Vec<(bool, Vec<usize>)> {
         let mut groups = BTreeMap::<bool, Vec<usize>>::new();
         let only_clock = work.is_empty();
@@ -140,6 +141,7 @@ impl Schedule {
                     self.ranks.get(id).map_or(usize::MAX, |r| r.deadline),
                     !prep.contains(id),
                     self.ranks.get(id).copied(),
+                    Some(*id) != continuation,
                 )
             });
         }
@@ -521,6 +523,6 @@ fn recovering_an_achieved_target_defers_only_ordinary_work() {
             },
         );
     }
-    let buckets = schedule.order(vec![0, 1, 2, 3], vec![], &[2], &BTreeSet::from([1]));
+    let buckets = schedule.order(vec![0, 1, 2, 3], vec![], &[2], &BTreeSet::from([1]), None);
     assert_eq!(buckets, vec![(false, vec![0]), (true, vec![3, 2, 1])]);
 }
