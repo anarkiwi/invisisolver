@@ -1,5 +1,6 @@
 //! Bounded breadth-first search over literal commands, on forks of one machine.
 mod discovery;
+mod guided;
 use crate::{
     goal::{self, View},
     objects,
@@ -8,6 +9,7 @@ use crate::{
 use anyhow::{Result, bail, ensure};
 use dezorkify::{Mask, Seen};
 use discovery::{Guards, Resolution, Scratch, Trace};
+use guided::{Effects, Guide, Protection};
 use rayon::prelude::*;
 use std::{
     collections::{BTreeSet, HashSet},
@@ -66,13 +68,19 @@ pub(crate) enum Policy {
     WorldGlobals,
     /// Suppress observed failures until an input changes.
     Discovery,
+    Guided,
 }
 
 impl Policy {
+    pub(crate) fn avoids_death(self) -> bool {
+        matches!(self, Self::Discovery | Self::Guided)
+    }
+
     pub fn parse(name: &str) -> Result<Self> {
         Ok(match name {
             "exact" => Self::Exact,
             "discovery" => Self::Discovery,
+            "guided" => Self::Guided,
             "world" => Self::World,
             "world-globals" => Self::WorldGlobals,
             _ => bail!("unknown policy {name}"),
@@ -92,7 +100,9 @@ impl Met {
         let globals = objects::globals(mem);
         let fixed = game.program.story().layout().static_base;
         match policy {
-            Policy::Exact | Policy::Discovery => Self::Machine(Seen::new(Mask::new(&[], false))),
+            Policy::Exact | Policy::Discovery | Policy::Guided => {
+                Self::Machine(Seen::new(Mask::new(&[], false)))
+            }
             Policy::World => Self::Objects(HashSet::new(), [objects, globals..globals + 2]),
             Policy::WorldGlobals => {
                 let mut kept = [objects, globals..globals + 480];
@@ -136,6 +146,13 @@ impl Met {
 #[derive(Default, serde::Serialize)]
 pub(crate) struct Level {
     frontier: usize,
+    fallback: bool,
+    reused: usize,
+    grouped: usize,
+    hazards: usize,
+    protections: Vec<Protection>,
+    postponed: usize,
+    survived: usize,
     skipped: usize,
     skipped_deaths: usize,
     executed: usize,
@@ -228,7 +245,54 @@ pub(crate) fn play(
     advance(vm, goal, watch)
 }
 
+struct Probe {
+    outcome: Outcome,
+    turn: Turn,
+    traces: Option<Box<(Trace, Option<Effects>)>>,
+    cached: bool,
+}
+
 impl Search<'_> {
+    fn probe(
+        &self,
+        vm: &mut Vm,
+        state: &State,
+        command: usize,
+        watch: &BTreeSet<usize>,
+        guide: Option<&Guide>,
+    ) -> Result<Probe> {
+        let fallback = guide.is_some_and(|g| g.fallback);
+        if fallback && let Some(outcome) = guide.and_then(|g| g.lookup(state, command)) {
+            return Ok(Probe {
+                outcome,
+                turn: Turn::default(),
+                traces: None,
+                cached: true,
+            });
+        }
+        vm.restore(state);
+        vm.line(&self.commands[command])?;
+        let (turn, traces) = match self.policy {
+            Policy::Guided if !fallback => {
+                let (turn, (trace, effects)) =
+                    vm.observed(watch, (Trace::default(), Effects::default()))?;
+                (turn, Some(Box::new((trace, Some(effects)))))
+            }
+            Policy::Discovery => {
+                let (turn, trace) = vm.observed(watch, Trace::default())?;
+                (turn, Some(Box::new((trace, None))))
+            }
+            _ => (vm.run(watch)?, None),
+        };
+        let (outcome, turn) = classify(vm, self.goal, turn)?;
+        Ok(Probe {
+            outcome,
+            turn,
+            traces,
+            cached: false,
+        })
+    }
+
     fn path(
         &self,
         nodes: &mut [Node],
@@ -258,7 +322,23 @@ impl Search<'_> {
         depth: usize,
         work: &mut Work,
     ) -> Result<Option<Vec<String>>> {
-        self.route_with(start, depth, work, |_, _| 0..self.commands.len())
+        let commands = |_: &State, _: usize| 0..self.commands.len();
+        if self.policy != Policy::Guided {
+            return self.route_with(start, depth, work, commands);
+        }
+        let mut guide = Guide::default();
+        let result = self.pass(start.clone(), depth, work, commands, Some(&mut guide))?;
+        if result.is_some()
+            || work.executed == self.budget
+            || !work.levels.iter().enumerate().any(|(i, l)| {
+                l.skipped > 0 || (i + 1 < depth && l.grouped + l.postponed + l.idle > 0)
+            })
+        {
+            return Ok(result);
+        }
+        guide.fallback = true;
+        eprintln!("resuming exact search with {} probes spent", work.executed);
+        self.pass(start, depth, work, commands, Some(&mut guide))
     }
 
     pub fn route_with<I: IntoIterator<Item = usize>>(
@@ -266,7 +346,18 @@ impl Search<'_> {
         start: State,
         depth: usize,
         work: &mut Work,
+        select: impl FnMut(&State, usize) -> I,
+    ) -> Result<Option<Vec<String>>> {
+        self.pass(start, depth, work, select, None)
+    }
+
+    fn pass<I: IntoIterator<Item = usize>>(
+        &self,
+        start: State,
+        depth: usize,
+        work: &mut Work,
         mut select: impl FnMut(&State, usize) -> I,
+        mut guide: Option<&mut Guide>,
     ) -> Result<Option<Vec<String>>> {
         ensure!(!self.commands.is_empty(), "no commands to search with");
         let begin = Instant::now();
@@ -277,7 +368,10 @@ impl Search<'_> {
         workers[0].restore(&start);
         let mut met = Met::new(self.policy, self.game, workers[0].memory());
         met.add(&[&start]);
-        let discover = self.policy == Policy::Discovery;
+        let fallback = guide.as_ref().is_some_and(|g| g.fallback);
+        let discover = self.policy.avoids_death() && !fallback;
+        let guided = guide.is_some() && !fallback;
+        let spent = work.executed;
         let mut scratch = Scratch::default();
         let entries = objects::entries(workers[0].memory());
         let globals = objects::globals(workers[0].memory());
@@ -292,6 +386,7 @@ impl Search<'_> {
             let mut next = Vec::new();
             let mut stats = Level {
                 frontier: level.len(),
+                fallback,
                 ..Level::default()
             };
             let base = level.start;
@@ -324,42 +419,53 @@ impl Search<'_> {
                     .flat_map_iter(|(id, vm)| {
                         let jobs = &batch[n * id / count..n * (id + 1) / count];
                         let run = |&(node, command): &(usize, usize)| {
-                            let state = &nodes[node].state;
-                            let input = &self.commands[command];
-                            if !discover {
-                                return play(vm, state, input, self.goal, &watch)
-                                    .map(|pair| (pair, None));
-                            }
-                            vm.restore(state);
-                            vm.line(input)?;
-                            let (turn, trace) = vm.observed(&watch, Trace::default())?;
-                            Ok((classify(vm, self.goal, turn)?, Some(trace)))
+                            self.probe(vm, &nodes[node].state, command, &watch, guide.as_deref())
                         };
                         jobs.iter().map(run).collect::<Vec<_>>()
                     })
                     .collect::<Result<Vec<_>>>()?;
-                work.executed += n;
+                let reused = results.iter().filter(|r| r.cached).count();
+                stats.reused += reused;
+                work.executed += n - reused;
                 (work.turns, work.depth) = (work.executed, at);
                 eprintln!(
                     "depth={at}/{depth} states={} total={} {:.0} moves/s",
                     nodes.len() + next.len(),
                     work.executed,
-                    work.executed as f64 / begin.elapsed().as_secs_f64()
+                    (work.executed - spent) as f64 / begin.elapsed().as_secs_f64()
                 );
-                stats.executed += n;
+                stats.executed += n - reused;
                 if discover {
-                    for trace in results.iter().filter_map(|(_, trace)| trace.as_ref()) {
-                        scratch.refine(trace);
+                    for traces in results.iter().filter_map(|p| p.traces.as_ref()) {
+                        scratch.refine(&traces.0);
                     }
                 }
                 let mut hit = None;
                 let mut kept = Vec::new();
-                for (i, (edge, ((outcome, turn), trace))) in
-                    batch.into_iter().zip(results).enumerate()
-                {
+                let mut ordered = work.executed - (n - reused);
+                for (edge, probe) in batch.into_iter().zip(results) {
+                    let Probe {
+                        outcome,
+                        turn,
+                        traces,
+                        cached,
+                    } = probe;
                     let (node, command) = edge;
-                    let volatile = turn.random || trace.as_ref().is_some_and(|t| t.reset);
-                    if let Some(mut trace) = trace {
+                    ordered += usize::from(!cached);
+                    if fallback && goal::death_banner(&turn.text) {
+                        stats.deaths += 1;
+                        continue;
+                    }
+                    let volatile = turn.random || traces.as_ref().is_some_and(|t| t.0.reset);
+                    if let Some(traces) = traces {
+                        let (mut trace, effects) = *traces;
+                        if let (Some(g), Some(effects)) = (guide.as_mut(), effects) {
+                            let before = &nodes[node].state;
+                            g.remember(before, command, &outcome, &turn, self.states);
+                            let lost = goal::death_banner(&turn.text)
+                                || (turn.ended && matches!(outcome, Outcome::End));
+                            g.observe(self.game, before, &trace.reads, effects, lost, &mut stats);
+                        }
                         if work.executed >= self.commands.len() {
                             scratch.exclude(&mut trace);
                         }
@@ -377,7 +483,7 @@ impl Search<'_> {
                     match outcome {
                         Outcome::Hit => {
                             stats.hits += 1;
-                            hit.get_or_insert((i, edge));
+                            hit.get_or_insert((ordered, edge));
                         }
                         Outcome::Next(state) => kept.push((edge, state, volatile)),
                         Outcome::End => stats.ended += 1,
@@ -415,12 +521,15 @@ impl Search<'_> {
                         }
                     }
                 }
-                if let Some((i, (node, command))) = hit {
-                    work.turns = work.executed - n + i + 1;
+                if let Some((turns, (node, command))) = hit {
+                    work.turns = turns;
                     let path = self.path(&mut nodes, node, command, work);
                     work.levels.push(stats);
                     return Ok(Some(path));
                 }
+            }
+            if guided && let Some(g) = &guide {
+                g.prioritize(self.game, &nodes, &mut next, &mut stats);
             }
             work.levels.push(stats);
             if work.executed == self.budget || next.is_empty() {

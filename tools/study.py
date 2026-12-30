@@ -20,7 +20,7 @@ from stoneburner import (
 )
 from tqdm import tqdm
 
-POLICIES = ("exact", "world", "world-globals", "discovery")
+POLICIES = ("exact", "world", "world-globals", "discovery", "guided")
 
 
 def study_protocol(args, cases, build, reference):

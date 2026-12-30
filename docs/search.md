@@ -36,6 +36,8 @@ The search starts at the first prompt, or after the commands of `--from=FILE`.
 
 [`--discovery`](discovery.md) learns when to retry a command from VM reads and writes. It prunes idle actions and player deaths before deduplicating the remaining states with the exact key. It can miss routes.
 
+[`--guided`](guided.md) also groups similar prompts and gives priority to protective actions before a countdown fires. If that pass misses, it retries with the exact key and the remaining budget. The first hit can be longer than the shortest route.
+
 ## Execution
 
 Each Rayon worker owns a machine of [dezorkify](https://github.com/anarkiwi/dezorkify) and restores states into it. The pairs of state and command of a level run in batches across the workers, and results are read in the order of the pairs, so the route does not depend on the number of workers. Routes are rebuilt from parent links. Random numbers follow the seed, and a state holds the generator.

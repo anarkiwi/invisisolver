@@ -1,7 +1,7 @@
 # Command reference
 
 ```text
-invisisolver STORY GOAL DEPTH [SEED [--world|--world-globals|--discovery] [--states=N] [--from=FILE] COMMAND ...]
+invisisolver STORY GOAL DEPTH [SEED [--world|--world-globals|--discovery|--guided] [--states=N] [--from=FILE] COMMAND ...]
 invisisolver STORY --parser [--ir=FILE] [--seed=N] [--from=FILE] [--aliases] [--pairs=none|profiles|active|all]
 invisisolver STORY --plan MODEL GOAL DEPTH SEED BUDGET
 invisisolver STORY --audit IR COMMANDS SEED [PROBES] [--watch=HEX,...]
@@ -22,7 +22,7 @@ invisisolver --evaluate SUITE POLICY
 
 ## Search
 
-`invisisolver STORY GOAL DEPTH [SEED ...]` looks for the shortest route of at most `DEPTH` commands and prints it as `goal reached: A / B / ...`. Progress goes to standard error. The process fails when there is no route. See [search](search.md).
+`invisisolver STORY GOAL DEPTH [SEED ...]` looks for a route of at most `DEPTH` commands and prints it as `goal reached: A / B / ...`. Progress goes to standard error. The process fails when there is no route. See [search](search.md).
 
 | Argument | Meaning |
 | --- | --- |
@@ -31,6 +31,7 @@ invisisolver --evaluate SUITE POLICY
 | `SEED` | the seed of the random numbers, 1 by default. Seed 0 is seed 1 |
 | `--world`, `--world-globals` | the [state key](search.md#state-keys). Without either the key is exact |
 | `--discovery` | [Experimental pruning](discovery.md) by observed dependencies and player deaths |
+| `--guided` | [Experimental grouped search](guided.md) with callback protection and exact fallback |
 | `--states=N` | the most states to keep, 50,000 by default |
 | `--from=FILE` | commands to type before the search starts, one a line |
 | `COMMAND ...` | the commands to search with. Quote those with spaces |
@@ -72,7 +73,7 @@ Use [parser search](parser.md) to enumerate inputs and their observed dispatch a
 
 ## Evaluate a policy
 
-`--evaluate SUITE POLICY` runs one of `exact`, `world`, `world-globals` or `discovery` on every case of a suite and prints its measurements as JSON. [Stoneburner](stoneburner.md) compares two such runs.
+`--evaluate SUITE POLICY` runs one of `exact`, `world`, `world-globals`, `discovery` or `guided` on every case of a suite and prints its measurements as JSON. [Stoneburner](stoneburner.md) compares two such runs.
 
 ## Environment
 

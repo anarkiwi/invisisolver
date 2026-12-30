@@ -1,0 +1,31 @@
+Global location;
+Global score;
+Global turns;
+Object Booth "Booth";
+Array history --> 1;
+Array line -> 80;
+Array tokens -> 34;
+
+[ Main command;
+    location = Booth;
+    score = 0;
+    turns = 0;
+    line->0 = 79;
+    tokens->0 = 8;
+    while (true) {
+        print "> ";
+        @sread line tokens;
+        if (tokens->1 ~= 1) continue;
+        command = (tokens->2) * 256 + tokens->3;
+        switch (command) {
+            'red', 'blue': history-->0 = command;
+            'test':
+                if (history-->0 ~= 0) {
+                    print "FILED^";
+                    if (history-->0 == 'blue') print "VICTORY^";
+                    quit;
+                }
+        }
+        command = 0;
+    }
+];

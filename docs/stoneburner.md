@@ -1,6 +1,6 @@
 # Stoneburner experiments
 
-Stoneburner owns development scheduling, comparisons and promotion decisions. The Rust solver requires no Python packages. Its worker, `invisisolver --evaluate SUITE POLICY`, runs one policy (`exact`, `world`, `world-globals` or experimental [`discovery`](discovery.md), see [search](search.md#state-keys)) on a suite of cases and prints its measurements. `tools/study.py` pairs two such runs case by case and hands them to Stoneburner. Run from the repository root after the [release build and fixture setup](../README.md). Use Python 3.12+ and the [pystoneburner release](https://pypi.org/project/pystoneburner/) pinned in `requirements.txt`. Use a private, fresh output directory on storage with reliable SQLite locking.
+Stoneburner owns development scheduling, comparisons and promotion decisions. The Rust solver requires no Python packages. Its worker, `invisisolver --evaluate SUITE POLICY`, runs one policy (`exact`, `world`, `world-globals`, experimental [`discovery`](discovery.md) or [`guided`](guided.md), see [search](search.md#state-keys)) on a suite of cases and prints its measurements. `tools/study.py` pairs two such runs case by case and hands them to Stoneburner. Run from the repository root after the [release build and fixture setup](../README.md). Use Python 3.12+ and the [pystoneburner release](https://pypi.org/project/pystoneburner/) pinned in `requirements.txt`. Use a private, fresh output directory on storage with reliable SQLite locking.
 
 ```sh
 python3 -m venv target/framework-env

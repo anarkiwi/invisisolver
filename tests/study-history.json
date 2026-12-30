@@ -1,0 +1,4 @@
+[
+  {"name":"diverge","story":"target/history.z3","seed":1,"goal":"VICTORY","depth":2,"budget":12,"commands":["red","blue","test"]},
+  {"name":"agree","story":"target/history.z3","seed":1,"goal":"FILED","depth":2,"budget":12,"commands":["red","blue","test"]}
+]
