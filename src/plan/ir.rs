@@ -370,7 +370,7 @@ impl<'a> Code<'a> {
     }
 }
 
-pub(super) fn load(text: &str, vm: &mut Vm, spec: &Spec) -> Result<Model> {
+pub(super) fn load(text: &str, vm: &mut Vm, spec: &Spec, inventory: bool) -> Result<Model> {
     let ir: Value = serde_json::from_str(text)?;
     if ir.get("schema").is_none() {
         return Ok(serde_json::from_value(ir)?);
@@ -412,7 +412,14 @@ pub(super) fn load(text: &str, vm: &mut Vm, spec: &Spec) -> Result<Model> {
             .filter_map(|&(item, dest)| (dest == 0).then_some(item))
             .collect();
         handlers::removals(&code, vm, &detached, &mut rules);
-        slice::regress(&code, vm, &goals, &protections.blocked, &mut rules);
+        slice::regress(
+            &code,
+            vm,
+            &goals,
+            &protections.blocked,
+            inventory,
+            &mut rules,
+        );
         for guard in rules.iter().flat_map(|rule| &rule.requires) {
             if guard.starts_with("in=")
                 && let goal::Test::Leaf(Leaf::Parent(item, dest), _) =

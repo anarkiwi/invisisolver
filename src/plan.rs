@@ -1,4 +1,5 @@
 //! Regress unsatisfied facts through grounded commands at each VM prompt.
+mod causal;
 mod ir;
 use crate::{
     goal::{self, Leaf, Spec, Test, View},
@@ -69,6 +70,7 @@ pub(crate) struct Index {
     protections: ir::Safety,
     world: ir::World,
     writers: Vec<Writer>,
+    effects: Vec<Vec<(usize, Leaf)>>,
     producers: HashMap<Leaf, Vec<usize>>,
 }
 
@@ -84,8 +86,8 @@ fn persistent(leaf: &Leaf) -> Result<()> {
 }
 
 impl Index {
-    pub(crate) fn ground(text: &str, vm: &mut Vm, spec: &Spec) -> Result<Self> {
-        let model = ir::load(text, vm, spec)?;
+    pub(crate) fn ground(text: &str, vm: &mut Vm, spec: &Spec, inventory: bool) -> Result<Self> {
+        let model = ir::load(text, vm, spec, inventory)?;
         let mut index = Self::compile(vm, model)?;
         let phases = spec.phases();
         let mut facts = vec![];
@@ -167,6 +169,7 @@ impl Index {
             protections: model.protections,
             world: model.world,
             writers: vec![],
+            effects: vec![],
             producers: HashMap::new(),
         };
         let mut ids = HashMap::new();
@@ -206,6 +209,7 @@ impl Index {
             index.timers.push((id, timer));
         }
 
+        index.effects = index.command_effects();
         Ok(index)
     }
 
@@ -465,7 +469,7 @@ pub(crate) fn solve(
     let mut spec = Spec::load(goal, story, Some(seed))?;
     spec.forbid_death();
     let mut probe = goal::boot(story, seed)?;
-    let index = Index::ground(model, &mut probe, &spec)?;
+    let index = Index::ground(model, &mut probe, &spec, false)?;
     goal::search_phases(
         story,
         &spec,

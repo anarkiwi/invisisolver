@@ -80,6 +80,10 @@ fn fixture(ada: u16, coin: u16, hub: u16) -> Value {
 }
 
 fn rules(ir: &Value, vm: &Vm, goal: Leaf) -> Vec<Rule> {
+    scoped(ir, vm, goal, false)
+}
+
+fn scoped(ir: &Value, vm: &Vm, goal: Leaf, inventory: bool) -> Vec<Rule> {
     let code = Code {
         ir,
         dispatcher: &ir["dispatch"]["candidates"][0],
@@ -94,6 +98,7 @@ fn rules(ir: &Value, vm: &Vm, goal: Leaf) -> Vec<Rule> {
         vm,
         &BTreeSet::from([goal]),
         &BTreeSet::new(),
+        inventory,
         &mut out,
     );
     out
@@ -226,5 +231,31 @@ fn shared_routines_do_not_join_commands_to_unrelated_sites() -> Result<()> {
     assert!(ground(&ir).is_empty());
     ir.as_object_mut().unwrap().remove("effect_paths");
     assert!(ground(&ir).is_empty());
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires fixtures"]
+fn carried_arguments_keep_their_own_slot_constraints() -> Result<()> {
+    let story = std::fs::read("target/world.z3")?;
+    let mut vm = goal::boot(&story, 1)?;
+    begin(&mut vm, &[])?;
+    let ada = objects::resolve("Ada", &vm)?;
+    let player = objects::resolve("player", &vm)?;
+    let mut ir = fixture(
+        ada,
+        objects::resolve("coin", &vm)?,
+        objects::resolve("Hub", &vm)?,
+    );
+    let goal = Leaf::Flag(objects::resolve("coin", &vm)?, 1, true);
+    let has_carried = |ir: &Value, allow| {
+        scoped(ir, &vm, goal.clone(), allow).iter().any(|r| {
+            r.command == "inspect ada" && r.requires.contains(&format!("in=#{ada}:#{player}"))
+        })
+    };
+    assert!(!has_carried(&ir, true));
+    ir["syntax"]["alternatives"][0]["slots"][0] = json!({"search_mask":0,"search_flags":[]});
+    assert!(has_carried(&ir, true));
+    assert!(!has_carried(&ir, false));
     Ok(())
 }
