@@ -312,10 +312,7 @@ pub(super) fn removals(code: &Code, vm: &Vm, items: &BTreeSet<u16>, out: &mut Ve
                     };
                     if let Some(command) = commands(row, &noun, Some(&name)).into_iter().next() {
                         let mut requires = facts::requirements(code, body, call);
-                        requires.extend([
-                            format!("global:0={}", objects::parent(mem, item)),
-                            format!("in=#{id}:#{who}"),
-                        ]);
+                        requires.extend([format!("here=#{item}"), format!("in=#{id}:#{who}")]);
                         out.push(Rule {
                             command,
                             requires,

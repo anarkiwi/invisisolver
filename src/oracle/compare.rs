@@ -107,12 +107,6 @@ impl Atom {
     }
 
     fn graph(s: &str, story: &[u8], vm: &Vm) -> Option<Self> {
-        if let Some(name) = s.strip_prefix("out=") {
-            return Some(Self::State(Leaf::Parent(
-                objects::resolve(name, vm).ok()?,
-                0,
-            )));
-        }
         match Predicate::parse(&Expr::Atom(s.to_string()), story, vm).ok()? {
             Predicate::Goal(Test::Leaf(leaf, _)) => Self::from(leaf, false, vm),
             Predicate::Within(a, b) => Some(Self::Within(a, b)),

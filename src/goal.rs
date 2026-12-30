@@ -83,6 +83,7 @@ impl Compare {
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) enum Leaf {
     Parent(u16, u16),
+    Here(u16),
     Flag(u16, u8, bool),
     Global(u8, Compare, i16),
     Property(u16, u8, Compare, i16),
@@ -145,6 +146,10 @@ impl Leaf {
         let mem = view.vm.memory();
         match self {
             Self::Parent(child, dest) => objects::parent(mem, *child) == *dest,
+            Self::Here(id) => {
+                let room = global(mem, 0) as u16;
+                room != 0 && objects::parent(mem, *id) == room
+            }
             Self::Flag(id, bit, set) => objects::flag(mem, *id, *bit) == *set,
             Self::Global(slot, op, n) => op.holds(global(mem, *slot), *n),
             Self::Property(id, number, op, n) => {
@@ -269,6 +274,11 @@ impl Test {
                 let id = objects::resolve(name, vm)?;
                 leaf(Leaf::Flag(id, bit, kind == "set"))
             }
+            "here" => {
+                ensure!(story[0] == 3, "only V3 stories have a status room");
+                leaf(Leaf::Here(objects::resolve(value, vm)?))
+            }
+            "out" => leaf(Leaf::Parent(objects::resolve(value, vm)?, 0)),
             "in" => {
                 let (object, holder) = value.split_once(':').context("expected OBJECT:PARENT")?;
                 let holder = objects::resolve(holder, vm)?;
@@ -875,6 +885,8 @@ mod tests {
         for (clocked, atom, met) in [
             (false, "set=brass lantern,19", 7),
             (false, "in=cretin:Kitchen", 4),
+            (false, "out=broken lantern", 0),
+            (false, "here=brass lantern", 5),
             (false, "in=brass lantern:Living Room", 0),
             (false, "property:sword:15>=30", 0),
             (true, "time>=0:03", 3),

@@ -697,6 +697,7 @@ impl World {
     pub(crate) fn routes(&self, mem: &[u8], fact: &Leaf, left: usize) -> Vec<Vec<usize>> {
         let destination = match fact {
             Leaf::Room(name) => self.names.get(name).copied(),
+            Leaf::Here(id) => Some(objects::parent(mem, *id)),
             Leaf::Global(0, goal::Compare::Eq, id) => Some(*id as u16),
             _ => None,
         };
