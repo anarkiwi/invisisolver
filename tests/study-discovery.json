@@ -1,0 +1,4 @@
+[
+  {"name":"tower","story":"target/discovery.z3","seed":1,"goal":"VICTORY","depth":5,"budget":19607,"commands":["look","wait","ring","cross","wear","take","open"]},
+  {"name":"census","story":"target/discovery.z3","seed":1,"goal":"UNREACHABLE","depth":5,"budget":19607,"commands":["look","wait","ring","cross","wear","take","open"]}
+]

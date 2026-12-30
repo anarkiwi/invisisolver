@@ -1,5 +1,6 @@
 //! One policy on a suite of cases, as measurements for the development coordinator.
 use crate::{
+    goal::death_banner,
     search::{Goal, Outcome, Policy, Search, Work, advance, play},
     vm::{Game, Vm},
 };
@@ -39,7 +40,10 @@ fn evaluate(case: &Case, story: &[u8], policy: &str) -> Result<Value> {
         states: case.budget.saturating_add(1),
         budget: case.budget,
     };
-    let mut work = Work::default();
+    let mut work = Work {
+        report: true,
+        ..Work::default()
+    };
     let route = search.route(start.clone(), case.depth, &mut work)?;
     let stop = if route.is_some() {
         "goal"
@@ -59,6 +63,10 @@ fn evaluate(case: &Case, story: &[u8], policy: &str) -> Result<Value> {
                 bail!("unexpected replay stop")
             };
             (outcome, turn) = play(&mut vm, &state, command, &goal, &watch)?;
+            ensure!(
+                search.policy != Policy::Discovery || !death_banner(&turn.text),
+                "death during replay"
+            );
         }
         ensure!(matches!(outcome, Outcome::Hit), "goal failed replay");
         results.push(json!({"commands": route, "hit": true, "output": turn.text}));
@@ -67,6 +75,8 @@ fn evaluate(case: &Case, story: &[u8], policy: &str) -> Result<Value> {
         "story_sha256": game.program.story().sha256(),
         "seed": case.seed,
         "turns": work.turns,
+        "levels": work.levels,
+        "resolutions": work.resolutions,
         "executed": work.executed,
         "stop": stop,
         "results": results,
@@ -129,11 +139,89 @@ mod tests {
                 })
                 .collect())
         };
+        assert_eq!(stop("discovery")?, ["goal", "goal", "goal"]);
         assert_eq!(stop("exact")?, ["goal", "goal", "goal"]);
         assert_eq!(stop("world-globals")?, ["goal", "goal", "goal"]);
         assert_eq!(stop("world")?, ["frontier", "frontier", "frontier"]);
         assert!(report("tests/study.json", "all").is_err());
         assert!(report("Cargo.toml", "exact").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn discover_protection_and_retry_the_same_command() -> Result<()> {
+        let run = |threads| {
+            rayon::ThreadPoolBuilder::new()
+                .num_threads(threads)
+                .build()
+                .unwrap()
+                .install(|| report("tests/study-discovery.json", "discovery"))
+        };
+        let result = run(1)?;
+        assert_eq!(result, run(3)?);
+        let tower = &result["cases"][0]["result"];
+        assert_eq!(
+            tower["results"][0]["commands"],
+            json!(["open", "take", "wear", "cross", "ring"])
+        );
+        let links = tower["resolutions"].as_array().unwrap();
+        assert_eq!(links.len(), 4);
+        for (link, (a, b, why)) in links.iter().zip([
+            (6, 5, "idle"),
+            (5, 4, "idle"),
+            (4, 3, "death"),
+            (3, 2, "idle"),
+        ]) {
+            assert_eq!(link["producer"], a);
+            assert_eq!(link["consumer"], b);
+            assert_eq!(link["blocked"], why);
+            assert_ne!(link["changes"][0][1], link["changes"][0][2]);
+        }
+        let census = &result["cases"][1]["result"];
+        assert_eq!(census["stop"], "depth");
+        assert_eq!(census["levels"][0]["deaths"], 1);
+        assert_eq!(census["levels"][1]["skipped_deaths"], 1);
+        assert_eq!(census["levels"][3]["skipped_deaths"], 0);
+        assert_eq!(census["levels"][4]["fresh"], 0);
+        let exact = report("tests/study-discovery.json", "exact")?;
+        let control = &exact["cases"][1]["result"];
+        assert!(control["levels"][4]["fresh"].as_u64().unwrap() > 0);
+        assert!(census["executed"].as_u64() < control["executed"].as_u64());
+        for row in [tower, census, control] {
+            let mut total = 0;
+            for level in row["levels"].as_array().unwrap() {
+                let count = |key: &str| level[key].as_u64().unwrap();
+                let classified: u64 = ["fresh", "duplicates", "deaths", "idle", "ended", "hits"]
+                    .into_iter()
+                    .map(count)
+                    .sum();
+                assert_eq!(classified, count("executed"));
+                assert_eq!(classified + count("skipped"), 7 * count("frontier"));
+                total += classified;
+            }
+            assert_eq!(row["executed"], total);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn death_precedes_a_hit_and_warnings_are_safe() -> Result<()> {
+        let story = fs::read("target/hazard.z3")?;
+        let case = Case {
+            name: "banner".into(),
+            story: "target/hazard.z3".into(),
+            seed: 1,
+            goal: "You have died".into(),
+            commands: vec!["risk".into(), "safe".into()],
+            depth: 1,
+            budget: 2,
+        };
+        let row = evaluate(&case, &story, "discovery")?;
+        assert_eq!(row["results"][0]["commands"], json!(["safe"]));
+        assert_eq!(row["levels"][0]["deaths"], 1);
+        let limited = evaluate(&Case { budget: 1, ..case }, &story, "discovery")?;
+        assert_eq!(limited["stop"], "budget");
+        assert_eq!(limited["levels"][0]["executed"], 1);
         Ok(())
     }
 }
