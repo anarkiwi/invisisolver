@@ -51,33 +51,136 @@
          {"when": {"not": "in=jewel-encrusted egg:thief"}, "to": "collect"}]}
      ]}},
     {"id": "free-canary", "reach": "in=golden clockwork canary:cretin", "after": ["open-egg"]},
-    {"id": "summon-bauble", "reach": "in=beautiful brass bauble:Forest Path", "after": ["free-canary"]},
-    {"id": "silence-echo", "reach": "clear=platinum bar,9", "strategy_after": ["defeat-thief"]},
+    {"id": "summon-bauble", "reach": "in=beautiful brass bauble:Forest Path", "after": [{"earlier":"free-canary"}],
+     "before": "global:112=0",
+     "execution": {"initial":"retrieve", "states":[
+       {"id":"retrieve", "target":"in=golden clockwork canary:cretin", "transitions":[
+         {"when":"in=golden clockwork canary:cretin", "to":"wind"}]},
+       {"id":"wind", "transitions":[
+         {"when":{"not":"in=golden clockwork canary:cretin"}, "to":"retrieve"}]}
+     ]}},
+    {"id": "silence-echo", "reach": "clear=platinum bar,9", "strategy_after": ["defeat-thief"],
+     "before": {"all": ["room=Loud Room", "global:93=0"]}},
 
     {"id": "enable-dam", "reach": "global:88=1", "strategy_after": ["defeat-thief"]},
-    {"id": "open-dam", "reach": "global:56=1", "after": ["enable-dam"]},
-    {"id": "tie-rope", "reach": {"all": ["in=rope:Dome Room", "set=rope,14"]}, "strategy_after": ["defeat-thief"]},
+    {"id": "open-dam", "reach": "global:56=1", "after": ["enable-dam"],
+     "before": "global:88!=0",
+     "execution": {"initial": "tool", "states": [
+       {"id": "tool", "target": "in=wrench:cretin", "transitions": [
+         {"when": "in=wrench:cretin", "to": "turn"}]},
+       {"id": "turn", "transitions": [
+         {"when": {"not": "in=wrench:cretin"}, "to": "tool"}]}
+     ]}},
+    {"id": "tie-rope", "reach": {"all": ["in=rope:Dome Room", "set=rope,14"]}, "strategy_after": ["defeat-thief"],
+     "before": "room=Dome Room",
+     "execution": {"initial": "collect", "states": [
+       {"id": "collect", "target": "in=rope:cretin", "transitions": [
+         {"when": {"any": ["in=rope:cretin", "in=rope:Dome Room"]}, "to": "attach"}]},
+       {"id": "attach", "target": {"all": ["room=Dome Room", "set=rope,14"]}, "transitions": [
+         {"when": {"not": {"any": ["in=rope:cretin", "in=rope:Dome Room"]}}, "to": "collect"}]}
+     ]}},
     {"id": "take-torch", "reach": "in=torch:cretin", "after": ["tie-rope"]},
-    {"id": "ring-bell", "reach": "in=red hot brass bell:Entrance to Hades", "strategy_after": ["take-torch"]},
-    {"id": "light-candles", "reach": {"all": ["room=Entrance to Hades", "set=pair of candles,19"]}, "after": ["ring-bell"]},
-    {"id": "banish-ghosts", "reach": {"not": "in=number of ghosts:Entrance to Hades"}, "after": ["light-candles"]},
+    {"id": "ring-bell", "reach": "in=red hot brass bell:Entrance to Hades", "strategy_after": ["take-torch"],
+     "before": {"all": ["room=Entrance to Hades", "global:111=0"]},
+     "execution": {"initial": "supplies", "states": [
+       {"id": "supplies", "target": {"all": ["in=matchbook:cretin", "in=pair of candles:cretin", "in=black book:cretin", "in=brass bell:cretin"]},
+        "transitions": [
+          {"when": {"all": ["in=matchbook:cretin", "in=pair of candles:cretin", "in=black book:cretin", "in=brass bell:cretin"]}, "to": "ring"}]},
+       {"id": "ring", "target": {"all": ["room=Entrance to Hades", "in=red hot brass bell:Entrance to Hades"]},
+        "transitions": [
+          {"when": {"not": {"all": ["in=matchbook:cretin", "in=pair of candles:cretin", "in=black book:cretin", "in=brass bell:cretin"]}}, "to": "supplies"}]}
+     ]}},
+    {"id": "light-candles", "reach": {"all": ["room=Entrance to Hades", "set=pair of candles,19"]}, "after": ["ring-bell"],
+     "execution": {"initial": "retrieve", "states": [
+       {"id": "retrieve", "target": "in=pair of candles:cretin", "transitions": [
+         {"when": {"all": ["in=pair of candles:cretin", "set=matchbook,19"]}, "to": "ignite"},
+         {"when": "in=pair of candles:cretin", "to": "strike"}]},
+       {"id": "strike", "target": {"all": ["room=Entrance to Hades", "set=matchbook,19"]}, "transitions": [
+         {"when": {"not": "in=pair of candles:cretin"}, "to": "retrieve"},
+         {"when": "set=matchbook,19", "to": "ignite"}]},
+       {"id": "ignite", "transitions": [
+         {"when": {"not": "in=pair of candles:cretin"}, "to": "retrieve"},
+         {"when": "clear=matchbook,19", "to": "strike"}]}
+     ]}},
+    {"id": "banish-ghosts", "reach": {"not": "in=number of ghosts:Entrance to Hades"}, "after": ["light-candles"],
+     "before": {"all": ["room=Entrance to Hades", "global:141!=0"]}},
     {"id": "recover-coffin", "reach": {"all": ["room=Living Room", "in=gold coffin:cretin"]}, "strategy_after": ["take-torch"]},
     {"id": "recover-sceptre", "reach": {"all": ["set=gold coffin,11", "in=sceptre:cretin"]}, "strategy_after": ["recover-coffin"]},
-    {"id": "solid-rainbow", "reach": "global:108=1", "after": ["recover-sceptre"]},
-    {"id": "recover-buoy", "reach": "in=red buoy:cretin", "strategy_after": ["open-dam", "solid-rainbow"]},
-    {"id": "unearth-scarab", "reach": "clear=beautiful jeweled scarab,7", "strategy_after": ["solid-rainbow"]},
+    {"id": "solid-rainbow", "reach": "global:108=1", "after": ["recover-sceptre"],
+     "before": {"any": ["room=End of Rainbow", "room=Aragain Falls"]},
+     "execution": {"initial": "retrieve", "states": [
+       {"id": "retrieve", "target": "in=sceptre:cretin", "transitions": [
+         {"when": "in=sceptre:cretin", "to": "wave"}]},
+       {"id": "wave", "target": {"all": ["room=End of Rainbow", "global:108=1"]}, "transitions": [
+         {"when": {"not": "in=sceptre:cretin"}, "to": "retrieve"}]}
+     ]}},
+    {"id": "recover-buoy", "reach": "in=red buoy:cretin", "strategy_after": ["open-dam", "solid-rainbow"],
+     "execution": {"initial": "pump", "states": [
+       {"id": "pump", "target": "in=hand-held air pump:cretin", "transitions": [
+         {"when": "in=cretin:magic boat", "to": "launch"},
+         {"when": "in=magic boat:Dam Base", "to": "board"},
+         {"when": "in=hand-held air pump:cretin", "to": "inflate"}]},
+       {"id": "inflate", "target": {"all": ["room=Dam Base", "in=magic boat:Dam Base"]}, "transitions": [
+         {"when": "in=magic boat:Dam Base", "to": "board"},
+         {"when": {"not": "in=hand-held air pump:cretin"}, "to": "pump"}]},
+       {"id": "board", "target": "in=cretin:magic boat", "transitions": [
+         {"when": "in=cretin:magic boat", "to": "launch"},
+         {"when": "out=magic boat", "to": "pump"}]},
+       {"id": "launch", "target": "room=Frigid River", "transitions": [
+         {"when": "room=Frigid River", "to": "drift"},
+         {"when": {"not": "in=cretin:magic boat"}, "to": "board"}]},
+       {"id": "drift", "target": "here=red buoy", "transitions": [
+         {"when": "here=red buoy", "to": "recover"},
+         {"when": {"not": "in=cretin:magic boat"}, "to": "board"}]},
+       {"id": "recover", "transitions": [
+         {"when": {"not": "here=red buoy"}, "to": "drift"}]}
+     ]}},
+    {"id": "unearth-scarab", "reach": "clear=beautiful jeweled scarab,7", "strategy_after": ["solid-rainbow"],
+     "before": {"all": ["room=Sandy Cave", "global:62=2"]},
+     "execution": {"initial": "tool", "states": [
+       {"id": "tool", "target": "in=shovel:cretin", "transitions": [
+         {"when": "in=shovel:cretin", "to": "dig"}]},
+       {"id": "dig", "target": {"all": ["room=Sandy Cave", "clear=beautiful jeweled scarab,7"]}, "transitions": [
+         {"when": {"not": "in=shovel:cretin"}, "to": "tool"}]}
+     ]}},
 
-    {"id": "lower-basket", "reach": {"all": ["in=#108:Drafty Room", "in=torch:#108", "in=screwdriver:#108", "in=small pile of coal:#108"]}, "after": ["take-torch"], "strategy_after": ["open-dam"]},
-    {"id": "load-machine", "reach": "in=small pile of coal:machine", "after": ["lower-basket"]},
-    {"id": "make-diamond", "reach": "in=huge diamond:machine", "after": ["load-machine"]},
-    {"id": "raise-basket", "reach": {"all": ["in=#108:Shaft Room", "in=huge diamond:#108", "in=torch:#108"]}, "after": ["make-diamond"]},
+    {"id": "lower-basket", "reach": {"all": ["in=#108:Drafty Room", "in=torch:#108", "in=screwdriver:#108", "in=small pile of coal:#108"]}, "after": ["take-torch"], "strategy_after": ["open-dam"],
+     "before":{"all":["room=Shaft Room","in=#108:Shaft Room","in=torch:#108","in=screwdriver:#108","in=small pile of coal:#108"]}},
+    {"id": "load-machine", "reach": "in=small pile of coal:machine", "after": ["lower-basket"],
+     "before":{"all":["room=Machine Room","set=machine,11"]},
+     "execution":{"initial":"passage","states":[
+       {"id":"passage","target":"room=Timber Room","transitions":[
+         {"when":"room=Drafty Room","to":"unload"},
+         {"when":"room=Timber Room","to":"unburden"}]},
+       {"id":"unburden","target":"contents:cretin=0","transitions":[
+         {"when":"room=Drafty Room","to":"unload"},
+         {"when":"contents:cretin=0","to":"squeeze"},
+         {"when":{"not":"room=Timber Room"},"to":"passage"}]},
+       {"id":"squeeze","target":"room=Drafty Room","transitions":[
+         {"when":"room=Drafty Room","to":"unload"},
+         {"when":"contents:cretin>0","to":"unburden"},
+         {"when":{"not":"room=Timber Room"},"to":"passage"}]},
+       {"id":"unload","target":{"all":["in=small pile of coal:cretin","in=screwdriver:cretin","in=torch:cretin"]},
+        "transitions":[{"when":"in=small pile of coal:cretin","to":"load"}]},
+       {"id":"load","transitions":[{"when":{"not":"in=small pile of coal:cretin"},"to":"unload"}]}
+     ]}},
+    {"id": "make-diamond", "reach": "in=huge diamond:machine", "after": [{"earlier":"load-machine"}],
+     "before": {"all": ["in=small pile of coal:machine", "clear=machine,11"]},
+     "execution": {"initial": "prepare", "states": [
+       {"id": "prepare", "target": {"all": ["in=screwdriver:cretin", "clear=machine,11"]}, "transitions": [
+         {"when": {"all": ["in=screwdriver:cretin", "clear=machine,11"]}, "to": "turn"}]},
+       {"id": "turn", "transitions": [
+         {"when": {"any": [{"not": "in=screwdriver:cretin"}, "set=machine,11"]}, "to": "prepare"}]}
+     ]}},
+    {"id": "raise-basket", "reach": {"all": ["in=#108:Shaft Room", "in=huge diamond:#108", "in=torch:#108"]}, "after": ["make-diamond"],
+     "before":{"all":["room=Shaft Room","in=#108:Drafty Room","in=huge diamond:#108","in=torch:#108"]}},
 
     {"id": "coins", "reach": "in=leather bag of coins:trophy case", "after": ["open-case"], "strategy_after": ["defeat-troll"]},
     {"id": "egg", "reach": "in=jewel-encrusted egg:trophy case", "after": ["open-case"], "strategy_after": ["open-egg"]},
     {"id": "chalice", "reach": "in=chalice:trophy case", "after": ["open-case", "defeat-thief"]},
     {"id": "painting", "reach": "in=painting:trophy case", "after": ["open-case"], "strategy_after": ["defeat-thief"]},
     {"id": "bar", "reach": "in=platinum bar:trophy case", "after": ["open-case", "silence-echo"]},
-    {"id": "canary", "reach": "in=golden clockwork canary:trophy case", "after": ["open-case", "free-canary"]},
+    {"id": "canary", "reach": "in=golden clockwork canary:trophy case", "after": ["open-case", "free-canary"], "strategy_after":["summon-bauble"]},
     {"id": "bauble", "reach": "in=beautiful brass bauble:trophy case", "after": ["open-case", "summon-bauble"]},
     {"id": "trunk", "reach": "in=trunk of jewels:trophy case", "after": ["open-case", "open-dam"]},
     {"id": "trident", "reach": "in=crystal trident:trophy case", "after": ["open-case"], "strategy_after": ["open-dam"]},

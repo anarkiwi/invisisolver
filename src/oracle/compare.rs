@@ -189,7 +189,7 @@ pub(super) fn mandatory<'a>(
     closure: &BTreeMap<&'a str, BTreeSet<&'a str>>,
 ) -> BTreeSet<&'a str> {
     match gate {
-        Gate::Id(id) => std::iter::once(id.as_str())
+        Gate::Id(id) | Gate::Earlier { earlier: id } => std::iter::once(id.as_str())
             .chain(closure.get(id.as_str()).into_iter().flatten().copied())
             .collect(),
         Gate::All(parts) => parts
@@ -249,7 +249,7 @@ pub(crate) fn compare(story: &[u8], oracle: &str, graph: &str) -> Result<Value> 
         if let Some(after) = &m.after {
             let required = mandatory(after, &BTreeMap::new());
             let mut direct = BTreeSet::new();
-            after.references(&mut direct)?;
+            after.references(&mut direct, true)?;
             for parent in direct {
                 if required_ids.contains(id) && required.contains(parent) {
                     expected.insert((parent, id));

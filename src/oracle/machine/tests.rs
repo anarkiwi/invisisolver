@@ -151,3 +151,122 @@ fn validates_machine_before_activation() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+#[ignore = "requires fixtures"]
+fn before_can_be_consumed_and_requires_a_real_prior_boundary() -> Result<()> {
+    let story = fs::read("target/world.z3")?;
+    let mut spec = json!({"version":2,"milestones":[
+        {"id":"east","before":"in=Ada:Hub","reach":"in=Ada:Hall"},
+        {"id":"north","before":"in=Ada:Hall","reach":"in=Ada:Vault"}
+    ],"require":"east","win":"in=Ada:Hall"});
+    let valid = play(&story, spec.clone(), &["ada, east"])?;
+    assert_eq!(valid["passed"], true);
+    assert_eq!(valid["needs_preparation"], json!([]));
+    spec["milestones"][0]["before"] = json!("set=hatch,1");
+    let early = play(&story, spec.clone(), &["ada, east", "ada, open hatch"])?;
+    assert_eq!(early["unprepared_at"]["east"], 1);
+    assert_eq!(early["missed"], json!(["east"]));
+    assert_eq!(early["passed"], false);
+    spec["milestones"][0]["rising"] = json!(true);
+    let recovered = play(
+        &story,
+        spec.clone(),
+        &["ada, east", "ada, open hatch", "ada, west", "ada, east"],
+    )?;
+    assert_eq!(recovered["met_at"]["east"], 4);
+    assert_eq!(recovered["unprepared_at"]["east"], 1);
+    spec["milestones"][0]["reach"] = json!("in=Ada:Hub");
+    spec["milestones"][0]["before"] = json!("in=Ada:Hub");
+    assert_eq!(play(&story, spec.clone(), &[])?["unprepared_at"]["east"], 0);
+    spec["version"] = json!(1);
+    assert!(play(&story, spec, &[]).is_err());
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires fixtures"]
+fn counter_budget_charges_the_exit_and_keeps_the_original_trigger() -> Result<()> {
+    let story = fs::read("target/timed.z3")?;
+    let inputs = ["red", "blue", "blue", "wait", "wait"];
+    let mut spec = json!({"version":2,"milestones":[{"id":"finish","reach":"global:5=2"}],
+        "rules":[{"id":"clock","when":"global:3=1","ensure":"global:5=2","budget":{"global":5,"limit":2}}],
+        "require":"finish","win":"global:5=2"});
+    let valid = play(&story, spec.clone(), &inputs)?;
+    assert_eq!(valid["passed"], true);
+    assert_eq!(valid["responses"]["clock"], 1);
+    assert_eq!(
+        play(&story, spec.clone(), &inputs[..4])?["pending"]["clock"],
+        1
+    );
+    spec["rules"][0]["budget"]["limit"] = json!(1);
+    let error = play(&story, spec.clone(), &inputs)?;
+    assert_eq!(error["violation"]["triggered"], 1);
+    assert_eq!(error["violation"]["at"], 5);
+    assert_eq!(error["violation"]["reason"], "budget");
+    spec["rules"][0]["budget"]["global"] = json!(240);
+    assert!(play(&story, spec.clone(), &inputs).is_err());
+    spec["rules"][0].as_object_mut().unwrap().remove("budget");
+    assert!(play(&story, spec.clone(), &inputs).is_err());
+    spec["rules"] = json!([]);
+    spec["milestones"][0]["execution"] =
+        json!({"initial":"count","states":[{"id":"count","budget":{"global":5,"limit":1}}]});
+    let missed = play(&story, spec.clone(), &inputs)?;
+    assert_eq!(missed["violation"]["milestone"], "finish");
+    assert_eq!(missed["violation"]["entered"], 0);
+    assert_eq!(missed["passed"], false);
+    spec["milestones"][0]["execution"]["states"][0]["budget"]["limit"] = json!(2);
+    assert_eq!(play(&story, spec, &inputs)?["passed"], true);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires fixtures"]
+fn inventory_counts_direct_children_and_tracks_transfers() -> Result<()> {
+    let story = fs::read("target/world.z3")?;
+    let mut spec = json!({"version":2,"milestones":[
+        {"id":"unloaded","reach":"contents:Ada=0"},
+        {"id":"carried","reach":{"all":["contents:Ada>=1","contents:pouch=0","contents:chest=1"]}}
+    ],"require":["unloaded","carried"],"win":"in=coin:Ada"});
+    let result = play(
+        &story,
+        spec.clone(),
+        &[
+            "ada, east",
+            "ada, open hatch",
+            "ada, north",
+            "ada, open chest",
+            "ada, open pouch",
+            "ada, take coin",
+        ],
+    )?;
+    assert_eq!(result["passed"], true);
+    assert_eq!(result["met_at"], json!({"unloaded":0,"carried":6}));
+    for bad in [
+        "contents:Ada=-1",
+        "contents:Ada",
+        "contents:Ada!1",
+        "contents:unknown=0",
+    ] {
+        spec["win"] = json!(bad);
+        assert!(play(&story, spec.clone(), &[]).is_err());
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires fixtures"]
+fn a_single_input_can_exceed_a_counter_budget() -> Result<()> {
+    let story = fs::read("target/scheduled.z3")?;
+    let mut spec = json!({"version":2,"milestones":[{"id":"rest","reach":"global:5=3"}],
+        "rules":[{"id":"clock","when":"global:5=0","ensure":"global:5=3","within":1,"budget":{"global":5,"limit":2}}],
+        "require":"rest","win":"global:5=3"});
+    let result = play(&story, spec.clone(), &["rest"])?;
+    assert_eq!(result["violation"]["elapsed"], 3);
+    assert_eq!(result["passed"], false);
+    spec["rules"][0]["budget"]["limit"] = json!(3);
+    assert_eq!(play(&story, spec.clone(), &["rest"])?["passed"], true);
+    spec["version"] = json!(1);
+    assert!(play(&story, spec, &["rest"]).is_err());
+    Ok(())
+}

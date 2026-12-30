@@ -235,11 +235,7 @@ pub(crate) fn explain(story: &[u8], model: &str, oracle: &str, run: &str) -> Res
         let mut premature = vec![];
         for (i, s) in oracle.milestones.iter().enumerate() {
             let id = s.id.as_str();
-            if eligible[i].is_none()
-                && s.after
-                    .as_ref()
-                    .is_none_or(|g| g.met(&h.times, n + usize::from(!s.strict)))
-            {
+            if eligible[i].is_none() && s.eligible(&h.times, n) {
                 eligible[i] = Some(n);
             }
             let met = h.times.get(id) == Some(&n);
@@ -257,6 +253,9 @@ pub(crate) fn explain(story: &[u8], model: &str, oracle: &str, run: &str) -> Res
             let job = Job::Step(i);
             let target = scheduler.goals.target(job, scheduler.monitor, &prior);
             let mut detail = previous.transition(i, target, input, ready);
+            if s.before.is_some() {
+                detail["prepared"] = json!(prior.prepared[i]);
+            }
             detail["id"] = json!(id);
             detail["at"] = json!(n);
             if let Some(log) = execution.get(id)
@@ -268,7 +267,7 @@ pub(crate) fn explain(story: &[u8], model: &str, oracle: &str, run: &str) -> Res
                 detail["state"] = state["state"].clone();
             }
             if early {
-                detail["gap"] = json!("early");
+                detail["gap"] = json!(if prior.prepared[i] { "early" } else { "before" });
             }
             transitions += 1;
             let hit = detail["suggested"] == true;
@@ -309,7 +308,7 @@ pub(crate) fn explain(story: &[u8], model: &str, oracle: &str, run: &str) -> Res
                 }
             } else {
                 missed.push(id);
-                if hit {
+                if hit && !early {
                     detail["gap"] = json!("invalid_transition");
                 }
                 "none"
@@ -390,6 +389,17 @@ mod tests {
             &oracle.to_string(),
             &inputs.to_string(),
         )
+    }
+
+    #[test]
+    #[ignore = "requires fixtures"]
+    fn audit_reports_missing_previous_state_separately() -> Result<()> {
+        let oracle = json!({"milestones":[{"id":"tick","before":"global:4=1","reach":"global:3=1"}],"require":"tick","win":"global:3=1"});
+        let run = replay(oracle, json!({"seed":1,"inputs":["red"]}))?;
+        assert_eq!(run["milestones"][0]["gap"], "before");
+        assert_eq!(run["milestones"][0]["prepared"], false);
+        assert_eq!(run["passed"], false);
+        Ok(())
     }
 
     #[test]

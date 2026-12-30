@@ -14,7 +14,15 @@
     "rules": {"type": "array", "items": {"$ref": "#/$defs/rule"}}
   },
   "if": {"properties": {"version": {"const": 1}}},
-  "then": {"properties": {"milestones": {"items": {"not": {"anyOf": [{"required": ["strategy_after"]}, {"required": ["execution"]}]}}}}},
+  "then": {
+    "properties": {
+      "milestones": {"items": {
+        "not": {"anyOf": [{"required": ["strategy_after"]}, {"required": ["execution"]}, {"required": ["before"]}]},
+        "properties": {"after": {"$ref": "#/$defs/gate"}}
+      }},
+      "rules": {"items": {"not": {"required": ["budget"]}}}
+    }
+  },
   "$defs": {
     "id": {"type": "string", "pattern": "\\S"},
     "gate": {
@@ -28,6 +36,28 @@
       ]
     },
     "group": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/gate"}},
+    "after": {
+      "oneOf": [
+        {"$ref": "#/$defs/id"},
+        {"$ref": "#/$defs/afterGroup"},
+        {
+          "type": "object", "additionalProperties": false, "required": ["any"],
+          "properties": {"any": {"$ref": "#/$defs/afterGroup"}}
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["earlier"],
+          "properties": {"earlier": {"$ref": "#/$defs/id"}}
+        }
+      ]
+    },
+    "afterGroup": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/after"}},
+    "budget": {
+      "type": "object", "additionalProperties": false, "required": ["global", "limit"],
+      "properties": {
+        "global": {"type": "integer", "minimum": 0, "maximum": 239},
+        "limit": {"type": "integer", "minimum": 0, "maximum": 65535}
+      }
+    },
     "conditions": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/predicate"}},
     "predicate": {
       "oneOf": [
@@ -49,7 +79,8 @@
         "id": {"$ref": "#/$defs/id"},
         "reach": {"$ref": "#/$defs/predicate"},
         "execution": {"$ref": "#/$defs/execution"},
-        "after": {"$ref": "#/$defs/gate"},
+        "after": {"$ref": "#/$defs/after"},
+        "before": {"$ref": "#/$defs/predicate"},
         "strategy_after": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/id"}},
         "strict": {"type": "boolean"},
         "rising": {"type": "boolean"}
@@ -72,6 +103,7 @@
         "target": {"$ref": "#/$defs/predicate"},
         "via": {"type": "string", "minLength": 1},
         "while": {"$ref": "#/$defs/predicate"},
+        "budget": {"$ref": "#/$defs/budget"},
         "within": {"type": "integer", "minimum": 1},
         "transitions": {"type": "array", "items": {"$ref": "#/$defs/transition"}}
       }
@@ -85,11 +117,13 @@
     },
     "rule": {
       "type": "object", "additionalProperties": false,
-      "required": ["id", "when", "ensure", "within"],
+      "required": ["id", "when", "ensure"],
+      "anyOf": [{"required": ["within"]}, {"required": ["budget"]}],
       "properties": {
         "id": {"$ref": "#/$defs/id"},
         "when": {"$ref": "#/$defs/predicate"},
         "ensure": {"$ref": "#/$defs/predicate"},
+        "budget": {"$ref": "#/$defs/budget"},
         "within": {"type": "integer", "minimum": 0},
         "while": {"$ref": "#/$defs/predicate"}
       }

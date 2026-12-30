@@ -160,6 +160,7 @@ impl<'a> Scheduler<'a> {
         for facts in goals
             .steps
             .iter()
+            .chain(&goals.preparation)
             .chain(&goals.responses)
             .chain([&goals.win])
         {
@@ -191,7 +192,9 @@ impl<'a> Scheduler<'a> {
                 (
                     &r.ensure,
                     None,
-                    r.start.map(|start| start.saturating_add(r.spec.within)),
+                    r.start
+                        .zip(r.spec.within)
+                        .map(|(start, k)| start.saturating_add(k)),
                     r.keep.as_ref(),
                 )
             }
@@ -209,7 +212,24 @@ impl<'a> Scheduler<'a> {
                 }
             }
         };
-        let mut support = Support::evaluate(predicate, false, view, via, &self.requirements);
+        let clock = match job {
+            Job::Win => None,
+            Job::Response(i) => h.rules[i].clock,
+            Job::Step(i) => h.cursors.get(&i).copied().flatten().and_then(|c| c.clock),
+        };
+        let mut support = if let Job::Step(i) = job
+            && self.goals.preparing(i, h)
+        {
+            Support::evaluate(
+                m.before[i].as_ref().unwrap(),
+                false,
+                view,
+                None,
+                &self.requirements,
+            )
+        } else {
+            Support::evaluate(predicate, false, view, via, &self.requirements)
+        };
         if let Some(keep) = keep {
             support
                 .protected
@@ -217,7 +237,9 @@ impl<'a> Scheduler<'a> {
         }
         (
             support,
-            until.map_or(usize::MAX, |end| end.saturating_sub(n)),
+            until
+                .map_or(usize::MAX, |end| end.saturating_sub(n))
+                .min(clock.map_or(usize::MAX, |c| usize::from(c.remaining))),
         )
     }
 

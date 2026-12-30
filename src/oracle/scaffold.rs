@@ -54,7 +54,7 @@ fn targets(test: &Predicate, neg: bool, out: &mut Vec<Leaf>) {
 impl Gate {
     fn possible(&self, live: &BTreeSet<&str>) -> bool {
         match self {
-            Self::Id(id) => live.contains(id.as_str()),
+            Self::Id(id) | Self::Earlier { earlier: id } => live.contains(id.as_str()),
             Self::All(v) => v.iter().all(|g| g.possible(live)),
             Self::Any { any } => any.iter().any(|g| g.possible(live)),
         }
@@ -65,7 +65,7 @@ impl Gate {
             return;
         }
         match self {
-            Self::Id(id) => {
+            Self::Id(id) | Self::Earlier { earlier: id } => {
                 out.insert(id);
             }
             Self::All(v) | Self::Any { any: v } => {
@@ -88,6 +88,7 @@ type Target<'a> = (&'a [Leaf], Option<&'a Leaf>);
 
 struct Goals {
     steps: Vec<Vec<Leaf>>,
+    preparation: Vec<Vec<Leaf>>,
     targets: BTreeMap<(usize, usize), Vec<Leaf>>,
     win: Vec<Leaf>,
     responses: Vec<Vec<Leaf>>,
@@ -112,6 +113,11 @@ impl Goals {
                 })
                 .collect(),
             steps: m.tests.iter().map(atoms).collect(),
+            preparation: m
+                .before
+                .iter()
+                .map(|p| p.as_ref().map_or_else(Vec::new, atoms))
+                .collect(),
             win: atoms(&m.win),
             responses: h.rules.iter().map(|r| atoms(&r.ensure)).collect(),
         }
@@ -128,6 +134,7 @@ impl Goals {
         let facts = self
             .steps
             .iter()
+            .chain(&self.preparation)
             .chain(&self.responses)
             .chain(self.targets.values())
             .flatten()
@@ -146,8 +153,15 @@ impl Goals {
         Ok((index, facts))
     }
 
+    fn preparing(&self, i: usize, h: &History) -> bool {
+        !h.prepared[i]
+            && !self.preparation[i].is_empty()
+            && !matches!(h.cursors.get(&i),Some(Some(c)) if self.targets.contains_key(&(i,c.state)))
+    }
+
     fn target<'a>(&'a self, job: Job, m: &'a Monitor, h: &History) -> Target<'a> {
         match job {
+            Job::Step(i) if self.preparing(i, h) => (&self.preparation[i], None),
             Job::Step(i) => {
                 if let Some(Some(c)) = h.cursors.get(&i) {
                     (
@@ -217,7 +231,8 @@ type Signature<'a> = (
     Vec<&'a str>,
     Vec<&'a str>,
     Vec<bool>,
-    Vec<Option<usize>>,
+    Vec<bool>,
+    Vec<(Option<usize>, Option<super::Clock>)>,
     BTreeMap<usize, Option<super::machine::Cursor>>,
 );
 #[derive(Hash, PartialEq, Eq)]
@@ -264,7 +279,11 @@ impl<'a> Frontier<'a> {
             h.times.keys().copied().collect::<Vec<_>>(),
             h.early.keys().copied().collect::<Vec<_>>(),
             h.previous.clone(),
-            h.rules.iter().map(|r| r.start).collect::<Vec<_>>(),
+            h.prepared.clone(),
+            h.rules
+                .iter()
+                .map(|r| (r.start, r.clock))
+                .collect::<Vec<_>>(),
             h.cursors.clone(),
         );
         let table = self
