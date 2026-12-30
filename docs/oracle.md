@@ -22,6 +22,8 @@ The checker returns JSON and exits successfully only for a passing run. Validati
 | Field | Meaning |
 | --- | --- |
 | `win` | Final state and last input reached the selected ending |
+| `score` | Final V3 score field, null for timed or later stories |
+| `death_banners` | Prompt or ending observations with a recognized death banner |
 | `required` | The milestone expression succeeded |
 | `first_at` | First observation of each milestone, independent of ordering |
 | `missed` | Milestones whose first observation came too early to count in version 2 |

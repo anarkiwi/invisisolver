@@ -155,6 +155,7 @@ pub(crate) struct Level {
     survived: usize,
     skipped: usize,
     skipped_deaths: usize,
+    candidate_links: usize,
     executed: usize,
     deaths: usize,
     idle: usize,

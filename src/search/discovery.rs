@@ -108,6 +108,7 @@ impl Guards {
     }
 
     pub(super) fn count(&self, level: &mut Level) {
+        level.candidate_links += self.awakened.len();
         level.skipped += self.sleeping.len();
         level.skipped_deaths += self
             .sleeping

@@ -78,6 +78,16 @@ fn accepts_a_live_alternative_and_rejects_fatal_success() -> Result<()> {
     assert_eq!(result["inputs"], json!(["safe"]), "{result}");
     assert_eq!(result["verdict"]["passed"], true);
     assert_eq!(result["verdict"]["met_at"], json!({"safe":1}));
+    assert_eq!(result["search"]["last_progress_probe"], 2);
+    let limited = solve(&story, &model, &oracle.to_string(), 1, 1, 1, Mode::Scaffold)?;
+    assert_eq!(
+        limited["search"],
+        json!({
+            "expanded":1, "duplicates":0, "generated":2, "pending":1,
+            "death_prunes":1, "violation_prunes":0, "impossible_prunes":0,
+            "last_progress_probe":0
+        })
+    );
     oracle["require"] = json!("unsafe");
     let failed = run(&oracle)?;
     assert_eq!(failed["passed"], false);
@@ -128,6 +138,7 @@ fn a_pending_obligation_drives_the_next_command() -> Result<()> {
     )?;
     assert_eq!(result["passed"], true);
     assert_eq!(result["inputs"], json!(["red", "blue"]));
+    assert_eq!(result["search"]["last_progress_probe"], 2);
     oracle["rules"][0]["within"] = json!(0);
     let result = solve(
         &story,
@@ -140,6 +151,7 @@ fn a_pending_obligation_drives_the_next_command() -> Result<()> {
     )?;
     assert_eq!(result["passed"], false);
     assert_eq!(result["pruned"], 1);
+    assert_eq!(result["search"]["violation_prunes"], 1);
     Ok(())
 }
 
@@ -163,6 +175,9 @@ fn strategy_supplies_missing_preconditions_and_rejects_a_late_branch() -> Result
     let run = |spec: &Value| solve(&story, &model, &spec.to_string(), 3, 1, 3, Mode::Execute);
     let plain = solve(&story, &model, &oracle.to_string(), 3, 1, 3, Mode::Scaffold)?;
     assert_eq!(plain["passed"], false);
+    let partial = solve(&story, &model, &oracle.to_string(), 3, 1, 2, Mode::Execute)?;
+    assert_eq!(partial["inputs"], json!(["red", "blue"]));
+    assert_eq!(partial["search"]["last_progress_probe"], 0);
     let result = run(&oracle)?;
     assert_eq!(result["passed"], true, "{result}");
     assert_eq!(result["inputs"], json!(["red", "blue", "wait"]));

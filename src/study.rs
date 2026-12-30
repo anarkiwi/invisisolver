@@ -167,6 +167,8 @@ mod tests {
         );
         let links = tower["resolutions"].as_array().unwrap();
         assert_eq!(links.len(), 4);
+        assert_eq!(tower["levels"][0]["candidate_links"], 0);
+        assert_eq!(tower["levels"][1]["candidate_links"], 1);
         for (link, (a, b, why)) in links.iter().zip([
             (6, 5, "idle"),
             (5, 4, "idle"),

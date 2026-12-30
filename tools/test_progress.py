@@ -1,0 +1,114 @@
+"""Exercise the budget report against the release binary and independent replay."""
+
+import json
+from pathlib import Path
+
+import pytest
+
+from tools import progress
+
+
+def test_causal_curve(capsys):
+    """A small rule set reaches the kitchen and then exhausts its frontier."""
+    progress.main(
+        [
+            "target/zork1.z3",
+            "tests/oracles/zork1.json",
+            "--model",
+            "tests/plans/house.json",
+            "--budgets",
+            "1",
+            "50",
+            "--seeds",
+            "1",
+            "2",
+        ]
+    )
+    report = json.loads(capsys.readouterr().out)
+    assert report["supplied"]["handwritten_rules"] == 7
+    early, later = report["series"]
+    assert early["mean_retained_on_replay"] == 0
+    assert early["runs"][0]["search"]["probes_since_progress"] == 1
+    assert early["runs"][0]["replay"]["probes_per_new"] is None
+    assert early["runs"][0]["replay"]["dependencies"]["equip"] == ["enter-house"]
+    assert later["trials"] == later["replayed"] == 2
+    assert later["wins"] == 0
+    for row in later["runs"]:
+        assert row["stop"] == "frontier"
+        assert row["probes"] == row["search"]["last_progress_probe"] == 4
+        replay = row["replay"]
+        assert replay["coverage"] == 1 / 48
+        assert replay["score"] == 10
+        assert replay["probes_per_new"] == 4
+        assert "equip" in replay["ready"]
+        assert replay["live_total"] == 19
+
+
+def test_guided_replay(tmp_path, capsys):
+    """Count a withheld live requirement only while it remains satisfied."""
+    story = Path("target/discovery.z3")
+    oracle = tmp_path / "oracle.json"
+    spec = {
+        "version": 2,
+        "story_sha256": progress.digest(story),
+        "milestones": [
+            {"id": "start", "reach": "room=Depot"},
+            {"id": "stay", "reach": "room=Depot", "live": True},
+            {"id": "arrive", "reach": "room=Tower", "after": ["start"]},
+        ],
+        "require": ["arrive", "stay"],
+        "win": "ended",
+        "never": "death",
+    }
+    args = [
+        str(story),
+        str(oracle),
+        "--case",
+        "tower",
+        "--suite",
+        "tests/study-discovery.json",
+        "--budgets",
+        "1",
+        "50",
+    ]
+    for required in (["arrive", "stay"], ["arrive"]):
+        spec["require"] = required
+        oracle.write_text(json.dumps(spec))
+        progress.main(args)
+        report = json.loads(capsys.readouterr().out)
+        assert not report["supplied"]["milestone_graph"]
+        miss, hit = report["series"]
+        assert miss["replayed"] == miss["wins"] == 0
+        assert miss["runs"][0]["replay"] is None
+        assert hit["win_rate"] == int("stay" not in required)
+        row = hit["runs"][0]
+        assert row["search"]["candidate_links"] >= 4
+        assert row["search"]["children_per_parent"] == 1
+        assert row["search"]["resolved_links"] == 4
+        assert row["search"]["resolved_death_links"] == 1
+        assert row["search"]["skipped_deaths"] > 0
+        assert row["replay"]["win"]
+        assert row["replay"]["death_banners"] == 0
+        assert row["replay"]["live_missing"] == ["stay"]
+        assert row["replay"]["retained"] == 2
+        assert row["replay"]["new"] == 1
+
+
+def test_unmet_gates():
+    """One satisfied alternative discharges a gate even at step zero."""
+    gate = [{"any": [["a", "b"], {"earlier": "c"}]}, "d"]
+    assert progress.unmet(gate, {"a": 0}) == [{"any": [["b"], {"earlier": "c"}]}, "d"]
+    assert progress.unmet(gate, {"c": 0}) == ["d"]
+
+
+def test_reject_invalid_inputs():
+    """Fail before a mismatched story or duplicate seed distorts the denominator."""
+    args = ["target/discovery.z3", "tests/oracles/zork1.json", "--case", "house"]
+    with pytest.raises(ValueError, match="release"):
+        progress.main(args)
+    with pytest.raises(SystemExit):
+        progress.main(args + ["--seeds", "1", "1"])
+    with pytest.raises(SystemExit):
+        progress.main(args + ["--depth", "1"])
+    with pytest.raises(RuntimeError):
+        progress.invoke(["target/release/invisisolver", "--oracle"])

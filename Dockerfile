@@ -45,6 +45,8 @@ COPY tools/ tools/
 RUN black --check tools && pylint tools && pysayme check --behaviour
 COPY --from=binary /solver/target/release/invisisolver target/release/
 COPY --from=binary /solver/target/*.z3 target/
-COPY tests/study.json tests/study-stories.json tests/
+COPY tests/study.json tests/study-stories.json tests/study-discovery.json tests/
+COPY tests/oracles/zork1.json tests/oracles/
+COPY tests/plans/house.json tests/plans/
 COPY tests/scripts/zork1.rhai tests/scripts/
-RUN pytest -p no:pysayme -n auto --dist=worksteal --ignore=tools/test_scripts.py --cov=tools.study --cov=tools.survey --cov=tools.premise --cov-fail-under=86
+RUN pytest -p no:pysayme -n auto --dist=worksteal --ignore=tools/test_scripts.py --cov=tools.study --cov=tools.survey --cov=tools.premise --cov=tools.progress --cov-fail-under=86
