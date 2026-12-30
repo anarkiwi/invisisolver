@@ -231,3 +231,82 @@ fn recurring_death_limits_an_independent_prerequisite_chain() -> Result<()> {
     assert!(next(&vm).is_empty());
     Ok(())
 }
+
+#[test]
+#[ignore = "requires fixtures"]
+fn shorter_route_spends_the_countdown_before_the_safeguard() -> Result<()> {
+    use crate::plan::Index;
+    let story = fs::read("target/scheduled.z3")?;
+    let mut vm = goal::boot(&story, 1)?;
+    begin(&mut vm, &[])?;
+    let base = goal::global(vm.memory(), 3) as usize;
+    let packed = objects::word(vm.memory(), base + 14);
+    let mut ir: Value = serde_json::from_str(include_str!("../../../tests/plans/timer.json"))?;
+    ir["dictionary"] = json!([]);
+    ir["story"] = json!({"sha256":vm.game.program.story().sha256()});
+    ir["routines"][3] = json!({"id":u32::from(packed)*2,"instructions":[
+        {"pc":601,"op":"je","operands":[{"variable":25},{"small":1}]},
+        {"pc":605,"op":"je","operands":[{"variable":26},{"small":1}]},
+        {"pc":609,"guards":[{"pc":601,"when":true},{"pc":605,"when":false}]}
+    ]});
+    for (address, word, cost) in [
+        (700, "rush", 6),
+        (710, "fetch", 1),
+        (720, "fit", 1),
+        (730, "secure", 1),
+    ] {
+        ir["syntax"]["alternatives"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({
+                "arity":0,"aliases":[{"text":word}],"handler":{"address":address}
+            }));
+        ir["routines"].as_array_mut().unwrap().push(json!({"id":address,"instructions":[
+            {"pc":address+1,"effects":[{"kind":"variable","variable":{"small":21},"value":{"small":cost}}]}
+        ]}));
+    }
+    let file = tempfile::NamedTempFile::new()?;
+    fs::write(
+        file.path(),
+        r#"{"goals":[{"id":"secured","reach":"global:10=1"},{"id":"loss","never":{"any":["pc=261","death"]}}]}"#,
+    )?;
+    let spec = Spec::load(file.path().to_str().unwrap(), &story, Some(1))?;
+    let mut probe = goal::boot(&story, 1)?;
+    let mut model = load(&ir.to_string(), &mut probe, &spec)?;
+    model
+        .rules
+        .extend(serde_json::from_value::<Vec<Rule>>(json!([
+            {"command":"rush","requires":[],"effects":["global:11=1"]},
+            {"command":"fetch","requires":[],"effects":["global:12=1"]},
+            {"command":"fit","requires":["global:12=1"],"effects":["global:11=1"]},
+            {"command":"secure","requires":["global:11=1"],"effects":["global:10=1"]}
+        ]))?);
+    let index = Index::compile(&probe, model)?;
+    let mut route = vec![];
+    for expected in ["fetch", "fit", "secure"] {
+        let ids = index.candidates(
+            &vm,
+            &[&Leaf::Global(10, goal::Compare::Eq, 1)],
+            3 - route.len(),
+            true,
+            &mut false,
+        );
+        assert_eq!(ids.len(), 1);
+        let command = &index.commands[ids[0]];
+        assert_eq!(command, expected);
+        vm.line(command)?;
+        vm.run(&BTreeSet::new())?;
+        route.push(command.clone());
+    }
+    assert!(spec.judge(&story, &route)?.passed);
+    let rush = spec.judge(&story, &["rush".into(), "secure".into()])?;
+    assert!(!rush.passed);
+    assert_eq!(rush.report["goals"][0]["passed"], true);
+    assert_eq!(rush.report["goals"][1]["passed"], false);
+    assert!(
+        Spec::load("death", &story, Some(1))?
+            .judge(&story, &["rush".into()])?
+            .passed
+    );
+    Ok(())
+}

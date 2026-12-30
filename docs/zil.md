@@ -45,7 +45,11 @@ For V3, the planner locates inline prints of the banner and sites matching requi
 
 At each prompt the planner matches enabled queue records to fatal branches by packed callback address, even when the callback never writes the requested goal. For a positive delay and a literal firing threshold, the first firing takes `max(1, delay − threshold)` unit moves. A recurring delay of −1 fires on the next scan. For an unconditional counter increment followed by a stage equality, add the remaining firings after the first, counting one scan per move.
 
-The preferred search works on the earliest unmet safeguard first. It caps prerequisite chains at the available moves, including the firing move when the command can establish safety before the scan. An unconditional fatal branch leaves one fewer move. The clock action spends its recovered time increment up to the first firing and is deferred if it would reach the fatal stage. These bounds assume unit time for ordinary actions and consecutive scans for repeated stages. Unknown command costs, conditional scheduling and cancellation can change the deadline. The fallback can explore alternate routes under the original depth limit. Observed deaths always prune the route.
+The preferred search works on the earliest unmet safeguard first. It reserves the firing command for an action that can establish safety before the scan. An unconditional fatal branch leaves one fewer move. Working backwards from safety, each prerequisite consumes a recurring scan until the planner reaches the first firing. Earlier actions must spend strictly less than the remaining clock time in total. The search depth still counts commands.
+
+For a zero-object or one-object verb the adapter looks for a single unconditional literal write to the scan's elapsed-time global in the syntax handler. All matching alternatives for the verb and arity must agree. A known zero cost preserves the countdown. Each recurring scan still consumes a move. Ambiguous, computed or conditional costs use a one-unit estimate. The planner rereads the queue after each command. Alternate search can explore other routes under the original depth limit, and both passes reject observed deaths.
+
+The [scheduled fixture](../tests/scheduled.inf) has six clock units until a callback. `rush` uses all six before `secure` can run. The longer sequence `fetch / fit / secure` spends only three units and survives.
 
 ### Handwritten models
 
@@ -134,6 +138,6 @@ The second way to connect Whiz matters for planning. V-HELP contains another wri
 
 ## Remaining work
 
-[The first IR export](https://github.com/anarkiwi/dezorkify/pull/85) supplies identities, dispatch candidates, control flow and effects. Further work includes following longer call chains, identifying vocabulary through parser reads, resolving scope at each prompt and resolving more complex callback guards, cancellation and action-dependent clock costs.
+[The first IR export](https://github.com/anarkiwi/dezorkify/pull/85) supplies identities, dispatch candidates, control flow and effects. Further work includes following longer call chains, identifying vocabulary through parser reads, resolving scope at each prompt and resolving more complex callback guards, cancellation and computed clock costs.
 
 Compare literal search builds on both [Stoneburner suites](stoneburner.md) with `--protect-work`. Test generation separately with no input commands. Check alternate writers, wrong actors, closed exits and different queue states. Measure candidate coverage and false predicted effects independently of replay success.

@@ -7,6 +7,10 @@ Global elapsed;
 Global beacon;
 Global armed;
 Global stage;
+Global hazard;
+Global secured;
+Global fitted;
+Global part;
 Object Station "Station";
 Array events --> 24;
 Array line -> 80;
@@ -14,6 +18,7 @@ Array tokens -> 34;
 
 [ Light;
     beacon = 1;
+    if (hazard == 1 && secured ~= 1) print "^**** You have died ****^";
 ];
 
 [ Alert;
@@ -45,6 +50,17 @@ Array tokens -> 34;
             'rest': elapsed = 3;
             'pause': elapsed = 1;
             'press': beacon = 1; armed = 1; elapsed = 1;
+            'rush': elapsed = 6; hazard = 1; fitted = 1;
+            'fetch': elapsed = 1; part = 1; armed = 1;
+            'fit':
+                elapsed = 1;
+                if (part == 1) {
+                    hazard = 1;
+                    fitted = 1;
+                }
+            'secure':
+                elapsed = 1;
+                if (fitted == 1) secured = 1;
             default: continue;
         }
         for (row = queue + first : row < queue + 48 : row = row + 8) {
