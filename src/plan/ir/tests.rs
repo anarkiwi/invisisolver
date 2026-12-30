@@ -636,6 +636,7 @@ fn carried_activation_and_removal_follow_value_origins() -> Result<()> {
     handlers::removals(&code, &vm, &BTreeSet::from([chest]), &mut rules);
     assert!(rules.iter().any(|r| r.command == "remove chest with box"
         && r.effects == [format!("out=#{chest}")]
+        && r.requires.contains(&format!("here=#{chest}"))
         && r.requires.contains(&format!("in=#{box_id}:#{player}"))));
     Ok(())
 }

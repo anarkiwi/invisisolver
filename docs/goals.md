@@ -41,6 +41,8 @@ A condition is an atom or `{"all": [...]}`, `{"any": [...]}` or `{"not": ...}`.
 | Atom | Holds when |
 | --- | --- |
 | `in=OBJECT:PARENT` | the object is directly inside the parent |
+| `out=OBJECT` | the object has no parent in the object tree |
+| `here=OBJECT` | the object is directly in the current status room (V3) |
 | `set=OBJECT,N`, `clear=OBJECT,N` | attribute N is set or clear |
 | `global:N=V` | global N compares as a signed word. Also `!=`, `<`, `<=`, `>`, `>=` |
 | `property:OBJECT:N=V` | a one- or two-byte property compares as a signed word, with the same operators |

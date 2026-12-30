@@ -144,9 +144,6 @@ impl Index {
             "model is for another story"
         );
         let atom = |s: &String| {
-            if let Some(name) = s.strip_prefix("out=") {
-                return Ok(Leaf::Parent(crate::objects::resolve(name, vm)?, 0));
-            }
             let Test::Leaf(leaf, _) = Test::atom(s, vm.game.story(), vm)? else {
                 unreachable!()
             };
@@ -181,7 +178,9 @@ impl Index {
             );
             let command = intern(rule.command)?;
             let mut guards = rule.requires.iter().map(atom).collect::<Result<Vec<_>>>()?;
-            guards.sort_by_key(|leaf| matches!(leaf, Leaf::Global(0, ..) | Leaf::Room(_)));
+            guards.sort_by_key(|leaf| {
+                matches!(leaf, Leaf::Global(0, ..) | Leaf::Room(_) | Leaf::Here(_))
+            });
             for effect in &rule.effects {
                 index
                     .producers

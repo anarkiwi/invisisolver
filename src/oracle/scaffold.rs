@@ -27,6 +27,7 @@ fn targets(test: &Predicate, neg: bool, out: &mut Vec<Leaf>) {
         Predicate::Not(t) => targets(t, !neg, out),
         Predicate::Within(a, b) if !neg => out.push(Leaf::Parent(*a, *b)),
         Predicate::Goal(Test::Leaf(l, _)) => match l {
+            Leaf::Parent(_, 0) if neg => (),
             Leaf::Parent(o, _) if neg => out.push(Leaf::Parent(*o, 0)),
             Leaf::Flag(o, b, set) => out.push(Leaf::Flag(*o, *b, *set != neg)),
             Leaf::Global(s, op, n) if neg => out.push(Leaf::Global(*s, complement(*op), *n)),

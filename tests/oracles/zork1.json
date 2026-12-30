@@ -9,7 +9,7 @@
     {"id": "equip", "reach": {"all": ["in=brass lantern:cretin", "in=sword:cretin", "set=trap door,11"]}, "after": ["enter-house"]},
     {"id": "defeat-troll", "reach": {"not": "in=troll:The Troll Room"}, "strategy_after": ["equip"]},
     {"id": "clear-cyclops", "reach": {"not": "in=cyclops:Cyclops Room"}, "strategy_after": ["defeat-troll"]},
-    {"id": "defeat-thief", "reach": "global:13=1", "strategy_after": ["clear-cyclops"]},
+    {"id": "defeat-thief", "reach": "out=thief", "strategy_after": ["clear-cyclops"]},
     {"id": "open-egg", "reach": "set=jewel-encrusted egg,11", "strategy_after": ["defeat-thief"]},
     {"id": "free-canary", "reach": "in=golden clockwork canary:cretin", "after": ["open-egg"]},
     {"id": "summon-bauble", "reach": "in=beautiful brass bauble:Forest Path", "after": ["free-canary"]},
