@@ -69,7 +69,7 @@ struct Deadline {
 impl Safety {
     pub(crate) fn due<'a>(
         &'a self,
-        timers: &[(usize, timer::Timer)],
+        timers: &[(Option<usize>, timer::Timer)],
         view: &goal::View,
     ) -> impl Iterator<Item = (Window, Option<&'a Leaf>)> {
         let mem = view.vm.memory();

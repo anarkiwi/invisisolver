@@ -32,7 +32,7 @@ fn term(site: &Value, i: usize) -> Option<Term> {
 }
 
 // A sibling traversal has the same owner as its child seed, including loop-carried values.
-fn owner(body: &[Value], test: &Value) -> Option<u64> {
+pub(super) fn owner(body: &[Value], test: &Value) -> Option<u64> {
     let mut pending = vec![test];
     let mut seen = BTreeSet::new();
     let mut parents = BTreeSet::new();

@@ -490,8 +490,8 @@ impl Code<'_> {
 
 fn decode<'a>(ir: &'a Value, vm: &Vm) -> Result<Code<'a>> {
     ensure!(
-        matches!(rows(&ir["schema"]), [major,minor] if *major==1 && minor.as_u64().is_some_and(|v| v>=2)),
-        "unsupported ZIL IR schema, expected 1.2 or later in major version 1"
+        matches!(rows(&ir["schema"]), [major,minor] if *major==1 && minor.as_u64().is_some_and(|v| v>=3)),
+        "unsupported ZIL IR schema, expected 1.3 or later in major version 1"
     );
     let story_sha256 = vm.game.program.story().sha256();
     ensure!(

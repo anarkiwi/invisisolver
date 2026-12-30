@@ -152,7 +152,7 @@ struct Node<'a> {
     path: Vec<usize>,
 }
 
-type Priority = (bool, usize, usize, bool, Reverse<usize>, usize);
+type Priority = (bool, bool, usize, usize, bool, Reverse<usize>, usize);
 type Signature<'a> = (
     usize,
     Vec<&'a str>,
@@ -162,7 +162,10 @@ type Signature<'a> = (
     BTreeMap<usize, Option<super::machine::Cursor>>,
 );
 type Projection<'a> = (Vec<u8>, Vec<bool>, Vec<&'a str>, Vec<(usize, usize)>);
-type Branch<'a> = (Node<'a>, std::collections::btree_set::IntoIter<usize>);
+type Branch<'a> = (
+    std::rc::Rc<Node<'a>>,
+    std::collections::btree_set::IntoIter<usize>,
+);
 
 // Exact snapshots deduplicate branches with equivalent obligations. The smaller
 // object and target projection affects priority only.
@@ -243,22 +246,34 @@ impl<'a> Frontier<'a> {
                     .collect(),
             );
             let fresh = self.visited.insert(world);
-            let priority = (
-                fresh || repeat,
-                h.times.len(),
-                h.achieved.len(),
-                repeat,
-                Reverse(n + distance + usize::from(!prep.is_empty())),
-                n,
-            );
-            self.pending.entry(priority).or_default().push_back((
-                Node {
-                    state,
-                    history: h,
-                    path,
-                },
-                commands.into_iter(),
-            ));
+            // Ordinary moves can advance the same queue while pursuing another goal.
+            let (advance, work): (BTreeSet<_>, BTreeSet<_>) = commands
+                .into_iter()
+                .partition(|&id| index.advances_turns(id));
+            let node = std::rc::Rc::new(Node {
+                state,
+                history: h,
+                path,
+            });
+            let only_clock = work.is_empty();
+            for (productive, candidates) in [(true, work), (only_clock, advance)] {
+                if candidates.is_empty() {
+                    continue;
+                }
+                let priority = (
+                    productive,
+                    fresh || repeat,
+                    node.history.times.len(),
+                    node.history.achieved.len(),
+                    repeat,
+                    Reverse(n + distance + usize::from(!prep.is_empty())),
+                    n,
+                );
+                self.pending
+                    .entry(priority)
+                    .or_default()
+                    .push_back((node.clone(), candidates.into_iter()));
+            }
         }
     }
 }

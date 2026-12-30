@@ -1,6 +1,15 @@
 {
-  "schema": [1, 2],
+  "schema": [1, 3],
   "version": 3,
+  "effect_paths": {
+    "contexts": [{"routine":600,"arguments":[],"sites":[{"pc":601}]}],
+    "queues": [{
+      "scanner":400,"base":{"variable":19},"limit":48,"stride":8,"start":407,"advance":460,
+      "enabled":{"read":420,"offset":2},"delay":{"read":427,"offset":4},"callback_offset":6,
+      "countdown":438,"invocations":[{"pc":456,"read":452,"guards":[{"pc":443,"when":false}]}],
+      "registrations":[{"packed":300,"context":0,"writes":[]}]
+    }]
+  },
   "globals": [
     {"slot":3,"variable":19,"initial":256},
     {"slot":4,"variable":20,"initial":0},
