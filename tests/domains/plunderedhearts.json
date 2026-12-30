@@ -53,7 +53,7 @@
     "gown": {"needs": ["change"]},
     "formal": {"reach": "set=#200,22", "needs": ["gown"], "binding": [142, ["#200"]]},
     "entry": {"reach": "set=butler,12", "needs": ["formal"], "at": "Foyer", "binding": [131, ["invitation", "butler"]]},
-    "dance": {"reach": "global:160=2", "needs": ["entry"], "at": "Ballroom", "mode": "wait"},
+    "dance": {"reach": {"all": ["set=Ballroom,19", "out=captain jamison"]}, "needs": ["entry"], "at": "Ballroom", "mode": "wait"},
     "treatise": {"reach": "set=book,13", "needs": ["dance"], "at": "Library", "binding": [106, ["book"]]},
     "hat": {"reach": "in=hat:#192", "needs": ["dance"]},
     "passage": {"reach": "set=portrait,16", "needs": ["treatise", "hat"], "binding": [113, ["globe"]]},

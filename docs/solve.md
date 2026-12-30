@@ -38,7 +38,7 @@ Navigation searches VM snapshots breadth first, with IR exits and a fallback for
 
 The checked-in domains cover Deadline, Mini-Zork I, Moonmist (yellow), Plundered Hearts, Suspect, Suspended, Wishbringer, The Witness and Zork I. Use the releases named by the oracles. Suspended here uses the catalog release, which differs from the short search fixture.
 
-After installing the [fixture dependencies](../README.md#verify), prepare private inputs and run the separate replay checks. The script accepts one or more seeds and defaults to seed 1. Each row gives the game, seed, inputs, probes, milestones attained and replay status.
+After installing the [fixture dependencies](../README.md#verify), prepare private inputs and run the separate replay checks. The script accepts one or more seeds and defaults to seeds 1 through 10. Each row gives the game, seed, inputs, probes, milestones attained and replay status.
 
 ```sh
 set -eu
@@ -54,5 +54,5 @@ for domain in tests/domains/*.json; do
     cp "$story" "target/stories/$name"
     target/release/examples/recover "$story" >"target/ir/$name.json"
 done
-tests/solve.sh target/stories target/ir target/wins 1
+tests/solve.sh target/stories target/ir target/wins
 ```

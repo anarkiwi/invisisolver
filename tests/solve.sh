@@ -6,7 +6,7 @@ stories=${1:?usage: tests/solve.sh STORIES IR OUTPUT [SEED ...]}
 ir=${2:?missing IR directory}
 out=${3:?missing results directory}
 shift 3
-if (( !$# )); then set -- 1; fi
+if (( !$# )); then set -- {1..10}; fi
 solver=${SOLVER:-target/release/invisisolver}
 mkdir -p "$out"
 domains=(tests/domains/*.json)
