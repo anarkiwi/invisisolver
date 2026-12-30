@@ -2,13 +2,13 @@
 
 A Rust solver for Z-machine stories of versions 3 to 5. [dezorkify](https://github.com/anarkiwi/dezorkify) is its interpreter.
 
-- [Experimental planning](docs/zil.md) selects commands from guarded rules and checks their effects in the VM.
+- [Experimental planning](docs/zil.md) derives candidate commands from dezorkify ZIL IR and checks their effects in the VM.
 - [Search](docs/search.md): bounded breadth-first search over literal commands, with a choice of state key.
 - [Goals](docs/goals.md): declared goals in a JSON file, judged by replaying commands from a fresh start.
 - [Scripts](docs/scripts.md): Rhai scripts that play each story of the [catalog](docs/infocom.md) up to V5 to its ending, on any seed.
 - [Stoneburner](docs/stoneburner.md): paired evaluation of search policies and solver builds.
 
-Scripted playback covers the catalog. Autonomous search is bounded and partial: it finds short routes within supplied commands or rules and does not win a full game.
+Scripted playback covers the catalog. Autonomous search is bounded and partial: it finds short routes using recovered or supplied commands and does not win a full game.
 
 ## Build
 

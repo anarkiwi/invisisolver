@@ -42,5 +42,5 @@ A state where the story has ended or waits for a single key is not searched furt
 
 - A turn may run one million instructions. More is an error.
 - A search keeps at most 50,000 states, or `--states=N`. More is an error. Memory grows with the pages that states do not share.
-- Literal search needs every command it uses on the command line. The separate planner takes its commands from rules.
+- Literal search needs every command it uses on the command line. The separate planner takes its commands from recovered ZIL IR or supplied rules.
 - The exact key tells apart states that differ only in a counter or a timer, so the number of states grows quickly with depth.

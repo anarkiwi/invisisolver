@@ -1,4 +1,5 @@
 //! Regress unsatisfied facts through grounded commands at each VM prompt.
+mod ir;
 use crate::{
     goal::{self, Leaf, Spec, Test, View},
     search::{Policy, Search, Work},
@@ -152,7 +153,8 @@ pub(crate) fn solve(
 ) -> Result<Vec<String>> {
     let spec = Spec::load(goal, story, Some(seed))?;
     let mut probe = goal::boot(story, seed)?;
-    let index = Index::compile(&probe, serde_json::from_str(model)?)?;
+    let model = ir::load(model, &mut probe, &spec)?;
+    let index = Index::compile(&probe, model)?;
     goal::search_phases(
         story,
         &spec,
