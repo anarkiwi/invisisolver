@@ -190,13 +190,21 @@ impl<'a> Coverage<'a> {
     }
 }
 
-fn mandatory(gate: &Gate) -> BTreeSet<&str> {
+fn mandatory<'a>(
+    gate: &'a Gate,
+    closure: &BTreeMap<&'a str, BTreeSet<&'a str>>,
+) -> BTreeSet<&'a str> {
     match gate {
-        Gate::Id(id) => BTreeSet::from([id.as_str()]),
-        Gate::All(parts) => parts.iter().flat_map(mandatory).collect(),
+        Gate::Id(id) => std::iter::once(id.as_str())
+            .chain(closure.get(id.as_str()).into_iter().flatten().copied())
+            .collect(),
+        Gate::All(parts) => parts
+            .iter()
+            .flat_map(|part| mandatory(part, closure))
+            .collect(),
         Gate::Any { any } => any
             .iter()
-            .map(mandatory)
+            .map(|part| mandatory(part, closure))
             .reduce(|mut a, b| {
                 a.retain(|id| b.contains(id));
                 a
@@ -209,10 +217,7 @@ pub(crate) fn compare(story: &[u8], oracle: &str, graph: &str) -> Result<Value> 
     let model: Model = serde_json::from_str(oracle)?;
     let graph: Graph = serde_json::from_str(graph)?;
     let game = Game::new(story)?;
-    ensure!(
-        model.version == 1 && graph.version == 1,
-        "unsupported oracle or graph version"
-    );
+    ensure!(graph.version == 1, "unsupported oracle or graph version");
     ensure!(
         model.story_sha256 == game.program.story().sha256()
             && graph.story_sha256 == model.story_sha256,
@@ -223,20 +228,36 @@ pub(crate) fn compare(story: &[u8], oracle: &str, graph: &str) -> Result<Value> 
     let mut expected = BTreeSet::new();
     let mut optional = BTreeSet::new();
     let mut ancestors = BTreeMap::<&str, BTreeSet<&str>>::new();
-    for i in model.order()? {
+    let order = model.order()?;
+    let mut closure = BTreeMap::new();
+    for &i in &order {
+        let m = &model.milestones[i];
+        if let Some(after) = &m.after {
+            closure.insert(m.id.as_str(), mandatory(after, &closure));
+        }
+    }
+    let required_ids = mandatory(&model.require, &closure);
+    let mut strategy = BTreeSet::new();
+    for i in order {
         let m = &model.milestones[i];
         let id = m.id.as_str();
+        strategy.extend(
+            m.strategy_after
+                .iter()
+                .flatten()
+                .map(|parent| (parent.as_str(), id)),
+        );
         let mut node = Coverage::default();
         node.collect(id, &m.reach, false, false, story, &vm)
             .with_context(|| format!("milestone {id}"))?;
         nodes.insert(id, node);
         let mut all = BTreeSet::new();
         if let Some(after) = &m.after {
-            let required = mandatory(after);
+            let required = mandatory(after, &BTreeMap::new());
             let mut direct = BTreeSet::new();
             after.references(&mut direct)?;
             for parent in direct {
-                if required.contains(parent) {
+                if required_ids.contains(id) && required.contains(parent) {
                     expected.insert((parent, id));
                 } else {
                     optional.insert((parent, id));
@@ -361,7 +382,7 @@ pub(crate) fn compare(story: &[u8], oracle: &str, graph: &str) -> Result<Value> 
     let missing: Vec<_> = expected.difference(&candidates).collect();
     let extra: Vec<_> = candidates
         .iter()
-        .filter(|(a, b)| !ancestors[b].contains(a))
+        .filter(|(a, b)| !ancestors[b].contains(a) && !strategy.contains(&(*a, *b)))
         .collect();
     let choices: Vec<_> = optional.intersection(&candidates).collect();
     let absent: Vec<_> = optional.difference(&candidates).collect();
@@ -373,6 +394,7 @@ pub(crate) fn compare(story: &[u8], oracle: &str, graph: &str) -> Result<Value> 
         "location_only":context.difference(&candidates).collect::<Vec<_>>(),
         "witnesses":evidence.iter().map(|(&(a,b),&i)|json!([a,b,i])).collect::<Vec<_>>(),
         "contributions":contributions,"nodes":nodes,"matched":matched,"missing":missing,"extra":extra,
+        "required_ids":required_ids,"strategy":{"observed":strategy.intersection(&candidates).collect::<Vec<_>>(),"declared":strategy},
         "alternatives":{"matched":choices,"missing":absent},
         "unmatched":{"requires":unmatched[0],"effects":unmatched[1]}
     }))
@@ -381,6 +403,32 @@ pub(crate) fn compare(story: &[u8], oracle: &str, graph: &str) -> Result<Value> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires fixtures"]
+    fn common_ancestors_survive_alternative_endings() -> Result<()> {
+        let story = std::fs::read("target/world.z3")?;
+        let game = Game::new(&story)?;
+        let digest = game.program.story().sha256();
+        let oracle = json!({"version":2,"story_sha256":digest,"win":"ended",
+            "require":{"any":["left","right"]},"milestones":[
+              {"id":"start","reach":"global:3=1"},
+              {"id":"choice","reach":"global:4=1","after":["start"]},
+              {"id":"left","reach":"global:5=1","after":["choice"]},
+              {"id":"right","reach":"global:6=1","after":["choice"],"strategy_after":["left"]}]});
+        let graph = json!({"version":1,"story_sha256":digest,"rules":[
+            {"requires":["global:5=1"],"effects":["global:6=1"]}]});
+        let row = compare(&story, &oracle.to_string(), &graph.to_string())?;
+        assert_eq!(row["required_ids"], json!(["choice", "start"]));
+        assert_eq!(row["missing"], json!([["start", "choice"]]));
+        assert_eq!(
+            row["alternatives"]["missing"],
+            json!([["choice", "left"], ["choice", "right"]])
+        );
+        assert_eq!(row["strategy"]["observed"], json!([["left", "right"]]));
+        assert_eq!(row["extra"], json!([]));
+        Ok(())
+    }
 
     #[test]
     fn signed_implication_is_directional() {

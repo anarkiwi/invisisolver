@@ -50,7 +50,7 @@ jq '.contributions[] | select(.to=="complete-case")' target/diff.json
 
 A direct candidate edge needs one rule with a prerequisite implied by a source milestone literal and an effect implying a destination literal. For example, an exact write of 1 supplies a nonzero guard. Direct containment can satisfy an ancestor test. A shared room from a compound source milestone is listed separately in `location_only` when it is the sole evidence.
 
-- `matched` and `missing` cover required direct prerequisite pairs. `alternatives` separates optional dependencies in disjunctions. `extra` lists candidate pairs outside the oracle's transitive order. Investigate these as possible alternative routes or modeling errors.
+- `matched` and `missing` cover required direct prerequisite pairs. `required_ids` includes prerequisites common to all ways of satisfying `require`. `alternatives` separates optional dependencies, including edges into optional branches. `strategy.declared` lists nonbinding preferences and `strategy.observed` lists those with candidate evidence. `extra` lists candidate pairs outside the oracle's transitive order and declared preferences. Investigate these as possible alternative routes or modeling errors.
 - `witnesses` identifies one supporting rule for each candidate pair. `nodes` separates matched, missing and unsupported literals. A milestone contributes to `nodes_with_effects` with even one matched literal. A conjunction may still have missing terms. `unmatched` lists graph atoms without a milestone match.
 - This is a structural comparison. It does not check first occurrence, strictness, budgets, safety, the final victory predicate or whether alternative branches can coexist. Use `--oracle` on the actual route for those checks.
 

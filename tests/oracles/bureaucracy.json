@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "story_sha256": "9acf66291e83f1b8b728dfcbd90484c60b57040380eac4d894857b7ea6ad5629",
   "win": {"all": ["pc=2b5ed", "global:145=21"]},
   "milestones": [

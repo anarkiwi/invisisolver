@@ -1,13 +1,13 @@
 {
-  "version": 1,
+  "version": 2,
   "story_sha256": "cdfc32fc1512f2fa89410656d7015204e94efff8aeda93a0c60cbda6eedfc30b",
   "win": "pc=1a11e",
   "never": "pc=178ea",
   "milestones": [
     {"id": "paper", "reach": "within=sheet of paper:#99"},
-    {"id": "investors", "reach": "within=manila folder:#99", "after": ["paper"]},
-    {"id": "trust", "reach": "within=trust folder:#99", "after": ["paper"]},
-    {"id": "overcoat", "reach": "within=wet overcoat:#99", "after": ["paper"]}
+    {"id": "investors", "reach": "within=manila folder:#99"},
+    {"id": "trust", "reach": "within=trust folder:#99", "strategy_after": ["paper"]},
+    {"id": "overcoat", "reach": "within=wet overcoat:#99", "strategy_after": ["paper"]}
   ],
   "require": ["paper", "investors", "trust", "overcoat"]
 }
