@@ -1,0 +1,12 @@
+{
+  "story_sha256": "37084966477dff679282de42974b2077156b1bd68fad92a65d4ea94d8eb64d79",
+  "rules": [
+    {"command":"west","requires":["room=Behind House","set=kitchen window,11"],"effects":["room=Kitchen"]},
+    {"command":"get leaflet","requires":["room=West of House","set=small mailbox,11"],"effects":["in=leaflet:cretin"]},
+    {"command":"open window","requires":["room=Behind House","clear=#243,11"],"effects":["set=#243,11"]},
+    {"command":"close mailbox","requires":["room=West of House","set=small mailbox,11"],"effects":["clear=small mailbox,11"]},
+    {"command":"east","requires":["room=North of House"],"effects":["room=Behind House"]},
+    {"command":"open mailbox","requires":["room=West of House","clear=small mailbox,11"],"effects":["set=small mailbox,11"]},
+    {"command":"north","requires":["room=West of House"],"effects":["room=North of House"]}
+  ]
+}

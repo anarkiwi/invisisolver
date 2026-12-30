@@ -57,7 +57,7 @@ struct File {
     goals: Vec<Entry>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Compare {
     Eq,
     Ne,
@@ -80,7 +80,7 @@ impl Compare {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Leaf {
     Parent(u16, u16),
     Flag(u16, u8, bool),
@@ -127,7 +127,7 @@ fn clock(mem: &[u8]) -> i16 {
 }
 
 impl Leaf {
-    fn holds(&self, view: &View) -> bool {
+    pub(crate) fn holds(&self, view: &View) -> bool {
         let mem = view.vm.memory();
         match self {
             Self::Parent(child, dest) => objects::parent(mem, *child) == *dest,
@@ -726,7 +726,22 @@ pub(crate) fn search(
 ) -> Result<Vec<String>> {
     let spec = Spec::load(goals, story, seed)?;
     let mut route = options.prefix.as_deref().map(lines).transpose()?;
-    let route = route.get_or_insert_default();
+    search_phases(
+        story,
+        &spec,
+        depth,
+        route.get_or_insert_default(),
+        |vm, state, _, goal, left| solve(&vm.game, spec.seed, goal, left, state, options),
+    )
+}
+
+pub(crate) fn search_phases(
+    story: &[u8],
+    spec: &Spec,
+    depth: usize,
+    route: &mut Vec<String>,
+    mut find: impl FnMut(&Vm, crate::State, &Test, &Goal, usize) -> Result<Vec<String>>,
+) -> Result<Vec<String>> {
     let given = route.len();
     let never = spec.nevers();
     let phases = spec.phases();
@@ -755,8 +770,7 @@ pub(crate) fn search(
         ensure!(left > 0, "no moves left for goal {}", phase.id);
         let objective = Objective::new(phase.test.clone(), phase.keep.clone(), never.clone());
         let goal = Goal::Test(Arc::new(objective));
-        let game = vm.game.clone();
-        let found = solve(&game, spec.seed, &goal, left, state.clone(), options)
+        let found = find(&vm, state.clone(), &phase.test, &goal, left)
             .with_context(|| format!("goal {} after {} commands", phase.id, route.len()))?;
         let neutral = Goal::Pc(usize::MAX);
         for (at, command) in found.iter().enumerate() {
