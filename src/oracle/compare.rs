@@ -46,7 +46,7 @@ struct Candidate {
     requires: Vec<String>,
 }
 
-fn complement(op: Compare) -> Compare {
+pub(super) fn complement(op: Compare) -> Compare {
     use Compare::*;
     match op {
         Eq => Ne,

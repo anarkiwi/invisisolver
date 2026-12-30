@@ -179,6 +179,155 @@ pub(super) fn rules(code: &Code, vm: &Vm, out: &mut Vec<Rule>) -> Result<()> {
     Ok(())
 }
 
+// Propagate removal of a routine argument backwards to the dispatcher's direct slot.
+fn removers(code: &Code) -> BTreeSet<(u64, u64)> {
+    use std::collections::{HashMap, VecDeque};
+    let mut callers = HashMap::<u64, Vec<_>>::new();
+    let mut pending = VecDeque::new();
+    for (&id, &body) in &code.bodies {
+        for site in body {
+            if site["op"] == "remove_obj"
+                && let [source] = rows(&site["origins"][0])
+                && let Some(var) = source["variable"].as_u64()
+            {
+                pending.push_back((id, var));
+            }
+            if let [target] = rows(&site["call"]["targets"])
+                && let Some(t) = target.as_u64()
+                && site["call"]["callback"] != true
+            {
+                callers.entry(t).or_default().push((id, site));
+            }
+        }
+    }
+    let mut visited = BTreeSet::new();
+    while let Some((id, var)) = pending.pop_front() {
+        if !visited.insert((id, var)) {
+            continue;
+        }
+        if !(1..=15).contains(&var) {
+            continue;
+        }
+        for &(caller, site) in callers.get(&id).into_iter().flatten() {
+            if let [source] = rows(&site["origins"][var as usize])
+                && let Some(v) = source["variable"].as_u64()
+            {
+                pending.push_back((caller, v));
+            }
+        }
+    }
+    visited
+}
+
+pub(super) fn removals(code: &Code, vm: &Vm, items: &BTreeSet<u16>, out: &mut Vec<Rule>) {
+    if items.is_empty() {
+        return;
+    }
+    let (Some(direct), Some(tool), Some(actor)) = (
+        role(code.dispatcher, "direct"),
+        role(code.dispatcher, "indirect"),
+        role(code.dispatcher, "actor"),
+    ) else {
+        return;
+    };
+    let who = goal::global(vm.memory(), (actor - 16) as u8) as u16;
+    if !(1..=vm.game.objects()).contains(&who) {
+        return;
+    }
+    let helpers = removers(code);
+    for row in rows(&code.ir["syntax"]["alternatives"])
+        .iter()
+        .filter(|r| r["arity"] == 2 || r["arity"] == 0)
+    {
+        let Some(body) = row["handler"]["address"]
+            .as_u64()
+            .and_then(|id| code.bodies.get(&id))
+        else {
+            continue;
+        };
+        for call in *body {
+            let [target] = rows(&call["call"]["targets"]) else {
+                continue;
+            };
+            let Some(id) = target.as_u64() else { continue };
+            if row["arity"] == 0 {
+                for (arg, value) in rows(&call["call"]["arguments"]).iter().enumerate() {
+                    if helpers.contains(&(id, 1 + arg as u64))
+                        && let Some(item) = literal(value).and_then(|v| u16::try_from(v).ok())
+                        && items.contains(&item)
+                    {
+                        for word in aliases(row) {
+                            out.push(Rule {
+                                command: word.to_owned(),
+                                requires: facts::requirements(code, body, call),
+                                effects: vec![format!("out=#{item}")],
+                            });
+                        }
+                    }
+                }
+                continue;
+            }
+            if !helpers.contains(&(id, direct)) {
+                continue;
+            }
+            let tests = guards(body, call);
+            if !tests.clone().any(|(g, w)| {
+                w && g["op"] == "jin"
+                    && g["operands"][0]["variable"] == tool
+                    && g["operands"][1]["variable"] == actor
+            }) {
+                continue;
+            }
+            let class = |var| {
+                tests.clone().find_map(|(g, w)| {
+                    if w && g["op"] == "test_attr" && g["operands"][0]["variable"] == var {
+                        literal(&g["operands"][1])
+                            .filter(|&n| n < 32)
+                            .map(|n| n as u8)
+                    } else {
+                        None
+                    }
+                })
+            };
+            let (Some(target_bit), Some(tool_bit)) = (class(direct), class(tool)) else {
+                continue;
+            };
+            for &item in items {
+                let mem = vm.memory();
+                if !objects::flag(mem, item, target_bit) {
+                    continue;
+                }
+                let Some(noun) = phrase(code.ir, item.into()) else {
+                    continue;
+                };
+                for id in 1..=vm.game.objects() {
+                    if item == id
+                        || !objects::flag(mem, id, tool_bit)
+                        || !accepts(body, call, tool, id.into())
+                    {
+                        continue;
+                    }
+                    let Some(name) = phrase(code.ir, id.into()) else {
+                        continue;
+                    };
+                    if let Some(command) = commands(row, &noun, Some(&name)).into_iter().next() {
+                        let mut requires = facts::requirements(code, body, call);
+                        requires.extend([
+                            format!("global:0={}", objects::parent(mem, item)),
+                            format!("in=#{id}:#{who}"),
+                        ]);
+                        out.push(Rule {
+                            command,
+                            requires,
+                            effects: vec![format!("out=#{item}")],
+                        });
+                    }
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

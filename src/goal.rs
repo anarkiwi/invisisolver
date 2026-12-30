@@ -599,6 +599,30 @@ impl Spec {
         phases
     }
 
+    pub(crate) fn grounding(seed: u32, facts: &BTreeSet<Leaf>, never: Option<Test>) -> Self {
+        let mut goals = vec![Declared {
+            id: "targets".into(),
+            required: true,
+            rule: Rule::Final(Test::All(
+                facts
+                    .iter()
+                    .cloned()
+                    .map(|l| Test::Leaf(l, String::new()))
+                    .collect(),
+            )),
+        }];
+        if let Some(test) = never {
+            goals.push(Declared {
+                id: "never".into(),
+                required: true,
+                rule: Rule::Never(test),
+            });
+        }
+        let mut spec = Self { seed, goals };
+        spec.forbid_death();
+        spec
+    }
+
     pub(crate) fn forbid_death(&mut self) {
         let mut id = "player-death".to_owned();
         while self.goals.iter().any(|g| g.id == id) {

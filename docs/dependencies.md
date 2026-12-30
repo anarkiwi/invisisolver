@@ -63,4 +63,4 @@ The experimental planner can follow V3 exit routines that return a literal desti
 "$solver" target/zork1.z3 --plan target/zork1.json goals=tests/goals/equipment.json 12 1 100
 ```
 
-These tests supply a target state only. They exercise distinct parts of the hand solution. Autonomous selection and sequencing of all the objectives needed to win remains open.
+These tests supply a target state only. They exercise distinct parts of the hand solution. Use [milestone search](zil.md#milestone-search) to test sequencing with the objectives supplied. A matching write can belong to a callback or helper with no known command. Inspect the rule’s `command` and `requires` before treating a match as executable.

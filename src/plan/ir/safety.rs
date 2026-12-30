@@ -54,6 +54,7 @@ fn condition(test: &Value, when: bool) -> Option<Leaf> {
 
 #[derive(Default)]
 pub(crate) struct Safety {
+    pub(crate) activations: Vec<(Leaf, Leaf)>,
     pub guards: HashMap<Leaf, Vec<Leaf>>,
     deadlines: HashMap<u16, BTreeSet<Deadline>>,
 }
@@ -250,7 +251,10 @@ fn writers(code: &Code, vm: &Vm, safe: &Leaf, output: &mut Vec<Rule>) {
 }
 
 pub(super) fn derive(code: &Code, vm: &Vm, spec: &Spec, output: &mut Vec<Rule>) -> Safety {
-    let mut result = Safety::default();
+    let mut result = Safety {
+        activations: portable(code, vm, output),
+        ..Safety::default()
+    };
     let mut pairs = alternatives(code, &sinks(code, vm, spec), &mut result);
     pairs.sort();
     pairs.dedup();
@@ -279,4 +283,106 @@ pub(super) fn derive(code: &Code, vm: &Vm, spec: &Spec, output: &mut Vec<Rule>) 
         }
     }
     result
+}
+
+// A move recomputes a room predicate. Its false branch gates a random hazard.
+// Look for a carried object's activation that refreshes the same predicate.
+fn room_checks(code: &Code) -> BTreeSet<(u64, u64)> {
+    let mut checks = BTreeSet::new();
+    for body in code.bodies.values() {
+        for random in body.iter().filter(|s| s["op"] == "random") {
+            for (test, when) in guards(body, random) {
+                if !when || test["op"] != "jz" {
+                    continue;
+                }
+                let [origin] = rows(&test["origins"][0]) else {
+                    continue;
+                };
+                let Some(pc) = origin["result"].as_u64() else {
+                    continue;
+                };
+                let Some(call) = body.iter().find(|s| s["pc"] == pc) else {
+                    continue;
+                };
+                if let [target] = rows(&call["call"]["targets"])
+                    && call["call"]["arguments"][0]["variable"] == 16
+                    && let Some(slot @ 16..=255) = call["store"].as_u64()
+                    && let Some(helper) = target.as_u64()
+                {
+                    checks.insert((helper, slot));
+                }
+            }
+        }
+    }
+    checks
+}
+
+fn portable(code: &Code, vm: &Vm, output: &mut Vec<Rule>) -> Vec<(Leaf, Leaf)> {
+    let mut options = BTreeSet::new();
+    let Some(direct) = super::role(code.dispatcher, "direct") else {
+        return vec![];
+    };
+    let Some(actor) = super::role(code.dispatcher, "actor") else {
+        return vec![];
+    };
+    let who = goal::global(vm.memory(), (actor - 16) as u8) as u16;
+    if !(1..=vm.game.objects()).contains(&who) {
+        return vec![];
+    }
+    for (helper, slot) in room_checks(code) {
+        let Some(body) = code.bodies.get(&helper) else {
+            continue;
+        };
+        let bits = body
+            .iter()
+            .filter(|s| s["op"] == "test_attr" && s["operands"][0]["variable"] == 1)
+            .filter_map(|s| literal(&s["operands"][1]))
+            .collect::<BTreeSet<_>>();
+        for row in code.unary() {
+            let Some(class @ 0..=31) = row["slots"][0]["find"].as_u64() else {
+                continue;
+            };
+            let Some(handler) = row["handler"]["address"]
+                .as_u64()
+                .and_then(|p| code.bodies.get(&p))
+            else {
+                continue;
+            };
+            for (i, site) in handler.iter().enumerate() {
+                if site["op"] != "set_attr" || site["operands"][0]["variable"] != direct {
+                    continue;
+                }
+                let Some(bit @ 0..=31) = literal(&site["operands"][1]) else {
+                    continue;
+                };
+                if !bits.contains(&bit)
+                    || !handler[i + 1..].iter().any(|s| {
+                        s["store"] == slot
+                            && s["call"]["arguments"][0]["variable"] == 16
+                            && matches!(rows(&s["call"]["targets"]),[t] if *t==helper)
+                    })
+                {
+                    continue;
+                }
+                for item in 1..=vm.game.objects() {
+                    if objects::flag(vm.memory(), item, class as u8) {
+                        options.insert((item, bit as u8));
+                    }
+                }
+            }
+        }
+    }
+    options
+        .into_iter()
+        .map(|(item, bit)| {
+            code.attribute(
+                item.into(),
+                bit.into(),
+                true,
+                &format!("in=#{item}:#{who}"),
+                output,
+            );
+            (Leaf::Parent(item, who), Leaf::Flag(item, bit, true))
+        })
+        .collect()
 }

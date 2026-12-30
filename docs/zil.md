@@ -39,7 +39,7 @@ For a goal such as `in=lunch:small mailbox`, the planner follows live parents to
 
 The [crew goal](../tests/goals/crew.json) describes one joint final state in Suspended. Waldo must have the crushed box in Central Chamber, Poet must have the cable, and Iris must be in Main Supply Room. The preferred search handles cargo before final positions and follows one route at a time. Each command runs on the VM before the next route calculation. The fallback can interleave candidates when sufficient command budget remains.
 
-Dijkstra uses direct and attribute-gated exits. Regression also considers a nonzero global gate or a literal return from an exit routine. For a guarded return it follows the recovered comparisons and attribute tests. Direct-object handlers can supply literal global writes, including ones requiring an indirect tool. See [dependency comparison](dependencies.md) for the graph format and planner checks. Scripted transport, capacity, general visibility, indirect exchanges between actors, and arbitrary room callbacks remain incomplete. A unary handler can reveal an item when a direct-object equality guards clearing a tested flag on it. Discovering a prerequisite involving several other objects still requires more reasoning. Standalone attribute writers use the opening location.
+Routing also considers global gates and guarded literal destinations returned by exit routines. For a recognized inventory limit on a passage, the planner can drop excess objects while retaining the cargo and required tool. For a guarded return it follows the recovered comparisons and attribute tests. Direct-object handlers can supply literal global writes, including ones requiring an indirect tool. See [dependency comparison](dependencies.md) for the graph format and planner checks. Scripted transport, capacity, general visibility, indirect exchanges between actors, and arbitrary room callbacks remain incomplete. A unary handler can reveal an item when a direct-object equality guards clearing a tested flag on it. Discovering a prerequisite involving several other objects still requires more reasoning. Standalone attribute writers use the opening location.
 
 ### Scheduled effects
 
@@ -155,3 +155,24 @@ The second way to connect Whiz matters for planning. V-HELP contains another wri
 [The first IR export](https://github.com/anarkiwi/dezorkify/pull/85) supplies identities, dispatch candidates, control flow and effects. Further work includes following longer call chains, identifying vocabulary through parser reads, resolving scope at each prompt and resolving more complex callback guards, cancellation and computed clock costs.
 
 Compare literal search builds on both [Stoneburner suites](stoneburner.md) with `--protect-work`. Test generation separately with no input commands. Check alternate writers, wrong actors, closed exits and different queue states. Measure candidate coverage and false predicted effects independently of replay success.
+
+## Milestone search
+
+Use the [oracle](oracle.md) as a temporary source of objectives. Supply the recovered model from the build above. The search reads no walkthrough or script. Keep generated commands and traces private.
+
+```sh
+umask 077
+solver=target/release/invisisolver
+"$solver" target/zork1.z3 --scaffold target/zork1.json tests/oracles/zork1.json 600 1 10000 >target/scaffold.json
+jq '{passed,executed,pruned,blocked,met:.verdict.met_at}' target/scaffold.json
+jq '{seed,inputs}' target/scaffold.json >target/run.json
+"$solver" target/zork1.z3 --oracle tests/oracles/zork1.json target/run.json
+```
+
+Depth limits the commands on one path. The budget counts commands across branches. Both invocations return status 1 for an incomplete route. Search reports the first route with the highest milestone count if it stops at the budget, depth limit or an empty frontier. The solver replays the selected inputs from a fresh VM. Only a passing verdict counts as success.
+
+At each prompt the planner works backwards from `require` through viable alternatives and unmet `after` gates. Independent goals can compete for the next action. `strategy_after` deviations appear in the verdict and leave branches open. Active obligations also supply targets. The solver asks the model for commands that can produce the target facts, including navigation and preparation. It saves alternative commands with the VM snapshot and the path’s oracle history. The queue favors new object configurations and retries of relevant random actions, then milestone progress and estimated access cost.
+
+The monitor checks the full predicates after every input. Search prunes observed deaths, forbidden states, failed obligations and impossible required gates. Command generation is incomplete. For example, it can aim for direct containment to satisfy a nested containment test. It cannot infer an action solely from an ending, text or instruction address. It expands line prompts only. A ready milestone means its ordering constraints permit it, even when its only known writer lacks a command.
+
+Set `INVISISOLVER_TRACE=1` to log attempted paths, story responses and milestone times to standard error. Redirect this stream to a private file.

@@ -1,0 +1,119 @@
+use super::solve;
+use crate::vm::Game;
+use anyhow::Result;
+use serde_json::{Value, json};
+use std::fs;
+
+fn case(name: &str, rules: Value, mut oracle: Value) -> Result<(Vec<u8>, String, Value)> {
+    let story = fs::read(format!("target/{name}.z3"))?;
+    let digest = Game::new(&story)?.program.story().sha256();
+    oracle["story_sha256"] = json!(digest);
+    oracle["version"] = json!(2);
+    let model = json!({"story_sha256":digest,"rules":rules});
+    Ok((story, model.to_string(), oracle))
+}
+
+#[test]
+#[ignore = "requires fixtures"]
+fn first_occurrences_follow_the_gate_with_a_shared_budget() -> Result<()> {
+    let (story, model, mut oracle) = case(
+        "timed",
+        json!([
+            {"command":"blue","requires":[],"effects":["global:4=1"]},
+            {"command":"wait","requires":["global:3=1","global:4=1"],"effects":["global:5=1","global:5=2"]},
+            {"command":"red","requires":[],"effects":["global:3=1"]}
+        ]),
+        json!({"milestones":[
+            {"id":"ticks","reach":"global:5=2","after":["second"]},
+            {"id":"second","reach":"global:4=1","after":["first"],"strict":true},
+            {"id":"first","reach":"global:3=1"}
+        ],"require":["ticks"],"win":"global:5=2"}),
+    )?;
+    let run =
+        |spec: &Value, depth, budget| solve(&story, &model, &spec.to_string(), depth, 1, budget);
+    let result = run(&oracle, 4, 32)?;
+    assert_eq!(result["passed"], true, "{result}");
+    assert_eq!(result["inputs"], json!(["red", "blue", "wait", "wait"]));
+    assert_eq!(
+        result["verdict"]["met_at"],
+        json!({"first":1,"second":2,"ticks":4})
+    );
+    assert_eq!(result["verdict"]["missed"], json!([]));
+    for (depth, budget) in [(3, 32), (4, 3)] {
+        let result = run(&oracle, depth, budget)?;
+        assert_eq!(result["passed"], false, "{result}");
+        assert!(result["executed"].as_u64().unwrap() <= budget as u64);
+        assert!(!result["blocked"].is_null());
+    }
+    oracle["milestones"][2]["after"] = json!(["ticks"]);
+    assert!(run(&oracle, 4, 32).is_err());
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires fixtures"]
+fn accepts_a_live_alternative_and_rejects_fatal_success() -> Result<()> {
+    let (story, model, mut oracle) = case(
+        "hazard",
+        json!([
+            {"command":"risk","requires":[],"effects":["global:3=1"]},
+            {"command":"safe","requires":[],"effects":["global:3=2"]}
+        ]),
+        json!({"milestones":[
+            {"id":"unsafe","reach":"global:3=1"},
+            {"id":"safe","reach":"global:3=2"}
+        ],"require":{"any":["unsafe","safe"]},"win":"global:3!=0","never":"death"}),
+    )?;
+    let run = |spec: &Value| solve(&story, &model, &spec.to_string(), 1, 1, 4);
+    let result = run(&oracle)?;
+    assert_eq!(result["inputs"], json!(["safe"]), "{result}");
+    assert_eq!(result["verdict"]["passed"], true);
+    assert_eq!(result["verdict"]["met_at"], json!({"safe":1}));
+    oracle["require"] = json!("unsafe");
+    let failed = run(&oracle)?;
+    assert_eq!(failed["passed"], false);
+    assert!(!failed["blocked"].is_null());
+    oracle["story_sha256"] = json!("0".repeat(64));
+    assert!(run(&oracle).is_err());
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires fixtures"]
+fn misleading_writer_does_not_count_as_a_verified_milestone() -> Result<()> {
+    let (story, model, oracle) = case(
+        "timed",
+        json!([{"command":"wait","requires":[],"effects":["global:5=1"]}]),
+        json!({"milestones":[{"id":"timer","reach":"global:5=1"}],
+            "require":["timer"],"win":"room=Signal Vault"}),
+    )?;
+    let result = solve(&story, &model, &oracle.to_string(), 2, 1, 4)?;
+    assert_eq!(result["passed"], false);
+    assert_eq!(result["verdict"]["win"], true);
+    assert_eq!(result["verdict"]["required"], false);
+    assert_eq!(result["verdict"]["met_at"], json!({}));
+    assert!(!result["blocked"].is_null());
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires fixtures"]
+fn a_pending_obligation_drives_the_next_command() -> Result<()> {
+    let (story, model, mut oracle) = case(
+        "timed",
+        json!([
+        {"command":"red","requires":[],"effects":["global:3=1"]},
+        {"command":"blue","requires":["global:3=1"],"effects":["global:4=1"]}]),
+        json!({"milestones":[{"id":"switch","reach":"global:3=1"}],
+            "require":"switch","win":"global:3=1",
+            "rules":[{"id":"respond","when":"global:3=1","ensure":"global:4=1","within":1}]}),
+    )?;
+    let result = solve(&story, &model, &oracle.to_string(), 2, 1, 10)?;
+    assert_eq!(result["passed"], true);
+    assert_eq!(result["inputs"], json!(["red", "blue"]));
+    oracle["rules"][0]["within"] = json!(0);
+    let result = solve(&story, &model, &oracle.to_string(), 2, 1, 10)?;
+    assert_eq!(result["passed"], false);
+    assert_eq!(result["pruned"], 1);
+    Ok(())
+}

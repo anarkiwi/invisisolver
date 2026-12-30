@@ -1,6 +1,6 @@
 # Hand solution oracles
 
-An oracle judges a candidate solution by replaying its inputs on the pinned story. It describes what a hand solution accomplishes and which accomplishments depend on others. The planner has no access to the oracle. Keep the seed fixed when comparing two routes.
+An oracle judges a candidate solution by replaying its inputs on the pinned story. It describes what a hand solution accomplishes and which accomplishments depend on others. The standalone `--plan` command works independently of the oracle. [Milestone search](zil.md#milestone-search) uses it to select goals. Keep the seed fixed when comparing two routes.
 
 ## Replay
 

@@ -125,7 +125,9 @@ pub(super) fn store(effect: &Value, dispatcher: &Value) -> Option<String> {
     Some(format!("global:{}={value}", variable - 16))
 }
 
-pub(super) fn rules(ir: &Value, dispatcher: &Value, output: &mut Vec<Rule>) {
+pub(super) fn rules(code: &super::Code, output: &mut Vec<Rule>) {
+    let ir = code.ir;
+    let dispatcher = code.dispatcher;
     let routines: HashMap<_, _> = rows(&ir["routines"])
         .iter()
         .filter_map(|r| Some((r["id"].as_u64()?, r)))
@@ -154,7 +156,11 @@ pub(super) fn rules(ir: &Value, dispatcher: &Value, output: &mut Vec<Rule>) {
                 for command in phrases(ir, row, &handler, dispatcher, pc) {
                     output.push(Rule {
                         command,
-                        requires: vec![],
+                        requires: super::facts::requirements(
+                            code,
+                            rows(&routine["instructions"]),
+                            ins,
+                        ),
                         effects: vec![effect.clone()],
                     });
                 }
@@ -201,7 +207,14 @@ mod tests {
         });
         let commands = |input: &Value, actor: Value| {
             let mut out = vec![];
-            rules(input, &json!({"actor":actor,"direct":[23]}), &mut out);
+            rules(
+                &super::super::Code {
+                    ir: input,
+                    dispatcher: &json!({"actor":actor,"direct":[23]}),
+                    bodies: HashMap::new(),
+                },
+                &mut out,
+            );
             out
         };
         let out = commands(&ir, json!([22]));
