@@ -2,6 +2,8 @@
 
 The experimental planner reads [dezorkify ZIL recovery data](https://github.com/anarkiwi/dezorkify/blob/b72655ac/docs/zil-ir.md). It links writes to candidate inputs, executes them in the original story and replays a solution from a fresh start. The player supplies a goal. The planner supplies the commands.
 
+For full games, [`--solve`](solve.md) combines recovered actions with a hand-authored domain and a victory oracle.
+
 ## Experimental planner
 
 [Build the solver and prepare the fixtures](../README.md#build). Separately install dezorkify with `zil --ir` and its [matching MLIR plugin](https://github.com/anarkiwi/dezorkify/blob/b72655ac/docs/zil.md#mlir-setup). The runtime dependency pinned by Cargo provides the VM. Regenerate older sidecars with the CLI and plugin at the pinned revision. The solver requires IR 1.4 or later in the 1.x series.

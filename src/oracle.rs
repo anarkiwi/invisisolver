@@ -4,6 +4,7 @@ mod compare;
 mod machine;
 mod predicate;
 pub(crate) mod scaffold;
+pub(crate) mod solve;
 pub(crate) use compare::compare;
 
 use crate::{

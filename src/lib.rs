@@ -20,6 +20,7 @@ const USAGE: &str = "usage: invisisolver STORY GOAL DEPTH [SEED [--world|--world
        invisisolver STORY --audit IR COMMANDS SEED [PROBES] [--watch=HEX,...]
        invisisolver STORY --scaffold MODEL ORACLE DEPTH SEED BUDGET
        invisisolver STORY --execute MODEL ORACLE DEPTH SEED BUDGET
+       invisisolver STORY --solve IR ORACLE DOMAIN DEPTH SEED BUDGET
        invisisolver STORY --causal MODEL ORACLE DEPTH SEED BUDGET
        invisisolver STORY --explain-run MODEL ORACLE RUN
        invisisolver STORY --plan MODEL GOAL DEPTH SEED BUDGET
@@ -160,6 +161,20 @@ pub fn cli() -> Result<()> {
                     &fs::read_to_string(run)?
                 )?
             );
+            Ok(())
+        }
+        [file, flag, ir, oracle, domain, depth, seed, budget] if flag == "--solve" => {
+            let report = oracle::solve::solve(
+                &fs::read(file)?,
+                &fs::read_to_string(ir)?,
+                &fs::read_to_string(oracle)?,
+                &fs::read_to_string(domain)?,
+                depth.parse()?,
+                seed.parse()?,
+                budget.parse()?,
+            )?;
+            println!("{report}");
+            ensure!(report["passed"] == true, "no verified plan");
             Ok(())
         }
         [file, flag, model, oracle, depth, seed, budget]

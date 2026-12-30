@@ -13,6 +13,7 @@ FROM dependencies AS source
 COPY tests/ tests/
 RUN tests/fixtures.sh
 COPY src/ src/
+COPY examples/ examples/
 
 FROM source AS rust-test
 RUN cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings

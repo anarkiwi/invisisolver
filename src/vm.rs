@@ -91,7 +91,7 @@ impl Observer for Watch<'_> {
 }
 
 /// What a story did until it stopped.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Turn {
     pub text: String,
     pub visited: BTreeSet<usize>,

@@ -10,6 +10,7 @@ invisisolver STORY --causal MODEL ORACLE DEPTH SEED BUDGET
 invisisolver STORY --explain-run MODEL ORACLE RUN
 invisisolver STORY --execute MODEL ORACLE DEPTH SEED BUDGET
 invisisolver STORY --scaffold MODEL ORACLE DEPTH SEED BUDGET
+invisisolver STORY --solve IR ORACLE DOMAIN DEPTH SEED BUDGET
 invisisolver STORY --oracle MODEL RUN
 invisisolver STORY --play SCRIPT [--seeds=A-B] [--trace] [--shuffle] [--order]
 invisisolver STORY --check GOALS COMMANDS
@@ -43,6 +44,10 @@ target/release/invisisolver target/zork1.z3 goals=tests/goals/mailbox.json 4 1 '
 ## Plan from rules
 
 `--plan MODEL GOAL DEPTH SEED BUDGET` runs the [experimental planner](zil.md#experimental-planner). Give a dezorkify ZIL IR sidecar or a handwritten JSON model, a state atom or `goals=FILE`, a route length limit, the seed and a total search command limit. A fresh replay checks the route.
+
+## Solve a full game
+
+`--solve IR ORACLE DOMAIN DEPTH SEED BUDGET` generates a route with the [experimental full-game planner](solve.md). Provide recovered IR, a victory oracle and a domain for the same release. Standard output includes the generated inputs, probe count and a fresh replay verdict. Failure to find a verified plan returns a nonzero exit code.
 
 ## Play a script
 
