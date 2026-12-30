@@ -1,0 +1,46 @@
+Global location;
+Global score;
+Global turns;
+Global queue;
+Global first;
+Global elapsed;
+Global beacon;
+Object Station "Station";
+Array events --> 24;
+Array line -> 80;
+Array tokens -> 34;
+
+[ Light;
+    beacon = 1;
+];
+
+[ Main command row handler;
+    location = Station;
+    score = 0; turns = 0;
+    queue = events;
+    first = 8;
+    events-->5 = 1;
+    events-->6 = 7;
+    events-->7 = Light;
+    line->0 = 79;
+    tokens->0 = 8;
+    while (true) {
+        @sread line tokens;
+        if (tokens->1 ~= 1) continue;
+        command = (tokens->2) * 256 + tokens->3;
+        switch (command) {
+            'rest': elapsed = 3;
+            'pause': elapsed = 1;
+            'press': beacon = 1;
+            default: continue;
+        }
+        for (row = queue + first : row < queue + 48 : row = row + 8) {
+            if (row-->1 == 0 || row-->2 == 0) continue;
+            row-->2 = row-->2 - elapsed;
+            if (row-->2 > 1) continue;
+            row-->2 = 0;
+            handler = row-->3;
+            handler();
+        }
+    }
+];

@@ -1,0 +1,77 @@
+{
+  "schema": [1, 0],
+  "version": 3,
+  "globals": [
+    {"slot":3,"variable":19,"initial":256},
+    {"slot":4,"variable":20,"initial":0},
+    {"slot":5,"variable":21,"initial":1}
+  ],
+  "objects": [{"id":3,"name":"beacon"}],
+  "dispatch": {"perform":380,"candidates":[{"routine":380,"action":[24],"direct":[25],"actor":[26]}]},
+  "syntax": {"alternatives":[
+    {"action":1,"arity":0,"slots":[],"aliases":[{"text":"pause"}],"handler":{"address":500}},
+    {"action":2,"arity":0,"slots":[],"aliases":[{"text":"rest"}],"handler":{"address":520}}
+  ]},
+  "routines": [
+    {"id":400,"entry":407,"instructions":[
+      {"pc":407,"next":411,"op":"add","operands":[{"variable":19},{"variable":20}],"store":1,"successors":[411],
+       "origins":[[{"variable":19}],[{"variable":20}]],"effects":[{"kind":"result","variable":1}]},
+      {"pc":411,"next":415,"op":"add","operands":[{"variable":19},{"small":48}],"store":2,"successors":[415],
+       "origins":[[{"variable":19}],[{"constant":48}]],"effects":[{"kind":"result","variable":2}]},
+      {"pc":415,"next":419,"op":"je","operands":[{"variable":1},{"variable":2}],"join":[411,464],
+       "branch":{"when":false,"to":420},"successors":[419,420],"origins":[[{"result":407},{"result":460}],[{"result":411}]]},
+      {"pc":419,"next":420,"op":"rtrue","operands":[],"successors":[],"guards":[{"pc":415,"when":true}],"returns":{"small":1}},
+      {"pc":420,"next":424,"op":"loadw","operands":[{"variable":1},{"small":1}],"store":0,"successors":[424],
+       "guards":[{"pc":415,"when":false}],"origins":[[{"result":407},{"result":460}],[{"constant":1}]],
+       "effects":[{"kind":"table","base":{"variable":1},"index":{"small":1},"width":2,"value":null},{"kind":"result","variable":0}]},
+      {"pc":424,"next":427,"op":"jz","operands":[{"variable":0}],"branch":{"when":true,"to":460},"successors":[427,460],
+       "guards":[{"pc":415,"when":false}],"origins":[[{"result":420}]]},
+      {"pc":427,"next":431,"op":"loadw","operands":[{"variable":1},{"small":2}],"store":3,"successors":[431],
+       "guards":[{"pc":415,"when":false},{"pc":424,"when":false}],"origins":[[{"result":407},{"result":460}],[{"constant":2}]],
+       "effects":[{"kind":"table","base":{"variable":1},"index":{"small":2},"width":2,"value":null},{"kind":"result","variable":3}]},
+      {"pc":431,"next":434,"op":"jz","operands":[{"variable":3}],"branch":{"when":true,"to":460},"successors":[434,460],
+       "guards":[{"pc":415,"when":false},{"pc":424,"when":false}],"origins":[[{"result":427}]]},
+      {"pc":434,"next":438,"op":"sub","operands":[{"variable":3},{"variable":21}],"store":3,"successors":[438],
+       "guards":[{"pc":415,"when":false},{"pc":424,"when":false},{"pc":431,"when":false}],
+       "origins":[[{"result":427}],[{"variable":21}]],"effects":[{"kind":"result","variable":3}]},
+      {"pc":438,"next":443,"op":"storew","operands":[{"variable":1},{"small":2},{"variable":3}],"successors":[443],
+       "guards":[{"pc":415,"when":false},{"pc":424,"when":false},{"pc":431,"when":false}],
+       "origins":[[{"result":407},{"result":460}],[{"constant":2}],[{"result":434}]],
+       "effects":[{"kind":"table","base":{"variable":1},"index":{"small":2},"width":2,"value":{"variable":3}}]},
+      {"pc":443,"next":447,"op":"jg","operands":[{"variable":3},{"small":1}],"branch":{"when":true,"to":460},"successors":[447,460],
+       "guards":[{"pc":415,"when":false},{"pc":424,"when":false},{"pc":431,"when":false}],"origins":[[{"result":434}],[{"constant":1}]]},
+      {"pc":447,"next":452,"op":"storew","operands":[{"variable":1},{"small":2},{"small":0}],"successors":[452],
+       "guards":[{"pc":415,"when":false},{"pc":424,"when":false},{"pc":431,"when":false},{"pc":443,"when":false}],
+       "origins":[[{"result":407},{"result":460}],[{"constant":2}],[{"constant":0}]],
+       "effects":[{"kind":"table","base":{"variable":1},"index":{"small":2},"width":2,"value":{"small":0}}]},
+      {"pc":452,"next":456,"op":"loadw","operands":[{"variable":1},{"small":3}],"store":0,"successors":[456],
+       "guards":[{"pc":415,"when":false},{"pc":424,"when":false},{"pc":431,"when":false},{"pc":443,"when":false}],
+       "origins":[[{"result":407},{"result":460}],[{"constant":3}]],
+       "effects":[{"kind":"table","base":{"variable":1},"index":{"small":3},"width":2,"value":null},{"kind":"result","variable":0}]},
+      {"pc":456,"next":460,"op":"call","operands":[{"variable":0}],"store":3,"successors":[460],
+       "guards":[{"pc":415,"when":false},{"pc":424,"when":false},{"pc":431,"when":false},{"pc":443,"when":false}],
+       "origins":[[{"result":452}]],"call":{"target":{"variable":0},"arguments":[],"targets":null,"callback":false},
+       "effects":[{"kind":"may_clobber"},{"kind":"result","variable":3}]},
+      {"pc":460,"next":464,"op":"add","operands":[{"variable":1},{"small":8}],"store":1,"successors":[464],
+       "join":[424,431,443,456],"guards":[{"pc":415,"when":false}],
+       "origins":[[{"result":407},{"result":460}],[{"constant":8}]],"effects":[{"kind":"result","variable":1}]},
+      {"pc":464,"next":467,"op":"jump","operands":[{"large":65486}],"successors":[415],
+       "guards":[{"pc":415,"when":false}],"origins":[[{"constant":65486}]]}
+    ]},
+    {"id":500,"entry":501,"instructions":[
+      {"pc":501,"next":504,"op":"store","operands":[{"small":21},{"small":1}],"successors":[504],
+       "origins":[[{"constant":21}],[{"constant":1}]],"effects":[{"kind":"variable","variable":{"small":21},"value":{"small":1}}]},
+      {"pc":504,"next":505,"op":"rtrue","operands":[],"successors":[],"returns":{"small":1}}
+    ]},
+    {"id":520,"entry":521,"instructions":[
+      {"pc":521,"next":524,"op":"store","operands":[{"small":21},{"small":3}],"successors":[524],
+       "origins":[[{"constant":21}],[{"constant":3}]],"effects":[{"kind":"variable","variable":{"small":21},"value":{"small":3}}]},
+      {"pc":524,"next":525,"op":"rtrue","operands":[],"successors":[],"returns":{"small":1}}
+    ]},
+    {"id":600,"entry":601,"instructions":[
+      {"pc":601,"next":604,"op":"set_attr","operands":[{"small":3},{"small":4}],"successors":[604],
+       "origins":[[{"constant":3}],[{"constant":4}]],"effects":[{"kind":"attribute","object":{"small":3},"attribute":{"small":4},"value":true}]},
+      {"pc":604,"next":605,"op":"rtrue","operands":[],"successors":[],"returns":{"small":1}}
+    ]}
+  ]
+}
