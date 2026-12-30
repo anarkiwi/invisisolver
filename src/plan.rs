@@ -88,6 +88,15 @@ fn persistent(leaf: &Leaf) -> Result<()> {
 impl Index {
     pub(crate) fn ground(text: &str, vm: &mut Vm, spec: &Spec, inventory: bool) -> Result<Self> {
         let model = ir::load(text, vm, spec, inventory)?;
+        Self::ground_model(model, vm, spec)
+    }
+
+    pub(crate) fn ground_ir(ir: &serde_json::Value, vm: &mut Vm, spec: &Spec) -> Result<Self> {
+        let model = ir::from_ir(ir, vm, spec, true)?;
+        Self::ground_model(model, vm, spec)
+    }
+
+    fn ground_model(model: Model, vm: &mut Vm, spec: &Spec) -> Result<Self> {
         let mut index = Self::compile(vm, model)?;
         let phases = spec.phases();
         let mut facts = vec![];
@@ -137,6 +146,31 @@ impl Index {
             .filter(|(held, on)| held.holds(&view) && !on.holds(&view))
             .flat_map(|(_, on)| self.candidates(vm, &[on], left, true, &mut false))
             .collect()
+    }
+
+    pub(crate) fn countdown(&self, vm: &Vm, callback: u16) -> Option<usize> {
+        self.timers
+            .iter()
+            .flat_map(|(_, t)| t.windows(vm.memory()))
+            .filter_map(|(id, n)| (id == callback).then_some(n))
+            .min()
+    }
+
+    pub(crate) fn refinements(
+        &self,
+        vm: &Vm,
+        roots: &[Leaf],
+        left: usize,
+        via: Option<&Leaf>,
+    ) -> Vec<usize> {
+        let mut ids = self.suggestions(vm, roots, left, via);
+        let facts = roots.iter().collect::<Vec<_>>();
+        for id in self.regress(vm, &facts, left, false, &mut false, via) {
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+        ids
     }
 
     pub(crate) fn suggestions(

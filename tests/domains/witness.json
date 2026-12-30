@@ -1,0 +1,33 @@
+{
+  "player": "#79",
+  "home": "office",
+  "equipment": [],
+  "questions": {"f012": "yes"},
+  "actions": {
+    "take": 75, "put": 9, "drop": 32, "open": 73, "close": 26, "open_bit": 8,
+    "light": 59, "douse": 36, "lit_bit": 14, "wait": 121, "observe": 62, "diversion": 45
+  },
+  "trips": {
+    "interview": {"goals": ["shot", "mechanism"], "stay": true},
+    "testimony": {"goals": ["motive"], "stay": true},
+    "weapon": {"goals": ["gun"], "stay": true},
+    "case": {"goals": ["arrest"], "finish": true}
+  },
+  "methods": {
+    "admitted": {"reach": "room=entry", "at": "front porch", "binding": [84, ["door bell"]]},
+    "audience": {"reach": "room=office", "needs": ["admitted"], "at": "living room", "mode": "wait"},
+    "seated": {"reach": "in=#79:wooden chair", "needs": ["audience"], "binding": [97, ["wooden chair"]]},
+    "shot": {"needs": ["seated"], "mode": "wait"},
+    "mobile": {"reach": "in=#79:office", "binding": [56, []]},
+    "mechanism": {"reach": "global:164=1", "needs": ["mobile"], "at": "office", "binding": [77, ["#105"]]},
+    "motive": {"follow": "#77", "binding": [14, ["#77", "suicide"]]},
+    "removal": {"reach": "in=hidden handgun:#68", "at": "#197", "mode": "wait"},
+    "detained": {"reach": "global:145=1", "needs": ["removal"], "follow": "#68", "binding": [43, ["#68"]]},
+    "key": {"reach": "in=clock key:#79", "needs": ["detained"], "binding": [91, ["#68"]]},
+    "unlocked": {"reach": "clear=grandfather clock,17", "needs": ["key"], "binding": [114, ["grandfather clock"]]},
+    "inspection": {"reach": "set=grandfather clock,8", "needs": ["unlocked"], "at": "office"},
+    "gun": {"needs": ["inspection"], "binding": [91, ["#68"]]},
+    "autopsy": {"reach": "global:13=0", "mode": "wait"},
+    "arrest": {"needs": ["autopsy"], "binding": [10, ["#68"]]}
+  }
+}

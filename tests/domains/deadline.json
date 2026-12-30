@@ -1,0 +1,42 @@
+{
+  "player": "#160",
+  "home": "Library",
+  "equipment": [],
+  "questions": {"6ba2": "no"},
+  "actions": {
+    "take": 91, "put": 19, "drop": 42, "open": 89, "close": 35, "open_bit": 28,
+    "light": 68, "douse": 48, "lit_bit": 23, "wait": 126, "observe": 71, "diversion": 57
+  },
+  "trips": {
+    "desk": {"goals": ["pad", "impression"], "stay": true},
+    "garden": {"goals": ["fragment", "analysis"], "stay": true, "after": ["desk"]},
+    "inheritance": {"goals": ["safe"], "stay": true, "after": ["garden"]},
+    "alibi": {"goals": ["ticket", "relationship"], "stay": true},
+    "case": {"goals": ["arrest"], "finish": true}
+  },
+  "methods": {
+    "impression": {"reach": "global:93=1", "needs": ["pad", "in=pencil:#160"], "binding": [98, ["note pad", "pencil"]]},
+    "complaint": {"reach": "global:113!=0", "at": "Garden Path", "mode": "wait"},
+    "guidance": {"reach": "global:99=1", "needs": ["complaint"], "follow": "#159", "intent": "mcnabb, show me the holes"},
+    "excavation": {"reach": "room=Among the Roses", "needs": ["guidance"], "binding": [53, ["#159"]]},
+    "fragment": {"needs": ["excavation"], "binding": [79, ["#100"]], "mode": "repeat", "advance": 105},
+    "analysis": {"reach": "global:40=1", "needs": ["fragment"], "binding": [16, ["fragment", "#93"]]},
+    "appointment": {"reach": "global:85=8", "needs": ["in=desk calendar:#160"], "binding": [120, ["desk calendar"]]},
+    "reading": {"reach": "global:65=1", "at": "Living Room", "mode": "wait"},
+    "disclosure": {"reach": "global:74=1", "needs": ["appointment", "reading"], "follow": "#153", "binding": [104, ["desk calendar", "#153"]]},
+    "balcony": {"reach": "set=#183,28", "at": "Library"},
+    "observation": {"reach": "in=#153:Hidden Closet", "needs": ["disclosure", "balcony"], "at": "Library Balcony", "mode": "wait"},
+    "access": {"reach": "global:73>=10", "needs": ["observation"], "mode": "wait", "intent": "wait 1 minute"},
+    "button": {"reach": "clear=black button,31", "needs": ["access"], "at": "Library", "binding": [47, ["set of bookshelves"]]},
+    "closet": {"reach": "room=Hidden Closet", "needs": ["button"], "binding": [93, ["black button"]]},
+    "contents": {"reach": "clear=stack of papers,31", "needs": ["closet"], "binding": [47, ["#143"]]},
+    "safe": {"needs": ["contents"]},
+    "report": {"reach": "in=lab report:#160", "mode": "wait"},
+    "poison": {"reach": "global:64=1", "needs": ["report"], "follow": "#155", "binding": [104, ["lab report", "#155"]]},
+    "accusation": {"reach": "global:34=1", "needs": ["poison"], "follow": "#155", "binding": [14, ["#155"]]},
+    "rendezvous": {"reach": "global:32=1", "needs": ["accusation"], "at": "Front Path", "mode": "wait"},
+    "ticket": {"needs": ["rendezvous"]},
+    "relationship": {"reach": "global:39=1", "needs": ["ticket"], "follow": "#155", "binding": [104, ["ticket stub", "#155"]]},
+    "arrest": {"needs": ["impression", "relationship"], "intent": "arrest baxter and dunbar"}
+  }
+}

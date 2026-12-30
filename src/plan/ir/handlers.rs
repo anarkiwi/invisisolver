@@ -20,7 +20,10 @@ pub(super) fn phrase(ir: &Value, id: u64) -> Option<String> {
             words.push(noun.as_str());
             return Some(words.join(" "));
         }
-        if rows(&ir["dictionary"]).iter().any(|w| w["text"] == word) {
+        if rows(&ir["dictionary"])
+            .iter()
+            .any(|w| w["text"] == word && w["data"][0].as_u64().is_none_or(|flags| flags & 32 != 0))
+        {
             words.push(word);
         }
     }
@@ -331,6 +334,17 @@ mod tests {
     use crate::begin;
     use serde_json::json;
     use std::{collections::HashMap, fs};
+
+    #[test]
+    fn only_parser_modifiers_qualify_the_object() {
+        let ir = json!({
+            "objects":[{"id":1,"name":"red air pump","properties":[{"data":[0,3]}]}],
+            "dictionary":[{"address":1,"text":"red","data":[34,1,0]},
+                {"address":2,"text":"air","data":[128,1,0]},
+                {"address":3,"text":"pump","data":[128,1,0]}]
+        });
+        assert_eq!(phrase(&ir, 1).as_deref(), Some("red pump"));
+    }
 
     #[test]
     #[ignore = "requires fixtures"]

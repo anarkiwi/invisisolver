@@ -26,7 +26,7 @@ pub(crate) enum Mode {
     Causal,
 }
 
-fn targets(test: &Predicate, neg: bool, out: &mut Vec<Leaf>) {
+pub(super) fn targets(test: &Predicate, neg: bool, out: &mut Vec<Leaf>) {
     match test {
         Predicate::All(items) | Predicate::Any(items) => {
             for t in items {

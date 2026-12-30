@@ -373,7 +373,10 @@ impl Timer {
     }
 
     /// Clock units until the first firing. Nonpositive delays fire on the next scan.
-    pub(super) fn windows<'a>(&self, mem: &'a [u8]) -> impl Iterator<Item = (u16, usize)> + 'a {
+    pub(in crate::plan) fn windows<'a>(
+        &self,
+        mem: &'a [u8],
+    ) -> impl Iterator<Item = (u16, usize)> + 'a {
         let threshold = self.threshold;
         self.live(mem).filter_map(move |(callback, delay)| {
             let ticks = delay.saturating_sub(threshold).max(0) as usize;

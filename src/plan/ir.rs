@@ -384,7 +384,11 @@ pub(super) fn load(text: &str, vm: &mut Vm, spec: &Spec, inventory: bool) -> Res
     if ir.get("schema").is_none() {
         return Ok(serde_json::from_value(ir)?);
     }
-    let code = decode(&ir, vm)?;
+    from_ir(&ir, vm, spec, inventory)
+}
+
+pub(super) fn from_ir(ir: &Value, vm: &mut Vm, spec: &Spec, inventory: bool) -> Result<Model> {
+    let code = decode(ir, vm)?;
     let dispatcher = code.dispatcher;
     ensure!(!dispatcher.is_null(), "missing unique dispatcher");
     let story_sha256 = vm.game.program.story().sha256();
