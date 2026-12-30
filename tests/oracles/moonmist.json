@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "story_sha256": "fef340b8dbbdf86a699285806f99b3ae00dd8d44f0394de31811256ead69d539",
+  "win": "pc=b313",
+  "never": "prompt=ee3b",
+  "milestones": [
+    {"id": "arrival", "reach": "within=your luggage:your bed"},
+    {"id": "clue", "reach": "within=first clue:#42", "after": ["arrival"]},
+    {"id": "dinner", "reach": "within=voice:stone", "after": ["clue"]},
+    {"id": "yellow", "reach": {"all": ["global:53=1", "within=Tamara's receipt:#42"]}, "after": ["dinner"]},
+    {"id": "red", "reach": {"all": ["global:53=2", "within=#42:first-floor corridor"]}, "after": ["dinner"]},
+    {"id": "blue", "reach": {"all": ["global:53=3", "within=Vivien's diary:#42"]}, "after": ["dinner"]},
+    {"id": "green", "reach": {"all": ["global:53=4", "within=lab notebook:#42"]}, "after": ["dinner"]}
+  ],
+  "require": {"any": ["yellow", "blue", "green", "red"]}
+}

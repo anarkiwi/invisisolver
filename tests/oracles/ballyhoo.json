@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "story_sha256": "05e6558febc163cb6e6ea6fb0d2af3a9238fe8cb1360a9245c3e81ff01da0b44",
+  "win": {"all": ["pc=16850", "global:1=200"]},
+  "never": {"all": ["prompt=b0d9", {"not": {"all": ["pc=16850", "global:1=200"]}}]},
+  "milestones": [
+    {"id": "ticket", "reach": "within=your ticket:#211"},
+    {"id": "disguise", "reach": "within=clown mask:#211"},
+    {"id": "unlock", "reach": "within=skeleton key:#211", "after": ["ticket"]},
+    {"id": "whip", "reach": "within=rawhide bullwhip:#211", "after": ["unlock", "disguise"]},
+    {"id": "radio", "reach": "within=transistor radio:#211", "after": ["ticket"]},
+    {"id": "ribbon", "reach": "within=ribbon:#211", "after": ["radio", "unlock"]},
+    {"id": "accounts", "reach": "within=spreadsheet:#211", "after": ["unlock", "disguise"]},
+    {"id": "ransom", "reach": "within=ransom note:#211"}
+  ],
+  "require": ["ticket", "disguise", "unlock", "whip", "radio", "ribbon", "accounts", "ransom"]
+}

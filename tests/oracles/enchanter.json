@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "story_sha256": "bc9b99be980a1aa67c1aef89d4e5878f1f03edab62fe43ae23b2f7e2c41b1dc8",
+  "win": "pc=d3cb",
+  "never": "global:156>0",
+  "milestones": [
+    {"id": "rezrov", "reach": "in=rezrov spell:spell book"},
+    {"id": "ozmoo", "reach": "in=ozmoo spell:spell book", "after": ["rezrov"]},
+    {"id": "melbor", "reach": "in=melbor spell:spell book", "after": ["ozmoo"]},
+    {"id": "zifmia", "reach": "in=zifmia spell:spell book", "after": ["melbor"]},
+    {"id": "gondar", "reach": "in=gondar spell:spell book", "after": ["melbor"]},
+    {"id": "vaxum", "reach": "in=vaxum spell:spell book", "after": ["rezrov"]},
+    {"id": "exex", "reach": "in=exex spell:spell book", "after": ["rezrov"]},
+    {"id": "scroll", "reach": "within=powerful scroll:#55", "after": ["zifmia", "vaxum"]}
+  ],
+  "require": ["rezrov", "ozmoo", "melbor", "zifmia", "gondar", "vaxum", "exex", "scroll"]
+}

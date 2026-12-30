@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "story_sha256": "39e3a8bda879e9296ac05c8bdcdae12a1a6fb447a1ef531838e82cfa2db210ac",
+  "win": "pc=acfb",
+  "never": "global:85>0",
+  "milestones": [
+    {"id": "princess", "reach": "within=delicate gold key:#4"},
+    {"id": "blue", "reach": "within=blue crystal sphere:#4"},
+    {"id": "red", "reach": "within=red crystal sphere:#4"},
+    {"id": "club", "reach": "within=wooden club:#4"},
+    {"id": "clear", "reach": "within=clear crystal sphere:#4", "after": ["princess"]},
+    {"id": "black", "reach": "within=black crystal sphere:#4", "after": ["blue", "red", "clear", "club"]},
+    {"id": "wand", "reach": "within=Wizard's magic wand:#4", "after": ["black"]},
+    {"id": "collar", "reach": "within=gigantic dog collar:#4", "after": ["wand"]}
+  ],
+  "require": ["princess", "blue", "red", "club", "clear", "black", "wand", "collar"]
+}

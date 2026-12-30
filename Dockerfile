@@ -34,6 +34,7 @@ COPY --from=binary /solver/target/zork1.z3 target/
 COPY pyproject.toml ./
 COPY tools/stories.py tools/test_scripts.py tools/
 COPY tests/scripts/ tests/scripts/
+COPY tests/oracles/ tests/oracles/
 RUN RAYON_NUM_THREADS=1 pytest -n auto --dist=worksteal --durations=5 -rs tools/test_scripts.py
 
 FROM study-dependencies AS test

@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "story_sha256": "df14b33428bff5057b6569427da5d9be3ccb92497b6d2d0ea7b1d3821739d629",
+  "win": "pc=152cd",
+  "milestones": [
+    {"id": "pad", "reach": "within=note pad:#160"},
+    {"id": "fragment", "reach": "within=fragment:#160"},
+    {"id": "safe", "reach": "within=stack of papers:#160"},
+    {"id": "ticket", "reach": "within=ticket stub:#160", "after": ["fragment", "safe"]},
+    {"id": "arrest", "reach": "pc=152cd", "after": ["ticket", "pad"]}
+  ],
+  "require": ["pad", "fragment", "safe", "ticket", "arrest"]
+}

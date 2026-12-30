@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "story_sha256": "0528b5117c26b59e258542bbb7cf10910d9b3b260db9dc59dcde2e9028fbf901",
+  "win": "pc=1c8f8",
+  "never": {"all": ["prompt=8d39", {"not": "pc=1c8f8"}]},
+  "milestones": [
+    {"id": "basket", "reach": "within=wicker basket:#200"},
+    {"id": "mouse", "reach": "within=mouse:#200"},
+    {"id": "stain", "reach": "within=can of black stain:#200"},
+    {"id": "angle", "reach": "within=eighty-two degree angle:#200", "after": ["basket"]},
+    {"id": "balm", "reach": "within=stick of lip balm:#200"},
+    {"id": "pin", "reach": "within=clothes pin:#200", "after": ["balm"]},
+    {"id": "blender", "reach": "within=common household blender:#200", "after": ["pin"]},
+    {"id": "headlight", "reach": "within=headlight:#200", "after": ["stain", "balm"]},
+    {"id": "cotton", "reach": "within=pair of cotton balls:#200", "after": ["headlight", "basket"]},
+    {"id": "directory", "reach": "within=Cleveland phone book:#200", "after": ["balm"]}
+  ],
+  "require": ["basket", "mouse", "stain", "angle", "balm", "pin", "blender", "headlight", "cotton", "directory"]
+}

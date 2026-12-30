@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "story_sha256": "fb6023561fd4a15aba5d921fc9213bacc2d99c513927a96aaa96e03ea86d9ca6",
+  "win": "pc=1327e",
+  "never": {"any": ["global:188>=5", {"all": ["prompt=c084", {"not": "pc=1327e"}]}]},
+  "milestones": [
+    {"id": "landing", "reach": "set=escape pod bulkhead,11"},
+    {"id": "key", "reach": "within=key:#236", "after": ["landing"]},
+    {"id": "ladder", "reach": "within=ladder:#236", "after": ["key"]},
+    {"id": "cards", "reach": "within=shuttle access card:#236", "after": ["ladder"]},
+    {"id": "repairs", "reach": "global:94=10", "after": ["cards"]},
+    {"id": "bedistor", "reach": "within=good ninety-ohm bedistor:#236", "after": ["landing"]},
+    {"id": "pliers", "reach": "within=pair of wide-nosed pliers:#236", "after": ["landing"]},
+    {"id": "shuttle", "reach": "global:199>=11", "after": ["repairs", "bedistor", "pliers"]},
+    {"id": "laser", "reach": "within=laser:#236", "after": ["shuttle"]}
+  ],
+  "require": ["landing", "key", "ladder", "cards", "repairs", "bedistor", "pliers", "shuttle", "laser"]
+}

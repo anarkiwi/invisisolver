@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "story_sha256": "7ab731bcba8dc5b3e28f825a45a6aa09097dcd79b4dd8077da7f155ce724faa1",
+  "win": {"all": ["prompt=9275", "global:1=15"]},
+  "never": "pc=bf95",
+  "milestones": [
+    {"id": "tutorial", "reach": {"all": ["pc=f426", "global:1=15"]}},
+    {"id": "zork", "reach": {"all": ["pc=184c5", "global:1=35"]}},
+    {"id": "trinity", "reach": {"all": ["pc=14091", "global:1=15"]}, "after": ["zork"]},
+    {"id": "phobos", "reach": {"all": ["pc=1c421", "global:1=15"]}}
+  ],
+  "require": ["tutorial", "zork", "trinity", "phobos"]
+}

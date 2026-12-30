@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "story_sha256": "39845a4c71ed6fd97be3fec337bc49545c8ac7ddd33547128a94bc53ae6c958f",
+  "win": "pc=15994",
+  "never": {"all": ["prompt=99b2", {"not": "pc=15994"}]},
+  "milestones": [
+    {"id": "green", "reach": "in=green punch card:computer"},
+    {"id": "violet", "reach": "in=violet punch card:computer"},
+    {"id": "yellow", "reach": "in=yellow punch card:computer"},
+    {"id": "orange", "reach": "in=orange punch card:computer"},
+    {"id": "red", "reach": "in=red punch card:computer"},
+    {"id": "indigo", "reach": "in=indigo punch card:computer"},
+    {"id": "blue", "reach": "in=blue punch card:computer"},
+    {"id": "toupee", "reach": "within=Uncle Buddy's toupee:#52", "after": ["green", "violet", "yellow", "orange", "red", "indigo", "blue"]},
+    {"id": "penguin", "reach": "within=stuffed penguin:#52"},
+    {"id": "meter", "reach": "within=parking meter:#52"}
+  ],
+  "require": ["green", "violet", "yellow", "orange", "red", "indigo", "blue", "toupee", "penguin", "meter"]
+}

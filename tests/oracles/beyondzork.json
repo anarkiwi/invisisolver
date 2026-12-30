@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "story_sha256": "ca553e4d2c1f1127928beb7a0af3af066fab4d2c42f2297fd35c96b51a7ad6da",
+  "win": "pc=3ce61",
+  "milestones": [
+    {"id": "goblet", "reach": "within=goblet:#197"},
+    {"id": "music", "reach": "within=hurdy-gurdy:#197"},
+    {"id": "rose", "reach": "within=rose:#197", "after": ["goblet", "music"]},
+    {"id": "luck", "reach": "within=four-leaf clover:#197", "after": ["goblet"]},
+    {"id": "jar", "reach": "within=crystal jar:#197"},
+    {"id": "sphere", "reach": "within=gray sphere:#197"},
+    {"id": "coconut", "reach": "within=coconut:#197", "after": ["jar", "sphere"]}
+  ],
+  "require": ["goblet", "music", "rose", "luck", "jar", "sphere", "coconut"]
+}

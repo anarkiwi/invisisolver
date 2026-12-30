@@ -145,6 +145,8 @@ Name objects and rooms by their text. Numbers change between releases. Use `#ID`
 
 ## Output
 
+The [solution oracle](oracle.md) replays the `input` field of each trace turn after the opening. It preserves lines, named keys and timeouts.
+
 Each seed prints one JSON row with `passed`, `commands` and `error`, which gives the script line and calls. `task` is the task that was running at the end. A failed row has the `last` turn, and `--trace` lists every turn. A turn gives the task, command, room, output, waiting input instruction (`prompt`), the objects that `moved` with their old and new parents, the changed `flags` as object, attribute and new value, the changed `globals` with their old and new values, and whether the game drew a `random` number. The process fails unless every seed passes. A turn also has the text of the upper window as `status`.
 
 Every seed follows the random generator of Frotz, as [dezorkify](https://github.com/anarkiwi/dezorkify) implements it. Seed 0 is the same as seed 1.

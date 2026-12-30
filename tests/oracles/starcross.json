@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "story_sha256": "50e595b07f563318a312b5dd05e7491e4d8bb5fe77786d0f09e909b7eaf846c3",
+  "win": "pc=104bd",
+  "never": "pc=61e3",
+  "milestones": [
+    {"id": "suit", "reach": "within=space suit:#239"},
+    {"id": "black", "reach": "within=black rod:#239"},
+    {"id": "red", "reach": "within=red rod:#239", "after": ["black"]},
+    {"id": "yellow", "reach": "within=yellow rod:#239", "after": ["black"]},
+    {"id": "blue", "reach": "within=blue rod:#239", "after": ["red", "yellow"]},
+    {"id": "silver", "reach": "within=silver rod:#239"},
+    {"id": "gold", "reach": "within=gold rod:#239", "after": ["red", "yellow"]},
+    {"id": "brown", "reach": "within=brown rod:#239", "after": ["blue"]},
+    {"id": "violet", "reach": "within=violet rod:#239", "after": ["blue"]},
+    {"id": "green", "reach": "within=green rod:#239", "after": ["blue"]},
+    {"id": "clear", "reach": "within=clear rod:#239", "after": ["green", "violet", "brown"]},
+    {"id": "white", "reach": "within=white rod:#239", "after": ["silver"]}
+  ],
+  "require": ["suit", "black", "red", "yellow", "blue", "silver", "gold", "brown", "violet", "green", "clear", "white"]
+}

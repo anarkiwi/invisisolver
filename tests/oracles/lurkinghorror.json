@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "story_sha256": "79f06726be1683509501ec0d31415baa9789b2ff2a4c9993659de2bc21e6bfd7",
+  "win": {"all": ["pc=18c59", "global:1=100"]},
+  "never": {"all": ["prompt=82af", {"not": {"all": ["pc=18c59", "global:1=100"]}}]},
+  "milestones": [
+    {"id": "stone", "reach": "within=smooth stone:#56"},
+    {"id": "key", "reach": "within=master key:#56"},
+    {"id": "light", "reach": "within=flashlight:#56"},
+    {"id": "gloves", "reach": "within=pair of electrician's gloves:#56"},
+    {"id": "axe", "reach": "within=fire axe:#56", "after": ["gloves"]},
+    {"id": "hand", "reach": "within=human hand:#56", "after": ["stone", "key", "axe"]},
+    {"id": "knife", "reach": "within=knife:#56", "after": ["light"]},
+    {"id": "cutter", "reach": "within=bolt cutter:#56", "after": ["hand", "knife"]}
+  ],
+  "require": ["stone", "key", "light", "gloves", "axe", "hand", "knife", "cutter"]
+}

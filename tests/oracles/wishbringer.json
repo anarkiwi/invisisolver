@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "story_sha256": "aced63a8dcaddc64119ce871ba0170fcdbfb07bf0fdb0eeec2b770f0b279fba1",
+  "win": {"all": ["pc=18133", "global:215=100"]},
+  "never": "global:76>0",
+  "milestones": [
+    {"id": "envelope", "reach": {"any": ["within=#43:#219", "within=#93:#219"]}},
+    {"id": "bone", "reach": "within=old bone:#219"},
+    {"id": "coin", "reach": "within=gold coin:#219", "after": ["envelope", "bone"]},
+    {"id": "stone", "reach": "within=small stone:#219", "after": ["coin"]},
+    {"id": "hat", "reach": "within=wizard's hat:#219", "after": ["stone"]},
+    {"id": "token", "reach": "within=brass token:#219", "after": ["stone"]},
+    {"id": "glasses", "reach": "within=pair of 3D glasses:#219", "after": ["stone"]},
+    {"id": "broom", "reach": "within=broom:#219", "after": ["token", "glasses", "hat"]},
+    {"id": "key", "reach": "within=steel key:#219", "after": ["broom"]}
+  ],
+  "require": ["envelope", "bone", "coin", "stone", "hat", "token", "glasses", "broom", "key"]
+}

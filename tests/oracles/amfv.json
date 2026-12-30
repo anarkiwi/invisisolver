@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "story_sha256": "81515840d2a3099f70fb78403dcba997f6d2d04e08cbe600be7e8603ff90582d",
+  "win": "pc=3603b",
+  "milestones": [
+    {"id": "simulate", "reach": "global:141=1"},
+    {"id": "2051", "reach": "global:190>10", "after": ["simulate"]},
+    {"id": "2061", "reach": "global:19>20", "after": ["simulate"]},
+    {"id": "2071", "reach": "global:82>40", "after": ["simulate"]},
+    {"id": "2081", "reach": "global:137>14", "after": ["simulate"]}
+  ],
+  "require": ["simulate", "2051", "2061", "2071", "2081"]
+}
