@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 
 fn fixture(ada: u16, coin: u16, hub: u16) -> Value {
     json!({
-        "schema":[1,3],"version":3,
+        "schema":[1,4],"version":3,
         "dictionary":[{"address":700,"text":"ada"},{"address":702,"text":"coin"}],
         "objects":[
             {"id":ada,"name":"Ada","parent":hub,"properties":[{"id":8,"data":[2,188]}],
@@ -129,6 +129,19 @@ fn regress_through_property_callback_and_child_loop() -> Result<()> {
             .iter()
             .any(|r| r.command == "inspect ada" && r.effects.contains(&writes))
     };
+    let mut cursor = ir.clone();
+    cursor["routines"][3]["guard_expressions"] =
+        json!([{"pc":418,"operands":[{"item":414},{"constant":coin}]}]);
+    cursor["routines"][3]["traversals"] =
+        json!([{"child":407,"sibling":414,"owner":{"constant":ada}}]);
+    cursor["routines"][3]["instructions"][3]["origins"][0] = json!([]);
+    assert!(
+        rules(&cursor)
+            .iter()
+            .any(|r| r.command == "inspect ada" && r.requires.contains(&member))
+    );
+    cursor["routines"][3]["traversals"][0]["sibling"] = json!(411);
+    assert!(!trigger(&cursor));
     let mut wrong_phase = ir.clone();
     wrong_phase["effect_paths"]["contexts"][2]["sites"][0]["guards"][0]["when"] = json!(false);
     assert!(!trigger(&wrong_phase));
@@ -193,7 +206,7 @@ fn shared_routines_do_not_join_commands_to_unrelated_sites() -> Result<()> {
     let mut vm = goal::boot(&story, 1)?;
     begin(&mut vm, &[])?;
     let mut ir = json!({
-        "schema":[1,3],"version":3,
+        "schema":[1,4],"version":3,
         "dispatch":{"candidates":[{"actor":[19],"action":[20],"direct":[21],"indirect":[22],
             "stages":[{"pc":90,"sources":[{"read":86,"phase":"preaction"}]}]}]},
         "syntax":{"alternatives":[
@@ -257,5 +270,90 @@ fn carried_arguments_keep_their_own_slot_constraints() -> Result<()> {
     ir["syntax"]["alternatives"][0]["slots"][0] = json!({"search_mask":0,"search_flags":[]});
     assert!(has_carried(&ir, true));
     assert!(!has_carried(&ir, false));
+    ir["syntax"]["alternatives"][0]["slots"][0] = json!({"search_mask":8,"search_flags":["TAKE"]});
+    assert!(has_carried(&ir, true));
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires fixtures"]
+fn branch_correlated_transfers_and_helper_removal() -> Result<()> {
+    let story = std::fs::read("target/world.z3")?;
+    let mut vm = goal::boot(&story, 1)?;
+    begin(&mut vm, &[])?;
+    let ada = objects::resolve("Ada", &vm)?;
+    let coin = objects::resolve("coin", &vm)?;
+    let hub = objects::resolve("Hub", &vm)?;
+    let mut ir = fixture(ada, coin, hub);
+    ir["routines"][3]["instructions"] = json!([
+        {"pc":403,"op":"je","operands":[{"variable":26},{"small":1}],"origins":[[{"variable":26}],[{"constant":1}]]},
+        {"pc":422,"op":"insert_obj","operands":[{"variable":0},{"variable":0}],
+         "origin_paths":[
+            {"join":422,"incoming":411,"guards":[{"pc":403,"when":true}]},
+            {"join":422,"incoming":414,"origins":[{"constant":coin},{"variable":16}],"guards":[{"pc":403,"when":false}]}]},
+        {"pc":425,"op":"remove_obj","operands":[{"variable":1}]}
+    ]);
+    ir["routines"][3]["guard_expressions"] = json!([
+        {"pc":422,"op":"insert_obj","alternatives":[
+            {"join":422,"incoming":414,"operands":[{"constant":coin},null]},
+            {"join":422,"incoming":411,"operands":[{"constant":ada},{"constant":hub}]}]}
+    ]);
+    ir["effect_paths"]["contexts"][3]["sites"] = json!([
+        {"pc":422,"operands":[null,null]},{"pc":425,"operands":[coin]}
+    ]);
+    let moved = rules(&ir, &vm, Leaf::Parent(coin, hub));
+    assert_eq!(moved.len(), 1);
+    let gifts = rules(&ir, &vm, Leaf::Parent(coin, ada));
+    assert!(gifts.iter().any(|r| r.command == "give coin to ada"));
+    assert!(!gifts.iter().any(|r| r.command == "inspect ada"));
+    assert!(moved[0].requires.contains(&format!("global:0={hub}")));
+    assert!(moved[0].requires.contains(&"global:10!=1".into()));
+    assert!(
+        rules(&ir, &vm, Leaf::Parent(ada, hub))[0]
+            .requires
+            .contains(&"global:10=1".into())
+    );
+    assert_eq!(
+        rules(&ir, &vm, Leaf::Parent(coin, 0))[0].command,
+        "inspect ada"
+    );
+    assert!(rules(&ir, &vm, Leaf::Parent(ada, 0)).is_empty());
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires fixtures"]
+fn counter_guard_regresses_to_each_preceding_value() -> Result<()> {
+    let story = std::fs::read("target/world.z3")?;
+    let mut vm = goal::boot(&story, 1)?;
+    begin(&mut vm, &[])?;
+    let ada = objects::resolve("Ada", &vm)?;
+    let coin = objects::resolve("coin", &vm)?;
+    let mut ir = fixture(ada, coin, objects::resolve("Hub", &vm)?);
+    let start = goal::global(vm.memory(), 10);
+    for delta in [1i16, -1] {
+        let target = start.wrapping_add(3 * delta);
+        ir["routines"][3]["instructions"] = json!([
+            {"pc":403,"op":"inc_chk","effects":[{"kind":"adjust","variable":{"small":26},"delta":delta}]},
+            {"pc":407,"op":"je","operands":[{"variable":26},{"large":target as u16}],"origins":[[{"result":403}],[{"constant":target as u16}]]},
+            {"pc":422,"op":"set_attr","operands":[{"small":coin},{"small":1}]}
+        ]);
+        ir["effect_paths"]["contexts"][3]["sites"] = json!([
+            {"pc":403,"operands":[26,3]},{"pc":422,"operands":[coin,1],"guards":[{"pc":407,"when":true}]}
+        ]);
+        let result = rules(&ir, &vm, Leaf::Flag(coin, 1, true));
+        assert_eq!(result.len(), 3);
+        for i in 0..3 {
+            let before = start.wrapping_add(i * delta);
+            let effect = if i == 2 {
+                format!("set=#{coin},1")
+            } else {
+                format!("global:10={}", before.wrapping_add(delta))
+            };
+            assert!(result.iter().any(|r| r.command == "inspect ada"
+                && r.effects.contains(&effect)
+                && r.requires.contains(&format!("global:10={before}"))));
+        }
+    }
     Ok(())
 }

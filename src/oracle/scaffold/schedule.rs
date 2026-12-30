@@ -98,6 +98,7 @@ impl Schedule {
         work: Vec<usize>,
         advance: Vec<usize>,
         prep: &[usize],
+        recovery: &BTreeSet<usize>,
     ) -> Vec<(bool, Vec<usize>)> {
         let mut groups = BTreeMap::<bool, Vec<usize>>::new();
         let only_clock = work.is_empty();
@@ -108,12 +109,13 @@ impl Schedule {
         });
         for (productive, ids) in [(true, work), (only_clock, advance)] {
             for id in ids {
-                let delayed = self
-                    .ranks
-                    .get(&id)
-                    .is_some_and(|r| r.deadline == usize::MAX && r.conflicts > 0);
+                let delayed = self.ranks.get(&id).is_some_and(|r| {
+                    r.deadline == usize::MAX
+                        && ((safe && r.conflicts > 0)
+                            || (!recovery.is_empty() && !recovery.contains(&id)))
+                });
                 groups
-                    .entry(productive && (!safe || !delayed || prep.contains(&id)))
+                    .entry(productive && (!delayed || prep.contains(&id)))
                     .or_default()
                     .push(id);
             }
@@ -345,4 +347,23 @@ impl<'a> Scheduler<'a> {
         }
         schedule
     }
+}
+
+#[test]
+fn recovering_an_achieved_target_defers_only_ordinary_work() {
+    let mut schedule = Schedule::default();
+    for id in 0..4 {
+        schedule.ranks.insert(
+            id,
+            Rank {
+                deadline: if id == 3 { 1 } else { usize::MAX },
+                damage: 0,
+                conflicts: 0,
+                shared: Reverse(1),
+                distance: 1,
+            },
+        );
+    }
+    let buckets = schedule.order(vec![0, 1, 2, 3], vec![], &[2], &BTreeSet::from([1]));
+    assert_eq!(buckets, vec![(false, vec![0]), (true, vec![3, 2, 1])]);
 }

@@ -55,7 +55,7 @@ fn inventory_uses_parent_test_and_replays() -> Result<()> {
         .find(|v| goal::global(vm.memory(), v - 16) as u16 == player)
         .unwrap();
     let mut ir = json!({
-        "schema":[1,3],"version":3,"story":{"sha256":vm.game.program.story().sha256()},
+        "schema":[1,4],"version":3,"story":{"sha256":vm.game.program.story().sha256()},
         "dispatch":{"perform":5,"candidates":[{"routine":5,"direct":[25],"actor":[actor]}]},
         "objects":[{"id":item,"properties":[{"data":[0,1]}]},{"id":holder,"properties":[{"data":[0,2]}]}],
         "dictionary":[{"address":1,"text":"leaflet"},{"address":2,"text":"mailbox"}],
@@ -83,7 +83,7 @@ fn inventory_uses_parent_test_and_replays() -> Result<()> {
             .to_string()
             .contains("another story")
     );
-    ir["schema"] = json!([1, 2]);
+    ir["schema"] = json!([1, 3]);
     assert!(solve(&ir).unwrap_err().to_string().contains("schema"));
     ir["schema"] = json!([2, 0]);
     assert!(solve(&ir).unwrap_err().to_string().contains("schema"));
@@ -98,7 +98,7 @@ fn invert_a_fatal_call_guard_before_attempting_the_action() -> Result<()> {
     let pilot = objects::resolve("pilot", &vm)?;
     let harness = objects::resolve("harness", &vm)?;
     let mut ir = json!({
-        "schema":[1,3],"version":3,"story":{"sha256":vm.game.program.story().sha256()},
+        "schema":[1,4],"version":3,"story":{"sha256":vm.game.program.story().sha256()},
         "dispatch":{"perform":6,"candidates":[{"routine":6,"action":[66],"direct":[67],
             "stages":[{"sources":[{"phase":"direct","property":5}]}]}]},
         "objects":[{"id":harness,"name":"harness","properties":[{"data":[0,2]}],
@@ -328,7 +328,7 @@ fn addressed_round_trip_uses_live_containment_and_door_state() -> Result<()> {
     let (hub, hall, vault, ada, hatch) =
         (id("Hub"), id("Hall"), id("Vault"), id("Ada"), id("hatch"));
     let mut ir = json!({
-        "schema":[1,3],"version":3,"story":{"sha256":vm.game.program.story().sha256()},
+        "schema":[1,4],"version":3,"story":{"sha256":vm.game.program.story().sha256()},
         "dispatch":{"perform":1,"candidates":[{"routine":1,"actor":[19],"direct":[20],"indirect":[21]}]},
         "dictionary":[],"objects":[],
         "exits":{"directions":[{"number":1,"words":["east"]},{"number":2,"words":["north"]},
@@ -476,7 +476,7 @@ fn exit_callback_regresses_through_nonzero_and_attribute_tests() -> Result<()> {
     let hall = objects::resolve("Hall", &vm)?;
     let hatch = objects::resolve("hatch", &vm)?;
     let coin = objects::resolve("coin", &vm)?;
-    let mut ir = json!({"schema":[1,3],"version":3,"story":{"sha256":vm.game.program.story().sha256()},
+    let mut ir = json!({"schema":[1,4],"version":3,"story":{"sha256":vm.game.program.story().sha256()},
         "dispatch":{"perform":1,"candidates":[{"routine":1,"action":[21]}]},
         "objects":[{"id":hall,"name":"Hall"}],"dictionary":[],
         "exits":{"directions":[{"number":3,"words":["east"]}],"exits":[

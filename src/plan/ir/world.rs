@@ -337,7 +337,7 @@ impl World {
             let prefix = if id == primary && status != id {
                 String::new()
             } else {
-                if !self.rooms.contains(&objects::parent(mem, id)) {
+                if self.location(mem, id).is_none() {
                     continue;
                 }
                 let Some(noun) = noun(code, id) else { continue };
@@ -621,11 +621,40 @@ impl World {
         Some(path)
     }
 
-    // Trace outward to the actor or a room, then open containers from outside in.
+    // An actor can occupy a seat inside a vehicle. Only room ancestors
+    // participate in the exit graph.
+    fn location(&self, mem: &[u8], actor: u16) -> Option<(u16, BTreeSet<u16>)> {
+        let mut holder = objects::parent(mem, actor);
+        let mut aboard = BTreeSet::new();
+        while !self.rooms.contains(&holder) {
+            if holder == 0
+                || holder == actor
+                || self.actors.contains_key(&holder)
+                || !aboard.insert(holder)
+            {
+                return None;
+            }
+            holder = objects::parent(mem, holder);
+        }
+        Some((holder, aboard))
+    }
+
+    // Only containers below the common ancestor need opening.
     fn access(&self, mem: &[u8], actor: u16, mut holder: u16, cargo: u16) -> Option<Vec<usize>> {
+        let location = self.location(mem, actor);
         let mut open = vec![];
         let mut seen = BTreeSet::new();
-        while holder != actor && !self.rooms.contains(&holder) {
+        let mut path = loop {
+            if holder == actor
+                || location
+                    .as_ref()
+                    .is_some_and(|(_, aboard)| aboard.contains(&holder))
+            {
+                break vec![];
+            }
+            if self.rooms.contains(&holder) {
+                break self.route(mem, actor, location?.0, holder, cargo)?;
+            }
             if holder == 0 || self.actors.contains_key(&holder) || !seen.insert(holder) {
                 return None;
             }
@@ -635,25 +664,18 @@ impl World {
                 open.push(*self.gates.get(&gate)?);
             }
             holder = objects::parent(mem, holder);
-        }
-        let mut path = if holder == actor {
-            vec![]
-        } else {
-            self.route(mem, actor, objects::parent(mem, actor), holder, cargo)?
         };
         path.extend(open.into_iter().rev());
         Some(path)
     }
 
     fn task(&self, mem: &[u8], who: u16, item: u16, dest: u16) -> Option<Vec<Vec<usize>>> {
-        if self.rooms.contains(&dest) && item == who {
-            return Some(vec![self.route(
-                mem,
-                who,
-                objects::parent(mem, who),
-                dest,
-                0,
-            )?]);
+        if self.rooms.contains(&dest) {
+            let (from, aboard) = self.location(mem, who)?;
+            if item != who && !(aboard.contains(&item) && objects::parent(mem, item) == from) {
+                return None;
+            }
+            return Some(vec![self.route(mem, who, from, dest, 0)?]);
         }
         let put = self.insert.get(&(item, dest));
         if dest != who && put.is_none() {
@@ -925,6 +947,96 @@ impl World {
 mod load_tests {
     use super::*;
     use serde_json::json;
+
+    fn place(mem: &mut [u8], id: u16, parent: u8) {
+        let table = usize::from(objects::word(mem, 10));
+        mem[table + 62 + 9 * usize::from(id - 1) + 4] = parent;
+    }
+
+    #[test]
+    fn nested_actor_replans_from_the_live_vehicle_room() -> Result<()> {
+        let mut mem = [0; 256];
+        mem[0] = 3;
+        mem[11] = 64;
+        mem[13] = 32;
+        mem[33] = 6;
+        for (child, parent) in [(1, 6), (2, 3), (3, 4), (4, 5), (8, 7)] {
+            place(&mut mem, child, parent);
+        }
+        let mut world = World::default();
+        world.actors.insert(1, Actor::default());
+        world.actors.insert(
+            2,
+            Actor {
+                prefix: "ada, ".into(),
+                ..Default::default()
+            },
+        );
+        world.edge(5, 6, "east", None, None);
+        world.edge(6, 7, "down", None, None);
+        let command = world.word("take buoy".into());
+        world.take.insert(
+            (2, 8),
+            vec![Pickup {
+                command,
+                tests: vec![],
+            }],
+        );
+        world.containers.insert(4, (4, 1, true));
+        let mut words = vec![];
+        world.compile(&mut |s| {
+            words.push(s);
+            Ok(words.len() - 1)
+        })?;
+        let path = |mem: &[u8], fact: Leaf, left| {
+            world
+                .routes(mem, &fact, left)
+                .into_iter()
+                .flatten()
+                .map(|id| words[id].as_str())
+                .collect::<Vec<_>>()
+        };
+        let take = Leaf::Parent(8, 2);
+        assert!(path(&mem, take.clone(), 2).is_empty());
+        assert_eq!(
+            path(&mem, take.clone(), 3),
+            ["ada, east", "ada, down", "ada, take buoy"]
+        );
+        assert_eq!(
+            path(&mem, Leaf::Parent(4, 7), 2),
+            ["ada, east", "ada, down"]
+        );
+        assert!(path(&mem, Leaf::Parent(3, 7), 2).is_empty());
+        place(&mut mem, 4, 6);
+        assert_eq!(path(&mem, take.clone(), 2), ["ada, down", "ada, take buoy"]);
+        place(&mut mem, 4, 7);
+        assert_eq!(path(&mem, take.clone(), 1), ["ada, take buoy"]);
+        place(&mut mem, 8, 4);
+        assert_eq!(path(&mem, take.clone(), 1), ["ada, take buoy"]);
+        place(&mut mem, 2, 6);
+        assert!(path(&mem, take, 2).is_empty());
+        place(&mut mem, 4, 5);
+        assert!(path(&mem, Leaf::Parent(4, 7), 2).is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn actor_location_rejects_cycles_other_actors_and_detached_holders() {
+        let mut mem = [0; 256];
+        mem[0] = 3;
+        mem[11] = 64;
+        let mut world = World::default();
+        world.actors.insert(1, Actor::default());
+        world.rooms.insert(5);
+        place(&mut mem, 1, 5);
+        place(&mut mem, 2, 3);
+        place(&mut mem, 3, 4);
+        for parent in [0, 1, 2, 3] {
+            place(&mut mem, 4, parent);
+            assert!(world.location(&mem, 2).is_none());
+            assert!(world.access(&mem, 2, 5, 0).is_none());
+        }
+    }
 
     #[test]
     fn sibling_limit_and_release_require_matching_origins() {

@@ -6,6 +6,8 @@ use super::*;
 pub(super) struct Frame<'a> {
     routine: u64,
     pub(super) body: &'a [Value],
+    pub(super) expressions: &'a [Value],
+    pub(super) traversals: &'a [Value],
     args: &'a [Value],
     defaults: &'a [Value],
 }
@@ -83,9 +85,9 @@ impl<'a> Index<'a> {
                 index.actions.entry(action).or_default().push(row);
             }
         }
-        let defaults: HashMap<_, _> = rows(&code.ir["routines"])
+        let routines: HashMap<_, _> = rows(&code.ir["routines"])
             .iter()
-            .filter_map(|r| Some((r["id"].as_u64()?, rows(&r["locals"]))))
+            .filter_map(|r| Some((r["id"].as_u64()?, r)))
             .collect();
         let contexts = rows(&paths["contexts"]);
         for (id, ctx) in contexts.iter().enumerate() {
@@ -104,7 +106,9 @@ impl<'a> Index<'a> {
                     routine,
                     body,
                     args: rows(&ctx["arguments"]),
-                    defaults: defaults[&routine],
+                    defaults: rows(&routines[&routine]["locals"]),
+                    expressions: rows(&routines[&routine]["guard_expressions"]),
+                    traversals: rows(&routines[&routine]["traversals"]),
                 },
             );
         }

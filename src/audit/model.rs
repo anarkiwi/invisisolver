@@ -67,8 +67,8 @@ impl Program {
         }
         let ir: Ir = serde_json::from_str(text)?;
         ensure!(
-            ir.schema[0] == 1 && ir.version == 3 && ir.story.sha256 == digest,
-            "expected schema 1 V3 IR matching this story"
+            ir.schema[0] == 1 && ir.schema[1] >= 4 && ir.version == 3 && ir.story.sha256 == digest,
+            "expected schema 1.4+ V3 IR matching this story"
         );
         let mut code = HashMap::new();
         let mut routines = HashMap::new();
