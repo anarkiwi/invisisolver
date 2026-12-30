@@ -62,6 +62,12 @@ pub(crate) struct Step {
     continuation: bool,
 }
 
+impl Step {
+    pub(crate) fn actor(&self) -> u16 {
+        self.request.actor
+    }
+}
+
 #[derive(Default, serde::Serialize)]
 struct Metrics {
     queries: usize,

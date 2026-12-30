@@ -57,6 +57,13 @@ fn vectors<'a>(
 
 pub(super) fn phrases(ir: &Value) -> Vec<String> {
     let mut out = BTreeSet::new();
+    visit(ir, |_, phrase| {
+        out.insert(phrase.to_owned());
+    });
+    out.into_iter().collect()
+}
+
+pub(super) fn visit(ir: &Value, mut emit: impl FnMut(Option<u16>, &str)) {
     let mut nouns = Words::new();
     let mut modifiers = Words::new();
     let mut codes = Words::new();
@@ -70,7 +77,7 @@ pub(super) fn phrases(ir: &Value) -> Vec<String> {
         }
         let addr = w["address"].as_u64().and_then(|n| u16::try_from(n).ok());
         if flags & 128 != 0 {
-            out.insert(text.to_owned());
+            emit(None, text);
             if let Some(addr) = addr {
                 nouns.entry(addr).or_default().push(text);
             }
@@ -95,15 +102,21 @@ pub(super) fn phrases(ir: &Value) -> Vec<String> {
         }
     }
     for (i, words) in names {
+        let id = objects[i]["id"]
+            .as_u64()
+            .and_then(|n| u16::try_from(n).ok())
+            .filter(|&n| n != 0);
+        for noun in &words {
+            emit(id, noun);
+        }
         for adj in adjectives.get(&i).into_iter().flatten() {
             for noun in &words {
                 if adj != noun {
-                    out.insert(format!("{adj} {noun}"));
+                    emit(id, &format!("{adj} {noun}"));
                 }
             }
         }
     }
-    out.into_iter().collect()
 }
 
 #[cfg(test)]

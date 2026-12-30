@@ -380,8 +380,7 @@ impl<'a> Code<'a> {
     }
 }
 
-pub(super) fn load(text: &str, vm: &mut Vm, spec: &Spec, inventory: bool) -> Result<Model> {
-    let ir: Value = serde_json::from_str(text)?;
+pub(super) fn load(ir: Value, vm: &mut Vm, spec: &Spec, inventory: bool) -> Result<Model> {
     if ir.get("schema").is_none() {
         return Ok(serde_json::from_value(ir)?);
     }

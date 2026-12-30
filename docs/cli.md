@@ -3,6 +3,7 @@
 ```text
 invisisolver STORY GOAL DEPTH [SEED [--world|--world-globals|--discovery|--guided] [--states=N] [--from=FILE] COMMAND ...]
 invisisolver STORY --parser [--ir=FILE] [--seed=N] [--from=FILE] [--aliases] [--pairs=none|profiles|active|all]
+invisisolver STORY --parser --bind=ACTOR:ACTION:DIRECT:INDIRECT [--ir=FILE] [--seed=N] [--from=FILE]
 invisisolver STORY --plan MODEL GOAL DEPTH SEED BUDGET
 invisisolver STORY --audit IR COMMANDS SEED [PROBES] [--watch=HEX,...]
 invisisolver STORY --derive IR
@@ -48,7 +49,7 @@ target/release/invisisolver target/zork1.z3 goals=tests/goals/mailbox.json 4 1 '
 
 ## Enumerate parser commands
 
-Use [parser search](parser.md) to enumerate inputs and their observed dispatch arguments at one story prompt. The command writes JSON to standard output and progress to standard error.
+Use [parser search](parser.md) to enumerate inputs and their observed dispatch arguments at one story prompt. Use [a binding request](parser.md#request-a-binding) to try spellings for one actor, action and pair of arguments. The command writes JSON to standard output and progress to standard error.
 
 ## Plan from rules
 

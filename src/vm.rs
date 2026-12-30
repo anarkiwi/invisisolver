@@ -1,4 +1,5 @@
 //! A story in play on a machine of dezorkify, with the names that goals and scripts use.
+use crate::objects;
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use dezorkify::{Config, Input, Machine, Observer, Program, Snapshot, Stop, Story};
 use std::{
@@ -97,6 +98,38 @@ pub(crate) struct Turn {
     pub visited: BTreeSet<usize>,
     pub random: bool,
     pub ended: bool,
+}
+
+/// Net changes over a whole turn, including autonomous events.
+#[derive(serde::Serialize)]
+pub(crate) struct Delta {
+    pub moves: BTreeMap<u16, u16>,
+    pub flags: Vec<(u16, (u8, bool))>,
+    pub globals: BTreeMap<u8, i16>,
+}
+impl Delta {
+    pub fn between(old: &[u8], mem: &[u8], objects: u16) -> Self {
+        let globals = (0..240)
+            .filter_map(|i| {
+                let n = crate::goal::global(mem, i);
+                (crate::goal::global(old, i) != n).then_some((i, n))
+            })
+            .collect();
+        let moves = (1..=objects)
+            .filter_map(|i| {
+                let n = objects::parent(mem, i);
+                (objects::parent(old, i) != n).then_some((i, n))
+            })
+            .collect();
+        let flags = (1..=objects)
+            .flat_map(|i| objects::flipped(old, mem, i).map(move |f| (i, f)))
+            .collect();
+        Self {
+            moves,
+            flags,
+            globals,
+        }
+    }
 }
 
 /// A machine with what it waits for.

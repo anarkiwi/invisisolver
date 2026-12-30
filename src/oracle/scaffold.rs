@@ -2,7 +2,7 @@
 use super::{Action, Gate, History, Model, Monitor, Predicate, Run, compare::complement, judge};
 use crate::{
     goal::{self, Leaf, Spec, Test, View},
-    plan::Index,
+    plan::{Crossings, Index, Step},
     vm::{State, Vm},
 };
 use anyhow::{Result, ensure};
@@ -133,7 +133,7 @@ impl Goals {
 
     fn ground(
         &self,
-        model: &str,
+        model: Value,
         vm: &Vm,
         monitor: &Monitor,
         seed: u32,
@@ -268,6 +268,8 @@ type Branch<'a> = (std::rc::Rc<Node<'a>>, std::vec::IntoIter<usize>);
 struct Search {
     #[serde(skip_serializing_if = "Option::is_none")]
     navigation: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    parser: Option<Value>,
     expanded: usize,
     duplicates: usize,
     generated: usize,
@@ -490,6 +492,18 @@ pub(crate) fn solve(
     }
     let goals = Goals::compile(&monitor, &history);
     let causal = matches!(mode, Mode::Causal | Mode::Destination);
+    let model: Value = serde_json::from_str(model)?;
+    let mut parser = if mode == Mode::Destination && model.get("schema").is_some() {
+        match crate::parser::Grounding::new(&model, &vm.game) {
+            Ok(p) => Some(p),
+            Err(e) => {
+                eprintln!("parser observations unavailable: {e}");
+                None
+            }
+        }
+    } else {
+        None
+    };
     let (mut index, facts) = goals.ground(model, &vm, &monitor, seed, causal)?;
     if mode == Mode::Destination {
         index.world.enable_navigation();
@@ -514,13 +528,33 @@ pub(crate) fn solve(
     let mut won = false;
     let mut limited = false;
     let start = Instant::now();
-    let mut next = Some((history, vec![], None));
+    let mut next = Some((history, Vec::<usize>::new(), None::<Step>));
     loop {
         if let Some((mut h, path, step)) = next.take() {
-            let (turn, reads) = if step.is_some() {
-                vm.observed(&monitor.watch, crate::plan::Crossings::default())?
-            } else {
-                (vm.run(&monitor.watch)?, Default::default())
+            let command = path.last().map(|&id| (id, index.commands[id].as_str()));
+            let (turn, reads) = match (command, parser.as_mut(), step.as_ref()) {
+                (Some(cmd), Some(p), Some(route)) => p.execute(
+                    &mut vm,
+                    &monitor.watch,
+                    Crossings::default(),
+                    cmd,
+                    Some(route.actor()),
+                    trace,
+                )?,
+                (Some(cmd), Some(p), None) => {
+                    let (turn, ()) = p.execute(&mut vm, &monitor.watch, (), cmd, None, trace)?;
+                    (turn, Default::default())
+                }
+                (input, _, route) => {
+                    if let Some((_, line)) = input {
+                        vm.line(line)?;
+                    }
+                    if route.is_some() {
+                        vm.observed(&monitor.watch, Crossings::default())?
+                    } else {
+                        (vm.run(&monitor.watch)?, Default::default())
+                    }
+                }
             };
             let view = View {
                 vm: &vm,
@@ -586,7 +620,6 @@ pub(crate) fn solve(
         let (node, commands) = bucket.get_mut().front_mut().unwrap();
         if let Some(id) = commands.next() {
             vm.restore(&node.state);
-            vm.line(&index.commands[id])?;
             executed += 1;
             let mut path = node.path.clone();
             path.push(id);
@@ -617,6 +650,7 @@ pub(crate) fn solve(
     let blocked=(!won).then(||json!({"reason":if executed>=budget{"budget"}else if limited{"depth"}else{"frontier"},"ready":verdict["ready"],"waiting":verdict["blocked"]}));
     let mut search = frontier.search;
     search.pending = search.generated - executed;
+    search.parser = parser.map(|p| p.report());
     search.navigation = index.world.navigation_report(audit::atom);
     Ok(json!({
         "passed":won, "seed":seed, "inputs":inputs, "executed":executed,

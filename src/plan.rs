@@ -86,8 +86,13 @@ fn persistent(leaf: &Leaf) -> Result<()> {
 }
 
 impl Index {
-    pub(crate) fn ground(text: &str, vm: &mut Vm, spec: &Spec, inventory: bool) -> Result<Self> {
-        let model = ir::load(text, vm, spec, inventory)?;
+    pub(crate) fn ground(
+        source: serde_json::Value,
+        vm: &mut Vm,
+        spec: &Spec,
+        inventory: bool,
+    ) -> Result<Self> {
+        let model = ir::load(source, vm, spec, inventory)?;
         Self::ground_model(model, vm, spec)
     }
 
@@ -503,7 +508,7 @@ pub(crate) fn solve(
     let mut spec = Spec::load(goal, story, Some(seed))?;
     spec.forbid_death();
     let mut probe = goal::boot(story, seed)?;
-    let index = Index::ground(model, &mut probe, &spec, false)?;
+    let index = Index::ground(serde_json::from_str(model)?, &mut probe, &spec, false)?;
     goal::search_phases(
         story,
         &spec,
