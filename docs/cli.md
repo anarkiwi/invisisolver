@@ -1,7 +1,7 @@
 # Command reference
 
 ```text
-invisisolver STORY GOAL DEPTH [SEED [--world|--world-globals] [--states=N] [--from=FILE] COMMAND ...]
+invisisolver STORY GOAL DEPTH [SEED [--world|--world-globals|--discovery] [--states=N] [--from=FILE] COMMAND ...]
 invisisolver STORY --parser [--ir=FILE] [--seed=N] [--from=FILE] [--aliases] [--pairs=none|profiles|active|all]
 invisisolver STORY --plan MODEL GOAL DEPTH SEED BUDGET
 invisisolver STORY --audit IR COMMANDS SEED [PROBES] [--watch=HEX,...]
@@ -30,6 +30,7 @@ invisisolver --evaluate SUITE POLICY
 | `DEPTH` | the most commands in a route |
 | `SEED` | the seed of the random numbers, 1 by default. Seed 0 is seed 1 |
 | `--world`, `--world-globals` | the [state key](search.md#state-keys). Without either the key is exact |
+| `--discovery` | [Experimental pruning](discovery.md) by observed dependencies and player deaths |
 | `--states=N` | the most states to keep, 50,000 by default |
 | `--from=FILE` | commands to type before the search starts, one a line |
 | `COMMAND ...` | the commands to search with. Quote those with spaces |
@@ -71,7 +72,7 @@ Use [parser search](parser.md) to enumerate inputs and their observed dispatch a
 
 ## Evaluate a policy
 
-`--evaluate SUITE POLICY` runs one policy, `exact`, `world` or `world-globals`, on every case of a suite and prints its measurements as JSON. [Stoneburner](stoneburner.md) compares two such runs.
+`--evaluate SUITE POLICY` runs one of `exact`, `world`, `world-globals` or `discovery` on every case of a suite and prints its measurements as JSON. [Stoneburner](stoneburner.md) compares two such runs.
 
 ## Environment
 

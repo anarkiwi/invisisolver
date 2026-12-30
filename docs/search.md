@@ -32,6 +32,10 @@ The search starts at the first prompt, or after the commands of `--from=FILE`.
 
 `exact` finds the shortest route within the commands, depth and state limit. The other keys merge states that may differ in what follows, so they can miss a route that `exact` finds. `world` leaves out globals, properties, arrays and timers. `world-globals` leaves out properties and arrays. Use `exact` as the control when comparing, with [Stoneburner](stoneburner.md).
 
+## Experimental pruning
+
+[`--discovery`](discovery.md) learns when to retry a command from VM reads and writes. It prunes idle actions and player deaths before deduplicating the remaining states with the exact key. It can miss routes.
+
 ## Execution
 
 Each Rayon worker owns a machine of [dezorkify](https://github.com/anarkiwi/dezorkify) and restores states into it. The pairs of state and command of a level run in batches across the workers, and results are read in the order of the pairs, so the route does not depend on the number of workers. Routes are rebuilt from parent links. Random numbers follow the seed, and a state holds the generator.

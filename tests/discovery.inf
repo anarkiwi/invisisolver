@@ -1,0 +1,45 @@
+Global location;
+Global score;
+Global turns;
+Attribute opened;
+Attribute worn;
+Object Depot "Depot";
+Object Player "player" Depot;
+Object Locker "locker" Depot;
+Object Mask "mask" Locker;
+Object Tower "Tower";
+Array line -> 80;
+Array tokens -> 34;
+
+[ Main command;
+    location = Depot;
+    score = 0;
+    turns = 0;
+    line->0 = 79;
+    tokens->0 = 8;
+    print "A bank of fumes separates the depot from the bell tower.^";
+    while (true) {
+        print "> ";
+        @sread line tokens;
+        if (tokens->1 ~= 1) continue;
+        command = (tokens->2) * 256 + tokens->3;
+        switch (command) {
+            'look': print "The fumes are thick.^";
+            'wait': print "Time passes.^";
+            'open': if (Locker in location) give Locker opened;
+            'take': if (Locker has opened && Mask in Locker) move Mask to Player;
+            'wear': if (Mask in Player) give Mask worn;
+            'cross':
+                if (Mask hasnt worn) print "^**** You have died ****^";
+                else if (location == Depot) {
+                    move Player to Tower;
+                    location = Tower;
+                }
+            'ring':
+                if (location == Tower) {
+                    print "VICTORY^";
+                    quit;
+                }
+        }
+    }
+];

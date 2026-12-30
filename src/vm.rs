@@ -212,12 +212,22 @@ impl Vm {
 
     /// Run until the story waits or ends.
     pub fn run(&mut self, watch: &BTreeSet<usize>) -> Result<Turn> {
-        let mut seen = Watch {
+        self.observed(watch, ()).map(|(turn, ())| turn)
+    }
+
+    pub fn observed<O: Observer>(
+        &mut self,
+        watch: &BTreeSet<usize>,
+        observer: O,
+    ) -> Result<(Turn, O)> {
+        let seen = Watch {
             watch,
             visited: BTreeSet::new(),
             random: false,
         };
-        self.stop = self.machine.run(&mut seen, INSTRUCTIONS);
+        let mut observers = (seen, observer);
+        self.stop = self.machine.run(&mut observers, INSTRUCTIONS);
+        let (seen, observer) = observers;
         let output = self.machine.take_output();
         self.status = output.upper.join("\n").into();
         let ended = match self.stop {
@@ -226,11 +236,14 @@ impl Vm {
             Stop::Fault(fault) => bail!("{fault}"),
             Stop::Budget | Stop::Observer => bail!("instruction budget exceeded"),
         };
-        Ok(Turn {
-            text: output.text,
-            visited: seen.visited,
-            random: seen.random,
-            ended,
-        })
+        Ok((
+            Turn {
+                text: output.text,
+                visited: seen.visited,
+                random: seen.random,
+                ended,
+            },
+            observer,
+        ))
     }
 }
