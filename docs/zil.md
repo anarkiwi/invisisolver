@@ -1,10 +1,10 @@
 # Planning from recovered ZIL
 
-The experimental planner reads [dezorkify ZIL recovery data](https://github.com/anarkiwi/dezorkify/blob/36fbd5e/docs/zil-ir.md). It links writes to candidate inputs, executes them in the original story and replays a solution from a fresh start. The player supplies a goal. The planner supplies the commands.
+The experimental planner reads [dezorkify ZIL recovery data](https://github.com/anarkiwi/dezorkify/blob/8360c614/docs/zil-ir.md). It links writes to candidate inputs, executes them in the original story and replays a solution from a fresh start. The player supplies a goal. The planner supplies the commands.
 
 ## Experimental planner
 
-[Build the solver and prepare the fixtures](../README.md#build). Separately install dezorkify with `zil --ir` and its [matching MLIR plugin](https://github.com/anarkiwi/dezorkify/blob/36fbd5e/docs/zil.md#mlir-setup). The runtime dependency pinned by Cargo provides the VM. Only offline recovery requires the newer CLI and plugin.
+[Build the solver and prepare the fixtures](../README.md#build). Separately install dezorkify with `zil --ir` and its [matching MLIR plugin](https://github.com/anarkiwi/dezorkify/blob/8360c614/docs/zil.md#mlir-setup). The runtime dependency pinned by Cargo provides the VM. Regenerate older sidecars with the CLI and plugin at the pinned revision. The solver requires IR 1.2 or later in the 1.x series.
 
 ```sh
 umask 077
@@ -31,13 +31,13 @@ Recovery is partial. It needs a selected dispatcher. It can miss other vocabular
 
 ### Following writes back to commands
 
-For V3, both `--plan` and `--scaffold` build a reverse call index for the requested facts. The planner starts at literal flag, property and global writes, attribute writes through routine arguments, and moves to a known parent. It follows callers until it reaches a syntax handler or a direct or indirect object handler. It substitutes arguments from operand origins and carries branch conditions across calls. A property read feeding an indirect call can bind the receiver through its recovered routine field. Repeated visits with identical bindings and requirements share one result.
+For V3, `--plan`, `--scaffold` and `--execute` index the recovered `effect_paths` contexts for the requested facts. Each root must match the dispatcher stage, operand read and action or property receiver. Calls retain their context arguments, defaults and site guards. Within a routine, regression excludes sites reachable only through forbidden observations. Missing context data disables this inference. The planner starts at literal flag, property and global writes, attribute writes through routine arguments, and moves to a known parent. It follows callers until it reaches a syntax handler or a direct or indirect object handler. It substitutes arguments from operand origins and carries branch conditions across calls. A property read feeding an indirect call can bind the receiver through its recovered routine field. Repeated visits with identical bindings and requirements share one result.
 
 A comparison against a child or sibling in an inventory traversal can imply a prerequisite at routine entry. In Zork I the egg must be among the thief’s possessions for the release routine to open it. Regression asks how to put it there, then follows the recipient’s handler back to a two-object action. An applicable transfer takes precedence over ordinary insertion. The [fixture tests](../src/plan/ir/slice/tests.rs) exercise the same inference with different objects and a callback phase guard.
 
 Set `INVISISOLVER_TRACE=1` to inspect the candidate rules. Each `slice` line on standard error gives a command, its prerequisites and the effect being pursued. Keep this output private with the IR.
 
-The rules are hypotheses. Computed predicates, argument defaults, changes to globals between calls, competing object handlers and scheduled execution can affect the outcome. The planner skips ambiguous receiver origins and does not schedule a callback merely because it found a matching routine. Fresh replay determines which milestones the commands actually reached.
+The rules are hypotheses. Computed predicates, redispatch, changes to globals between calls, competing object handlers and scheduled execution can affect the outcome. The planner skips ambiguous receiver origins and does not schedule a callback merely because it found a matching routine. Fresh replay determines which milestones the commands actually reached.
 
 ### Actors, routes and containers
 
@@ -180,6 +180,8 @@ jq '{passed,executed,pruned,blocked,met:.verdict.met_at}' target/scaffold.json
 jq '{seed,inputs}' target/scaffold.json >target/run.json
 "$solver" target/zork1.z3 --oracle tests/oracles/zork1.json target/run.json
 ```
+
+Replace `--scaffold` with `--execute` to pursue [intermediate targets](oracle.md#execution-within-a-milestone) and prefer progress through them among routes with equal milestone counts. Both modes enforce machine deadlines and invariants. Inspect `.verdict.execution` for the transitions on the selected path.
 
 Depth limits the commands on one path. The budget counts commands across branches. Both invocations return status 1 for an incomplete route. Search reports the first route with the highest milestone count if it stops at the budget, depth limit or an empty frontier. The solver replays the selected inputs from a fresh VM. Only a passing verdict counts as success.
 

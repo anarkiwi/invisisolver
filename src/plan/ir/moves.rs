@@ -10,39 +10,75 @@ enum Source {
     Room,
 }
 
-fn sources(body: &[Value], site: &Value, i: usize) -> BTreeSet<Source> {
-    if let Some(id) = literal(&site["operands"][i]) {
-        return BTreeSet::from([Source::Object(id)]);
-    }
-    rows(&site["origins"][i])
+#[derive(Clone, Copy)]
+struct Arm<'a> {
+    site: &'a Value,
+    edge: Option<&'a Value>,
+}
+
+fn arms(site: &Value) -> impl Iterator<Item = Arm<'_>> {
+    let paths = rows(&site["origin_paths"]);
+    paths
         .iter()
-        .filter_map(|origin| {
-            if let Some(id) = origin["constant"].as_u64() {
-                return Some(Source::Object(id));
-            }
-            let var = origin["variable"].as_u64()?;
-            if let Some(value) = guards(body, site).find_map(|(test, when)| {
-                (when
-                    && test["op"] == "je"
-                    && rows(&test["operands"]).len() == 2
-                    && matches!(rows(&test["origins"][0]), [v] if v["variable"]==var))
-                .then(|| literal(&test["operands"][1]))
-                .flatten()
-            }) {
-                return Some(Source::Object(value));
-            }
-            match var {
-                arg @ 1..=15 => Some(Source::Argument(arg as usize)),
-                16 => Some(Source::Room),
-                _ => None,
-            }
-        })
-        .collect()
+        .map(Some)
+        .chain(paths.is_empty().then_some(None))
+        .map(|edge| Arm { site, edge })
+}
+
+impl Arm<'_> {
+    fn requires(&self, code: &Code, body: &[Value]) -> Vec<String> {
+        let mut facts = facts::requirements(code, body, self.site);
+        if let Some(edge) = self.edge {
+            facts.extend(facts::requirements(code, body, edge));
+        }
+        facts
+    }
+
+    fn sources(&self, body: &[Value], i: usize) -> BTreeSet<Source> {
+        let site = self.site;
+        if self.edge.is_some_and(|edge| edge["origins"][i].is_null()) {
+            return BTreeSet::new();
+        }
+        if let Some(id) = literal(&site["operands"][i]) {
+            return BTreeSet::from([Source::Object(id)]);
+        }
+        let origins = self.edge.map_or_else(
+            || rows(&site["origins"][i]),
+            |edge| std::slice::from_ref(&edge["origins"][i]),
+        );
+        origins
+            .iter()
+            .filter_map(|origin| {
+                if let Some(id) = origin["constant"].as_u64() {
+                    return Some(Source::Object(id));
+                }
+                let var = origin["variable"].as_u64()?;
+                if let Some(value) = guards(body, site)
+                    .chain(self.edge.into_iter().flat_map(|e| guards(body, e)))
+                    .find_map(|(test, when)| {
+                        (when
+                            && test["op"] == "je"
+                            && rows(&test["operands"]).len() == 2
+                            && matches!(rows(&test["origins"][0]), [v] if v["variable"]==var))
+                        .then(|| literal(&test["operands"][1]))
+                        .flatten()
+                    })
+                {
+                    return Some(Source::Object(value));
+                }
+                match var {
+                    arg @ 1..=15 => Some(Source::Argument(arg as usize)),
+                    16 => Some(Source::Room),
+                    _ => None,
+                }
+            })
+            .collect()
+    }
 }
 
 #[derive(Default)]
 struct Context<'a> {
-    callers: Vec<(u64, &'a Value)>,
+    callers: Vec<(u64, Arm<'a>)>,
     rooms: BTreeSet<u64>,
 }
 
@@ -58,7 +94,11 @@ impl<'a> Index<'a> {
                     && let Some(target) = target.as_u64()
                     && site["call"]["callback"] != true
                 {
-                    index.entry(target).or_default().callers.push((id, site));
+                    index
+                        .entry(target)
+                        .or_default()
+                        .callers
+                        .extend(arms(site).map(|a| (id, a)));
                 }
             }
         }
@@ -92,19 +132,29 @@ impl<'a> Index<'a> {
     }
 
     pub(super) fn derive(&self, code: &Code, routine: u64, site: &Value, out: &mut Vec<Value>) {
+        if !matches!(site["op"].as_str(), Some("remove_obj" | "insert_obj")) {
+            return;
+        }
+        for arm in arms(site) {
+            self.derive_arm(code, routine, arm, out);
+        }
+    }
+
+    fn derive_arm(&self, code: &Code, routine: u64, arm: Arm, out: &mut Vec<Value>) {
+        let site = arm.site;
         let parents = match site["op"].as_str() {
             Some("remove_obj") => BTreeSet::from([Source::Object(0)]),
-            Some("insert_obj") => sources(code.bodies[&routine], site, 1),
+            Some("insert_obj") => arm.sources(code.bodies[&routine], 1),
             _ => return,
         };
         let mut stack = vec![];
-        let objects = sources(code.bodies[&routine], site, 0);
+        let objects = arm.sources(code.bodies[&routine], 0);
         if objects.len() > 1 && parents.len() > 1 {
             return;
         }
         for item in objects {
             for &parent in &parents {
-                stack.push((routine, item, parent, Vec::<(u64, &Value)>::new(), None));
+                stack.push((routine, item, parent, Vec::<(u64, Arm)>::new(), None));
             }
         }
         let mut seen = BTreeSet::new();
@@ -120,14 +170,14 @@ impl<'a> Index<'a> {
                 {
                     continue;
                 }
-                let mut requires = facts::requirements(code, code.bodies[&routine], site);
+                let mut requires = arm.requires(code, code.bodies[&routine]);
                 if let Some(room) = scope {
                     requires.push(format!("global:0={room}"));
                 }
                 let mut calls = vec![];
                 for (caller, call) in path.iter().rev() {
-                    requires.extend(facts::requirements(code, code.bodies[caller], call));
-                    calls.push(json!([caller, call["pc"]]));
+                    requires.extend(call.requires(code, code.bodies[caller]));
+                    calls.push(json!([caller, call.site["pc"]]));
                 }
                 requires.sort();
                 requires.dedup();
@@ -147,12 +197,12 @@ impl<'a> Index<'a> {
                 }
                 continue;
             }
-            for &(caller, call) in &ctx.callers {
-                if item == parent || !seen.insert((id, item, parent, caller, call["pc"].as_u64())) {
+            for (i, &(caller, call)) in ctx.callers.iter().enumerate() {
+                if item == parent || !seen.insert((id, item, parent, i)) {
                     continue;
                 }
                 let bind = |v| match v {
-                    Argument(i) => sources(code.bodies[&caller], call, i),
+                    Argument(i) => call.sources(code.bodies[&caller], i),
                     _ => BTreeSet::from([v]),
                 };
                 let items = bind(item);
@@ -215,17 +265,56 @@ mod tests {
         let body = json!([{"pc":1,"op":"je","operands":[{"variable":16},{"small":7}],"origins":[[{"variable":16}]]}]);
         let mut site = json!({"guards":[{"pc":1,"when":true}],"origins":[[{"variable":16}]]});
         assert_eq!(
-            sources(rows(&body), &site, 0),
+            arms(&site).next().unwrap().sources(rows(&body), 0),
             BTreeSet::from([Source::Object(7)])
         );
         site["guards"][0]["when"] = json!(false);
         assert_eq!(
-            sources(rows(&body), &site, 0),
+            arms(&site).next().unwrap().sources(rows(&body), 0),
             BTreeSet::from([Source::Room])
         );
         site["guards"][0]["when"] = json!(true);
         site["origins"][0] = json!([{"result":2}]);
-        assert!(sources(rows(&body), &site, 0).is_empty());
+        assert!(
+            arms(&site)
+                .next()
+                .unwrap()
+                .sources(rows(&body), 0)
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn correlated_transfers_keep_edge_guards_and_unknowns() {
+        let ir = json!({"objects":[{"id":4},{"id":5},{"id":6}],"routines":[
+            {"id":1,"instructions":[
+                {"pc":1,"op":"jz","operands":[{"variable":19}]},
+                {"pc":2,"call":{"targets":[2]},"origins":[[],[{"constant":4},{"constant":6}],[{"constant":4},{"constant":5}]],
+                    "origin_paths":[
+                        {"guards":[{"pc":1,"when":true}],"origins":[null,{"constant":4},{"constant":5}]},
+                        {"guards":[{"pc":1,"when":false}],"origins":[null,{"constant":6},{"constant":4}]},
+                        {"origins":[null,null,{"constant":6}]}]}]},
+            {"id":2,"instructions":[{"op":"insert_obj","pc":7,"origins":[[{"variable":1}],[{"variable":2}]]}]}
+        ]});
+        let code = Code {
+            ir: &ir,
+            dispatcher: &Value::Null,
+            bodies: HashMap::from([
+                (1, rows(&ir["routines"][0]["instructions"])),
+                (2, rows(&ir["routines"][1]["instructions"])),
+            ]),
+        };
+        let mut out = vec![];
+        Index::new(&code).derive(&code, 2, &code.bodies[&2][0], &mut out);
+        assert_eq!(out.len(), 2);
+        assert!(
+            out.iter()
+                .any(|r| r["effects"][0] == "in=#4:#5" && r["requires"] == json!(["global:3=0"]))
+        );
+        assert!(
+            out.iter()
+                .any(|r| r["effects"][0] == "in=#6:#4" && r["requires"] == json!(["global:3!=0"]))
+        );
     }
 
     #[test]

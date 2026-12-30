@@ -68,8 +68,11 @@ impl Gate {
     }
 }
 
+type Target<'a> = (&'a [Leaf], Option<&'a Leaf>);
+
 struct Goals {
     steps: Vec<Vec<Leaf>>,
+    targets: BTreeMap<(usize, usize), Vec<Leaf>>,
     win: Vec<Leaf>,
     responses: Vec<Vec<Leaf>>,
 }
@@ -81,13 +84,24 @@ impl Goals {
             out
         };
         Self {
+            targets: m
+                .machines
+                .iter()
+                .flat_map(|(&i, machine)| {
+                    machine
+                        .states
+                        .iter()
+                        .enumerate()
+                        .filter_map(move |(j, s)| s.target.as_ref().map(|p| ((i, j), atoms(p))))
+                })
+                .collect(),
             steps: m.tests.iter().map(atoms).collect(),
             win: atoms(&m.win),
             responses: h.rules.iter().map(|r| atoms(&r.ensure)).collect(),
         }
     }
 
-    fn ready<'a>(&'a self, m: &Monitor, h: &History) -> Option<Vec<&'a [Leaf]>> {
+    fn ready<'a>(&'a self, m: &'a Monitor, h: &History) -> Option<Vec<Target<'a>>> {
         let mut live = BTreeSet::new();
         let mut result = vec![];
         for &i in &m.order {
@@ -104,13 +118,13 @@ impl Goals {
         }
         for (i, r) in h.rules.iter().enumerate() {
             if r.start.is_some() {
-                result.push(self.responses[i].as_slice())
+                result.push((self.responses[i].as_slice(), None))
             }
         }
         let mut needed = BTreeSet::new();
         m.model.require.needed(h, &live, &mut needed);
         if needed.is_empty() {
-            result.push(&self.win)
+            result.push((&self.win, None))
         }
         for &i in m.order.iter().rev() {
             let step = &m.model.milestones[i];
@@ -121,8 +135,11 @@ impl Goals {
                 && !g.met(&h.times, usize::MAX)
             {
                 g.needed(h, &live, &mut needed);
+            } else if let Some(Some(c)) = h.cursors.get(&i) {
+                let target = self.targets.get(&(i, c.state)).unwrap_or(&self.steps[i]);
+                result.push((target, m.machines[&i].states[c.state].via.as_ref()));
             } else {
-                result.push(&self.steps[i]);
+                result.push((&self.steps[i], None));
             }
         }
         Some(result)
@@ -135,15 +152,16 @@ struct Node<'a> {
     path: Vec<usize>,
 }
 
-type Priority = (bool, usize, bool, Reverse<usize>, usize);
+type Priority = (bool, usize, usize, bool, Reverse<usize>, usize);
 type Signature<'a> = (
     usize,
     Vec<&'a str>,
     Vec<&'a str>,
     Vec<bool>,
     Vec<Option<usize>>,
+    BTreeMap<usize, Option<super::machine::Cursor>>,
 );
-type Projection<'a> = (Vec<u8>, Vec<bool>, Vec<&'a str>);
+type Projection<'a> = (Vec<u8>, Vec<bool>, Vec<&'a str>, Vec<(usize, usize)>);
 type Branch<'a> = (Node<'a>, std::collections::btree_set::IntoIter<usize>);
 
 // Exact snapshots deduplicate branches with equivalent obligations. The smaller
@@ -163,7 +181,7 @@ impl<'a> Frontier<'a> {
         vm: &mut Vm,
         h: History<'a>,
         path: Vec<usize>,
-        ready: Vec<&[Leaf]>,
+        ready: Vec<Target>,
         random: bool,
     ) {
         let n = path.len();
@@ -176,6 +194,7 @@ impl<'a> Frontier<'a> {
             h.early.keys().copied().collect::<Vec<_>>(),
             h.previous.clone(),
             h.rules.iter().map(|r| r.start).collect::<Vec<_>>(),
+            h.cursors.clone(),
         );
         let table = self
             .seen
@@ -187,14 +206,14 @@ impl<'a> Frontier<'a> {
         let prep = index.preparations(vm, left);
         let distance = ready
             .iter()
-            .filter_map(|facts| index.distance(vm, facts, left))
+            .filter_map(|(facts, _)| index.distance(vm, facts, left))
             .min()
             .unwrap_or_default();
         let mut commands: BTreeSet<_> = prep.iter().copied().collect();
         let mut repeat = false;
-        for facts in ready {
+        for (facts, via) in ready {
             if !facts.is_empty() {
-                let suggestions = index.suggestions(vm, facts, left, true);
+                let suggestions = index.suggestions(vm, facts, left, via);
                 repeat |= random
                     && path.last().is_some_and(|&id| {
                         suggestions.contains(&id)
@@ -218,11 +237,16 @@ impl<'a> Frontier<'a> {
                     .map(|l| l.holds(&view))
                     .collect::<Vec<_>>(),
                 h.times.keys().copied().collect::<Vec<_>>(),
+                h.cursors
+                    .iter()
+                    .filter_map(|(&i, c)| c.map(|c| (i, c.state)))
+                    .collect(),
             );
             let fresh = self.visited.insert(world);
             let priority = (
                 fresh || repeat,
                 h.times.len(),
+                h.achieved.len(),
                 repeat,
                 Reverse(n + distance + usize::from(!prep.is_empty())),
                 n,
@@ -246,15 +270,23 @@ pub(crate) fn solve(
     depth: usize,
     seed: u32,
     budget: usize,
+    execute: bool,
 ) -> Result<Value> {
     let oracle: Model = serde_json::from_str(oracle)?;
     let mut vm = goal::boot(story, seed)?;
-    let (monitor, history) = Monitor::new(&oracle, &vm)?;
+    let (mut monitor, mut history) = Monitor::new(&oracle, &vm)?;
+    if !execute {
+        monitor.machines.retain(|_, m| m.constraints_only());
+        history
+            .cursors
+            .retain(|i, _| monitor.machines.contains_key(i));
+    }
     let goals = Goals::compile(&monitor, &history);
     let facts = goals
         .steps
         .iter()
         .chain(&goals.responses)
+        .chain(goals.targets.values())
         .flatten()
         .chain(&goals.win)
         .cloned()
@@ -278,7 +310,7 @@ pub(crate) fn solve(
         depth,
     };
     let mut best = vec![];
-    let mut score = 0;
+    let mut score = (0, 0);
     let mut executed = 0;
     let mut pruned = 0;
     let mut won = false;
@@ -296,7 +328,7 @@ pub(crate) fn solve(
             };
             let n = path.len();
             limited |= n == depth;
-            monitor.observe(&mut h, &view, n);
+            monitor.observe(&mut h, &view, n, None);
             if trace {
                 eprintln!(
                     "{}",
@@ -309,12 +341,15 @@ pub(crate) fn solve(
                 won = oracle.require.met(&h.times, n + 1)
                     && h.rules.iter().all(|r| r.start.is_none())
                     && monitor.win.holds(&view);
-                if won || h.times.len() > score {
-                    score = h.times.len();
+                let progress = (h.times.len(), h.achieved.len());
+                if won || progress > score {
+                    score = progress;
                     best = path.clone();
                     eprintln!(
-                        "scaffold {score}/{} milestones, {executed}/{budget} commands, {:.1} commands/s",
+                        "scaffold {}/{} milestones, {} state targets, {executed}/{budget} commands, {:.1} commands/s",
+                        score.0,
                         oracle.milestones.len(),
+                        score.1,
                         executed as f64 / start.elapsed().as_secs_f64()
                     );
                 }

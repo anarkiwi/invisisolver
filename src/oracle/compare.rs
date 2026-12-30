@@ -222,7 +222,7 @@ pub(crate) fn compare(story: &[u8], oracle: &str, graph: &str) -> Result<Value> 
     let mut expected = BTreeSet::new();
     let mut optional = BTreeSet::new();
     let mut ancestors = BTreeMap::<&str, BTreeSet<&str>>::new();
-    let order = model.order()?;
+    let order = super::Monitor::new(&model, &vm)?.0.order;
     let mut closure = BTreeMap::new();
     for &i in &order {
         let m = &model.milestones[i];

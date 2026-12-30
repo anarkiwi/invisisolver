@@ -29,6 +29,7 @@ The checker returns JSON and exits successfully only for a passing run. Validati
 | `met_at` | First eligible observation of each reached milestone |
 | `early_at` | First observation before prerequisites were satisfied |
 | `ready`, `blocked` | Outstanding milestones with and without satisfied prerequisites, including unused alternatives |
+| `execution` | State entries by milestone, each with a state name and input index |
 | `violation` | First forbidden state, missed deadline or failed invariant |
 | `pending`, `responses` | Start of each outstanding obligation and count of completed responses |
 
@@ -71,7 +72,7 @@ For example, the following ordering fragment requires both tasks. Either may com
 ```json
 {
   "milestones": [
-    {"id": "defeat-thief", "reach": "global:13=1"},
+    {"id": "defeat-thief", "reach": "out=thief"},
     {"id": "enable-dam", "reach": "global:88=1", "strategy_after": ["defeat-thief"]},
     {"id": "open-dam", "reach": "global:56=1", "after": ["enable-dam"]}
   ],
@@ -82,6 +83,28 @@ For example, the following ordering fragment requires both tasks. Either may com
 A latched milestone survives subsequent state changes. Require simultaneous facts in a single predicate when they must hold together. Separate independent actions when only one enables a later step. For example, opening the trophy case enables deposits independently of acquiring the sword.
 
 Version 1 remains readable. Its default counts a persistent fact again when its prerequisites become eligible. To migrate, compare `first_at` with `met_at` and inspect `early_at`. Remove accidental ordering, move preferences to `strategy_after`, or require a fresh transition with `rising`. Include independently required milestones in `require` when removing their last dependency path.
+
+### Execution within a milestone
+
+A version 2 milestone may have an `execution` machine. Independent milestones can run their machines concurrently. This fragment from [Zork I](../tests/oracles/zork1.json) makes losing the sword a reason to rearm.
+
+```json
+{
+  "initial": "arm",
+  "states": [
+    {"id": "arm", "target": "in=sword:cretin",
+     "transitions": [{"when": "in=sword:cretin", "to": "fight"}]},
+    {"id": "fight", "via": "in=sword:cretin",
+     "transitions": [{"when": {"not": "in=sword:cretin"}, "to": "arm"}]}
+  ]
+}
+```
+
+The machine starts once the milestone is ready and its optional `execution.when` predicate holds. At each observation, including activation, the first matching transition fires at most once. Every state must be reachable from `initial`. Loops are allowed. Reaching the parent milestone takes priority and ends the machine.
+
+In `--execute`, a state's `target` guides search and defaults to the milestone predicate. A `via` atom selects final writers that require that fact, leaving prerequisite planning unrestricted. Neither hint is required for replay success. Use a transition guard to specify when to advance.
+
+A state's optional `while` predicate must hold after transition processing. A positive `within` gives the number of additional inputs allowed to exit the state or reach the milestone. The last input counts. Reentry resets the deadline. Both constraints apply during replay and search. Violations permanently reject that route.
 
 ### Auditing order
 

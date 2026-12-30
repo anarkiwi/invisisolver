@@ -379,7 +379,7 @@ mod tests {
             1, 0, 0, 0x54, 1, 5, 17, 0x0d, 17, 8, 0x41, 17, 8, 0xc1, 0xb1,
         ]);
         let digest = Game::new(&story)?.program.story().sha256();
-        let mut ir = json!({"schema":[1,0],"version":3,"story":{"sha256":digest},"routines":[
+        let mut ir = json!({"schema":[1,2],"version":3,"story":{"sha256":digest},"routines":[
             {"id":0,"entry":pc,"locals":[],"instructions":[
                 {"op":"sread","pc":pc,"next":pc+6,"operands":[{"large":64},{"large":0}]},
                 {"op":"call","pc":pc+6,"next":pc+12,"operands":[{"large":routine/2},{"small":3}],"store":16},

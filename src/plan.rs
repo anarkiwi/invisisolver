@@ -142,11 +142,11 @@ impl Index {
         vm: &Vm,
         roots: &[Leaf],
         left: usize,
-        prefer: bool,
+        via: Option<&Leaf>,
     ) -> Vec<usize> {
         let mut facts: Vec<_> = roots.iter().collect();
         facts.sort_by_key(|fact| self.world.arrival(fact));
-        self.candidates(vm, &facts, left, prefer, &mut false)
+        self.regress(vm, &facts, left, true, &mut false, via)
     }
 
     fn compile(vm: &Vm, model: Model) -> Result<Self> {
@@ -251,6 +251,18 @@ impl Index {
         prefer: bool,
         deferred: &mut bool,
     ) -> Vec<usize> {
+        self.regress(vm, roots, left, prefer, deferred, None)
+    }
+
+    fn regress(
+        &self,
+        vm: &Vm,
+        roots: &[&Leaf],
+        left: usize,
+        prefer: bool,
+        deferred: &mut bool,
+        via: Option<&Leaf>,
+    ) -> Vec<usize> {
         let view = View {
             vm,
             text: "",
@@ -334,9 +346,11 @@ impl Index {
                 }
                 commands.insert(*id);
             }
+            let required = via.filter(|_| roots.contains(&fact));
             // An explicit transfer can target a recipient that rejects ordinary insertion.
             if prefer
-                && matches!(fact,Leaf::Parent(_,p) if *p!=0)
+                && required.is_none()
+                && matches!(fact, Leaf::Parent(_, p) if *p != 0)
                 && let Some(writers) = self.producers.get(fact)
                 && let Some(writer) = writers.iter().map(|&i| &self.writers[i]).find(|w| {
                     w.guards.iter().all(|g| g.holds(&view)) && reserve(&bounds, w.command).is_some()
@@ -345,19 +359,21 @@ impl Index {
                 *deferred = true;
                 return vec![writer.command];
             }
-            for route in self.world.routes(vm.memory(), fact, remaining) {
-                if let Some(&first) = route.first()
-                    && route
-                        .iter()
-                        .rev()
-                        .try_fold(bounds.clone(), |b, &id| reserve(&b, id))
-                        .is_some()
-                {
-                    if prefer && commands.is_empty() {
-                        *deferred = true;
-                        return vec![first];
+            if required.is_none() {
+                for route in self.world.routes(vm.memory(), fact, remaining) {
+                    if let Some(&first) = route.first()
+                        && route
+                            .iter()
+                            .rev()
+                            .try_fold(bounds.clone(), |b, &id| reserve(&b, id))
+                            .is_some()
+                    {
+                        if prefer && commands.is_empty() {
+                            *deferred = true;
+                            return vec![first];
+                        }
+                        commands.insert(first);
                     }
-                    commands.insert(first);
                 }
             }
             let Some(writers) = self.producers.get(fact) else {
@@ -366,6 +382,9 @@ impl Index {
             let mut alternatives = std::collections::HashSet::new();
             for &id in writers {
                 let writer = &self.writers[id];
+                if required.is_some_and(|g| !writer.guards.contains(g)) {
+                    continue;
+                }
                 let Some(next) = reserve(&bounds, writer.command) else {
                     continue;
                 };

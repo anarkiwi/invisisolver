@@ -54,6 +54,7 @@ fn condition(test: &Value, when: bool) -> Option<Leaf> {
 
 #[derive(Default)]
 pub(crate) struct Safety {
+    pub(super) blocked: BTreeSet<u64>,
     pub(crate) activations: Vec<(Leaf, Leaf)>,
     pub guards: HashMap<Leaf, Vec<Leaf>>,
     deadlines: HashMap<u16, BTreeSet<Deadline>>,
@@ -255,7 +256,11 @@ pub(super) fn derive(code: &Code, vm: &Vm, spec: &Spec, output: &mut Vec<Rule>) 
         activations: portable(code, vm, output),
         ..Safety::default()
     };
-    let mut pairs = alternatives(code, &sinks(code, vm, spec), &mut result);
+    let sinks = sinks(code, vm, spec);
+    for body in code.bodies.values() {
+        exclude_after_sinks(body, &sinks, &mut result.blocked);
+    }
+    let mut pairs = alternatives(code, &sinks, &mut result);
     pairs.sort();
     pairs.dedup();
     let candidates: BTreeSet<_> = pairs
@@ -385,4 +390,41 @@ fn portable(code: &Code, vm: &Vm, output: &mut Vec<Rule>) -> Vec<(Leaf, Leaf)> {
             (Leaf::Parent(item, who), Leaf::Flag(item, bit, true))
         })
         .collect()
+}
+
+// Keep joins reached by any path that avoids a forbidden observation.
+fn exclude_after_sinks(body: &[Value], sinks: &BTreeSet<u64>, blocked: &mut BTreeSet<u64>) {
+    if !body
+        .iter()
+        .any(|i| i["pc"].as_u64().is_some_and(|pc| sinks.contains(&pc)))
+    {
+        return;
+    }
+    let mut graph = HashMap::new();
+    for ins in body {
+        let (Some(pc), Some(edges)) = (ins["pc"].as_u64(), ins["successors"].as_array()) else {
+            return;
+        };
+        graph.insert(pc, edges);
+    }
+    let mut pending = vec![body[0]["pc"].as_u64().unwrap()];
+    while let Some(pc) = pending.pop() {
+        if !sinks.contains(&pc)
+            && let Some(edges) = graph.remove(&pc)
+        {
+            pending.extend(edges.iter().filter_map(Value::as_u64));
+        }
+    }
+    blocked.extend(graph.into_keys());
+}
+
+#[test]
+fn unsafe_branch_preserves_join() {
+    let body = serde_json::json!([
+        {"pc":1,"successors":[2,4]}, {"pc":2,"successors":[3]},
+        {"pc":3,"successors":[4]}, {"pc":4,"successors":[1]}
+    ]);
+    let mut blocked = BTreeSet::new();
+    exclude_after_sinks(rows(&body), &BTreeSet::from([2]), &mut blocked);
+    assert_eq!(blocked, BTreeSet::from([2, 3]));
 }
