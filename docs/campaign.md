@@ -9,7 +9,7 @@ The target is a fresh, successful replay of the full victory oracle for both cat
 3. Trace the first unresolved dependency or the largest source of repeated work. Use [parser probes](parser.md) and [route diagnostics](navigation.md) to distinguish missing bindings, rejected actions and missing effects. Keep transcripts and evidence private.
 4. Implement a general rule with a native reproducer. Review losses and revert ineffective changes. Keep inconclusive improvements experimental. Run tests and CI, integrate the verified revision and update these results before the next iteration.
 
-## Development results
+## Oracle-guided development results
 
 Each row lists the retained milestones at 10,000 probes for the three seeds in order. Scores use the Zork I release's 350-point scale. Suspended's score field does not measure victory. Milestones include intermediate objectives with different costs and do not estimate the fraction of work remaining.
 
@@ -20,11 +20,61 @@ Each row lists the retained milestones at 10,000 probes for the three seeds in o
 | Actor-relative transport and counters | 37, 30, 21 | 292, 250, 155 | 8, 8, 8 | 0 |
 | Guarded arrivals and boarding | 38, 32, 21 | 302, 270, 155 | 8, 8, 8 | 0 |
 | Shared cargo and resource controls | 41, 32, 21 | 325, 270, 155 | 8, 8, 8 | 0 |
+| Coordinated repairs and room endings | 48, 32, 21 | 350, 270, 155 | 9, 9, 9 | 4 |
 
 At 100 and 1,000 probes all revisions retained identical counts and Zork I scores. At 10,000 probes the pending frontier for the handoff and ordering comparison on seed 1 changed from 28,045 to 13,135 commands in Zork I and from 10,054 to 10,215 in Suspended. The new Suspended branches verified the fuse and cable handoffs and access to the secondary channel. Zork I avoided a premature milestone by reversing a flag before entering a room.
 
-## Open investigations
+### Replayed wins with the supplied oracles
 
-- Suspended retained eight milestones in 113 inputs. A separate check confirmed the exact resource target on all three seeds. The displayed score fell from 31 to zero at 10,000 probes because this field tracks the current penalty. The planner still needs to derive repair prerequisites and the final action from the handlers. Independent VM experiments confirmed a 154-input route can pass the full oracle with seed-dependent final bindings. These diagnostic results are excluded from the search table.
-- Zork I now completes the basket deliveries. Investigate portable lighting and the remaining river and buried treasure objectives.
-- Measure whether safe reordering, resource tracking or reuse of local plans reduces remaining probes. Test new victory inference on independent cases.
+| Story | Seeds won | Probes per win | Inputs per win | Pending commands at win |
+| --- | --- | ---: | ---: | ---: |
+| Zork I | 1 | 4,869 | 535 | 8,519 |
+| Suspended | 1, 2, 3 | 5,016 | 149 | 7,255 |
+
+The saved reference binary reproduced all six search verdicts from the selected inputs and seeds. None of the four winning replays triggered a death banner or oracle violation. Zork I search pruned 73 death branches on seed 1. Its winning sequence failed the safety check when replayed unchanged on seeds 2 and 3. The pending count describes commands left in the frontier. It does not estimate all reachable states.
+
+## What the solver receives
+
+The experimental `--destination` search uses the same Rust planner for both games. The checked-in oracle serves two roles. It tells the search which intermediate states to pursue and how some puzzles should proceed. It also judges the inputs on replay. An assisted win establishes that the resulting commands work on the pinned story and seed. The experiment does not establish independent discovery from a victory condition.
+
+| Input | Zork I | Suspended |
+| --- | ---: | ---: |
+| Named milestones | 48 | 9 |
+| Mandatory predecessor declarations | 34 | 5 |
+| Preferred predecessor declarations | 20 | 0 |
+| Preparation predicates | 12 | 0 |
+| Milestones with execution plans | 13 | 0 |
+| Execution states | 38 | 0 |
+
+Both runs also use the recovered parser vocabulary, program instructions, object hierarchy and exit graph. The planner derives actions and some intermediate requirements from these structures. A supplied execution state can specify an object, destination and condition to establish before the next state. Search still has to produce the commands, resolve access and ordering conflicts, and verify the result. These are development cases used to design the rules, so success here gives no estimate of performance on unseen games.
+
+## Removing guidance
+
+For each seed, measure the same binary with the same IR, story, victory condition, safety exclusions, depth 600 and 10,000 probes. Use the original oracle and two derived copies. The graph copy removes execution plans, preparation predicates and preferred ordering. The ending-only copy replaces all puzzle milestones with a single condition satisfied at boot because the format requires a nonempty dependency group. This leaves the planner with the final target. Judge this comparison by the final `verdict.win` and absence of violations. The number of required milestones varies across the copies.
+
+```sh
+set -eu
+umask 077
+game=zork1
+oracle=tests/oracles/$game.json
+jq 'del(.milestones[].execution,.milestones[].strategy_after,.milestones[].before)' \
+   "$oracle" > "target/$game-graph.json"
+jq '.milestones=[{"id":"boot","reach":{"not":"death"}}] | .require=["boot"]' \
+   "$oracle" > "target/$game-end.json"
+```
+
+Use each file as the oracle argument in the [destination comparison](navigation.md#development-comparison). Suspended's graph copy is identical to the original.
+
+| Guidance provided to search | Zork I wins | Suspended wins |
+| --- | ---: | ---: |
+| Victory and safety only | 0/3 | 0/3 |
+| Milestones and required dependencies | 0/3 | 3/3 |
+| Full checked-in oracle | 1/3 | 3/3 |
+
+Zork I used the full budget on each ending-only run with 654 pending commands. With the milestone graph it retained 19, 14 and 5 milestones. Suspended exhausted the ending-only frontier after 22 probes on each seed. The graph and full-oracle runs each returned a different final binding when the live selectors changed. The experiment removed several kinds of Zork I guidance together, so it cannot isolate which individual hints were necessary.
+
+## Remaining work
+
+- Discover score-producing effects and link them to intermediate objectives without the supplied milestone graph.
+- Trace why the available Suspended actions run out after the initial resource controls. Generate assignments from the terminal guards when there is no supplied actor destination.
+- Test the inferred objectives on independent cases. Keep the destination policy experimental pending confirmation and owner acceptance.
