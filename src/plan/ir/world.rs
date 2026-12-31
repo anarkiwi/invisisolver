@@ -1088,6 +1088,50 @@ mod load_tests {
     }
 
     #[test]
+    fn local_exits_bind_each_direction_once_per_live_actor() -> Result<()> {
+        let mut mem = [0; 256];
+        mem[0] = 3;
+        mem[11] = 64;
+        mem[13] = 16;
+        mem[17] = 5;
+        place(&mut mem, 2, 3);
+        place(&mut mem, 3, 6);
+        let mut world = World::default();
+        world.edge(5, 6, "east", None, None);
+        world.edge(5, 7, "east", None, None);
+        world.edge(5, 7, "north", Some((4, 0, true)), None);
+        world.edge(6, 5, "west", None, None);
+        world.actors.insert(1, Actor::default());
+        world.actors.insert(
+            2,
+            Actor {
+                prefix: "ada, ".into(),
+                ..Actor::default()
+            },
+        );
+        let mut words = vec![];
+        world.compile(&mut |s| {
+            words.push(s);
+            Ok(words.len() - 1)
+        })?;
+        let exits = |mem: &[u8]| {
+            world
+                .local_exits(mem)
+                .into_iter()
+                .map(|(id, step)| (step.actor(), step.origin_room(), words[id].as_str()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(exits(&mem), [(1, 5, "east"), (2, 6, "ada, west")]);
+        place(&mut mem, 3, 5);
+        assert_eq!(exits(&mem), [(1, 5, "east"), (2, 5, "ada, east")]);
+        place(&mut mem, 3, 0);
+        assert_eq!(exits(&mem), [(1, 5, "east")]);
+        mem[objects::flag_byte(&mem, 4, 0)] = 128;
+        assert!(exits(&mem).contains(&(1, 5, "north")));
+        Ok(())
+    }
+
+    #[test]
     fn refused_acquisition_routes_helper_then_tracks_recipient() -> Result<()> {
         let mut mem = [0; 256];
         mem[0] = 3;

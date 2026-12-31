@@ -438,3 +438,23 @@ fn inventory_loan_requires_an_active_shared_load() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+#[ignore = "requires fixtures"]
+fn exploration_retries_can_advance_an_unobserved_clock() -> Result<()> {
+    let (story, model, oracle) = case(
+        "counter",
+        json!([{"command":"wait","requires":[],"effects":["global:3=2"]}]),
+        json!({"milestones":[{"id":"boot","reach":{"not":"death"}}],"require":"boot","win":"global:3=2"}),
+    )?;
+    let run = |mode| solve(&story, &model, &oracle.to_string(), 3, 1, 3, mode);
+    let limited = run(Mode::ExploreOnce)?;
+    assert_eq!(limited["blocked"]["reason"], "novelty", "{limited}");
+    assert_eq!(limited["executed"], 1);
+    assert_eq!(limited["search"]["pending"], 1);
+    let retried = run(Mode::Explore)?;
+    assert_eq!(retried["inputs"], json!(["wait", "wait"]));
+    assert_eq!(retried["search"]["exploration"]["retried"], 1);
+    assert_eq!(retried["verdict"]["win"], true);
+    Ok(())
+}

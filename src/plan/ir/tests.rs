@@ -471,6 +471,28 @@ fn addressed_round_trip_uses_live_containment_and_door_state() -> Result<()> {
             mode,
         )
     };
+    let mut redirected = ir.clone();
+    redirected["exits"]["exits"][0]["to"] = json!(vault);
+    let mut terminal = arrival.clone();
+    terminal["win"] = json!("in=Ada:Hall");
+    terminal["milestones"][0]["reach"] = json!({"not":"death"});
+    let explore = |mode| {
+        solve(
+            &story,
+            &redirected.to_string(),
+            &terminal.to_string(),
+            1,
+            1,
+            2,
+            mode,
+        )
+    };
+    assert_eq!(explore(Mode::Destination)?["executed"], 0);
+    let result = explore(Mode::Explore)?;
+    assert_eq!(result["inputs"], json!(["ada, east"]));
+    assert_eq!(result["verdict"]["win"], true);
+    assert_eq!(result["search"]["exploration"]["local_offers"], 2);
+    assert_eq!(result["search"]["navigation"]["verified_steps"], 0);
     let known = navigate(&ir, 3, Mode::Destination)?;
     assert_eq!(
         known["inputs"],

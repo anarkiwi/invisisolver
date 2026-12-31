@@ -162,7 +162,7 @@ pub(crate) struct Grounding {
     actions: BTreeSet<u16>,
     counts: Counts,
     unresolved: BTreeMap<String, Issue>,
-    before: Vec<u8>,
+    pub(crate) before: Vec<u8>,
     control: Mask,
     pub(crate) blocked: Blocked,
     pub(crate) refused: Vec<Intent>,
