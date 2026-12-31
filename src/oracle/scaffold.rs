@@ -29,6 +29,7 @@ pub(crate) enum Mode {
     Destination,
     Explore,
     ExploreOnce,
+    Interact,
 }
 
 pub(super) fn targets(test: &Predicate, neg: bool, out: &mut Vec<Leaf>) {
@@ -301,7 +302,17 @@ struct Node<'a> {
     path: Vec<usize>,
 }
 
-type Priority = (bool, bool, bool, usize, usize, bool, Reverse<usize>, usize);
+type Priority = (
+    bool,
+    bool,
+    bool,
+    bool,
+    usize,
+    usize,
+    bool,
+    Reverse<usize>,
+    usize,
+);
 type Signature<'a> = (
     usize,
     Option<(usize, u16)>,
@@ -349,6 +360,8 @@ struct Recovery {
 #[derive(Default, serde::Serialize)]
 struct Search {
     #[serde(skip_serializing_if = "Option::is_none")]
+    interactions: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     exploration: Option<explore::Exploration>,
     #[serde(skip_serializing_if = "Option::is_none")]
     navigation: Option<Value>,
@@ -381,6 +394,7 @@ fn is_zero(n: &usize) -> bool {
 // Exact snapshots deduplicate branches with equivalent obligations. The smaller
 // projection of the position and goals affects priority only.
 struct Frontier<'a> {
+    interactions: Option<crate::plan::Interactions>,
     recovery: Recovery,
     clear: Option<(usize, Vec<usize>)>,
     helpers: BTreeMap<usize, BTreeSet<Leaf>>,
@@ -399,6 +413,19 @@ struct Frontier<'a> {
 }
 
 impl<'a> Frontier<'a> {
+    fn command(&self, id: usize) -> &str {
+        self.index
+            .commands
+            .get(id)
+            .map(String::as_str)
+            .unwrap_or_else(|| {
+                self.interactions
+                    .as_ref()
+                    .unwrap()
+                    .command(id - self.index.commands.len())
+            })
+    }
+
     // Repair a forbidden first occurrence at the prompt before it happened.
     fn prevent_early(
         &mut self,
@@ -722,7 +749,16 @@ impl<'a> Frontier<'a> {
                     && explore.local(vm.memory(), *id, step)
             });
         }
-        if !commands.is_empty() || !repairs.is_empty() || !postponed.is_empty() || !local.is_empty()
+        let interactions = self
+            .interactions
+            .as_mut()
+            .map(|flow| flow.offers(&view, &index.world, index.commands.len()))
+            .unwrap_or_default();
+        if !commands.is_empty()
+            || !repairs.is_empty()
+            || !postponed.is_empty()
+            || !local.is_empty()
+            || !interactions.is_empty()
         {
             let mem = vm.memory();
             let world = (
@@ -799,13 +835,16 @@ impl<'a> Frontier<'a> {
                 };
                 (productive, novel, deferred)
             });
-            for (productive, novel, deferred) in scheduled.chain([(false, probes, vec![])]) {
+            for (productive, novel, deferred) in
+                scheduled.chain([(false, probes, vec![]), (false, interactions, vec![])])
+            {
                 for (preferred, candidates) in [(true, novel), (false, deferred)] {
                     if candidates.is_empty() {
                         continue;
                     }
                     let priority = (
                         preferred,
+                        candidates[0] < index.commands.len(),
                         productive,
                         fresh || repeat,
                         node.history.progress() + borrowed.len(),
@@ -845,7 +884,7 @@ pub(crate) fn solve(
             .retain(|i, _| monitor.machines.contains_key(i));
     }
     let goals = Goals::compile(&monitor, &history);
-    let explore = matches!(mode, Mode::Explore | Mode::ExploreOnce);
+    let explore = matches!(mode, Mode::Explore | Mode::ExploreOnce | Mode::Interact);
     let navigation = explore || mode == Mode::Destination;
     let causal = navigation || mode == Mode::Causal;
     let model: Value = serde_json::from_str(model)?;
@@ -857,6 +896,14 @@ pub(crate) fn solve(
                 None
             }
         }
+    } else {
+        None
+    };
+    let interactions = if mode == Mode::Interact {
+        let p = parser
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("interactions require live parser bindings"))?;
+        Some(crate::plan::Interactions::new(&model, &vm, &p.syntax)?)
     } else {
         None
     };
@@ -875,6 +922,7 @@ pub(crate) fn solve(
     let scheduler = causal.then(|| schedule::Scheduler::new(&monitor, &goals, &index));
     let trace = std::env::var_os("INVISISOLVER_TRACE").is_some();
     let mut frontier = Frontier {
+        interactions,
         clear: None,
         helpers: BTreeMap::new(),
         access: BTreeMap::new(),
@@ -917,12 +965,13 @@ pub(crate) fn solve(
     let mut next = Some((history, Vec::<usize>::new(), None::<Step>, None::<Source>));
     loop {
         if let Some((mut h, path, step, source)) = next.take() {
-            let command = path.last().map(|&id| (id, index.commands[id].as_str()));
+            let line = path.last().map(|&id| frontier.command(id).to_owned());
+            let command = path.last().copied().zip(line.as_deref());
             let (turn, reads) = match (command, parser.as_mut(), step.as_ref()) {
                 (Some(cmd), Some(p), route) => p.execute(
                     &mut vm,
                     &monitor.watch,
-                    Crossings::default(),
+                    Crossings::recording(frontier.interactions.is_some()),
                     cmd,
                     route.map(Step::actor),
                     trace,
@@ -950,10 +999,19 @@ pub(crate) fn solve(
             if trace {
                 eprintln!(
                     "{}",
-                    json!({"path":path.iter().map(|&i|&index.commands[i]).collect::<Vec<_>>(),"response":turn.text,"met":h.times,"live_missing":h.live_missing})
+                    json!({"path":path.iter().map(|&i|frontier.command(i)).collect::<Vec<_>>(),"response":turn.text,"met":h.times,"live_missing":h.live_missing})
                 );
             }
             if let Some(p) = &mut parser {
+                if let (Some(flow), Some(&id)) = (&mut frontier.interactions, path.last()) {
+                    flow.observe(
+                        id.checked_sub(index.commands.len()),
+                        &p.before,
+                        &view,
+                        reads.writes.as_deref().unwrap_or_default(),
+                        p.hit,
+                    );
+                }
                 frontier.blocked = std::mem::take(&mut p.blocked);
                 frontier.access.retain(|_, gates| {
                     gates.retain(|&b| {
@@ -1056,7 +1114,7 @@ pub(crate) fn solve(
             break;
         };
         let priority = *bucket.key();
-        if !priority.0 && mode == Mode::ExploreOnce {
+        if !priority.0 && matches!(mode, Mode::ExploreOnce | Mode::Interact) {
             saturated = true;
             break;
         }
@@ -1100,7 +1158,7 @@ pub(crate) fn solve(
     }
     let inputs = best
         .into_iter()
-        .map(|i| index.commands[i].clone())
+        .map(|i| frontier.command(i).to_owned())
         .collect::<Vec<_>>();
     let verdict = judge(
         story,
@@ -1116,6 +1174,7 @@ pub(crate) fn solve(
     );
     let blocked=(!won).then(||json!({"reason":if executed>=budget{"budget"}else if saturated{"novelty"}else if limited{"depth"}else{"frontier"},"ready":verdict["ready"],"waiting":verdict["blocked"]}));
     let mut search = frontier.search;
+    search.interactions = frontier.interactions.map(|f| f.report());
     search.pending = search.generated - executed;
     search.recovery = parser.as_ref().map(|_| frontier.recovery);
     search.parser = parser.map(|p| p.report());

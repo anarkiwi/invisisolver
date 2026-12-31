@@ -327,3 +327,58 @@ fn destination_counts_the_attempt_once_and_replays_it() -> Result<()> {
     assert!(fallback["search"].get("parser").is_none());
     Ok(())
 }
+
+#[test]
+#[ignore = "requires fixtures"]
+fn interaction_reaches_a_writer_through_a_helper_and_checks_actual_dispatch() -> Result<()> {
+    use crate::oracle::scaffold::{Mode, solve};
+    let (story, mut ir) = fixture()?;
+    assert!(crate::plan::interactions(&story, &ir, None).is_err());
+    ir["schema"] = json!([1, 5]);
+    ir["dictionary"][0]["address"] = json!(257);
+    ir["objects"] = json!([{"id":230,"properties":[{"id":18,"data":[1,1]}]}]);
+    ir["syntax"]["alternatives"] =
+        json!([{"action":46,"arity":1,"slots":[{"find":22}],"aliases":[{"text":"open"}]}]);
+    ir["dependencies"] = json!({
+        "bindings":{"88":["direct"],"102":["action"]},
+        "regions":[{"kind":"attribute","object":null,"bit":11,"writers":[{"routine":34888,"pc":34919,"literal":1}]}],
+        "contexts":[0,0],"summaries":[{"may_write":[0],"unknown":true}]
+    });
+    ir["outcomes"] = json!({"alternatives":[{"syntax":0,"action":46,"roots":[0]}]});
+    ir["effect_paths"] = json!({"roots":[{"context":0}],"contexts":[
+        {"routine":10,"sites":[{"pc":12,"callees":[0,1]}]},
+        {"routine":34888,"arguments":[null],"sites":[{"pc":34919,"guards":[{"pc":34893,"when":true},{"pc":34906,"when":false}]}]}
+    ]});
+    let routines = ir["routines"].as_array_mut().unwrap();
+    routines.push(json!({"id":10,"instructions":[{"pc":12,"op":"call","operands":[{"large":17444},{"variable":88}]}]}));
+    routines.push(json!({"id":34888,"instructions":[
+        {"pc":34893,"op":"test_attr","operands":[{"variable":88},{"small":18}]},
+        {"pc":34906,"op":"test_attr","operands":[{"variable":88},{"small":11}]},
+        {"pc":34919,"op":"set_attr","operands":[{"variable":1},{"small":11}],"origins":[[{"variable":1}],[{"constant":11}]]}
+    ]}));
+    let catalog = crate::plan::interactions(&story, &ir, Some("small mailbox"))?;
+    assert_eq!(catalog["target"], 230);
+    assert_eq!(catalog["writers"]["0"]["writers"][0]["pc"], 34919);
+    assert_eq!(catalog["forms"]["0"]["verbs"], json!(["open"]));
+    assert_eq!(catalog["patterns"][0]["pc"], 34919);
+    let spec = json!({"version":2,"story_sha256":ir["story"]["sha256"],
+        "milestones":[{"id":"boot","reach":{"not":"death"}}],"require":"boot","win":format!("pc={:x}",34919)});
+    let run = |ir: &Value, mode| solve(&story, &ir.to_string(), &spec.to_string(), 1, 1, 3, mode);
+    assert_eq!(run(&ir, Mode::ExploreOnce)?["executed"], 0);
+    let result = run(&ir, Mode::Interact)?;
+    assert_eq!(result["inputs"], json!(["open box"]));
+    let report = &result["search"]["interactions"];
+    assert_eq!(report["predictions"]["verified_writers"], json!([34919]));
+    assert_eq!(report["observed"]["attributes"]["dynamic"], 1);
+    assert_eq!(result["verdict"]["win"], true);
+    ir["syntax"]["alternatives"][0]["aliases"][0]["text"] = json!("close");
+    let missed = run(&ir, Mode::Interact)?;
+    assert_eq!(
+        missed["search"]["interactions"]["predictions"]["verified"],
+        0
+    );
+    assert_eq!(missed["passed"], false);
+    ir["outcomes"]["alternatives"][0]["roots"] = json!([8]);
+    assert!(crate::plan::interactions(&story, &ir, None).is_err());
+    Ok(())
+}

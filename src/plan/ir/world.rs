@@ -114,6 +114,13 @@ pub(super) struct Actor {
     commands: Vec<usize>,
 }
 
+pub(crate) struct Scope {
+    pub(crate) actor: u16,
+    pub(crate) room: u16,
+    pub(crate) prefix: String,
+    pub(crate) objects: Vec<u16>,
+}
+
 #[derive(Default)]
 pub(crate) struct World {
     controls: Option<controls::Controls>,
@@ -689,6 +696,57 @@ impl World {
             .find_map(|(&id, actor)| actor.prefix.is_empty().then_some(id))
     }
 
+    pub(crate) fn interaction_scopes(&self, mem: &[u8], count: u16) -> Vec<Scope> {
+        let mut first = vec![0; usize::from(count) + 1];
+        let mut next = vec![0; first.len()];
+        for item in (1..=count).rev() {
+            let holder = objects::parent(mem, item);
+            if holder != 0 && holder <= count && !self.rooms.contains(&item) {
+                next[usize::from(item)] = std::mem::replace(&mut first[usize::from(holder)], item);
+            }
+        }
+        let mut pending = Vec::new();
+        let mut scopes = Vec::new();
+        for (&actor, person) in &self.actors {
+            if actor == 0 || actor > count {
+                continue;
+            }
+            let Some(room) = self.actor_room(mem, actor) else {
+                continue;
+            };
+            if room > count || !self.rooms.contains(&room) {
+                continue;
+            }
+            let mut objects = Vec::new();
+            pending.extend([actor, room]);
+            while let Some(holder) = pending.pop() {
+                let mut item = first[usize::from(holder)];
+                while item != 0 {
+                    if item != actor {
+                        objects.push(item);
+                        if !self.actors.contains_key(&item)
+                            && self
+                                .containers
+                                .get(&item)
+                                .is_none_or(|&gate| holds(mem, gate))
+                        {
+                            pending.push(item);
+                        }
+                    }
+                    item = next[usize::from(item)];
+                }
+            }
+            objects.sort_unstable();
+            scopes.push(Scope {
+                actor,
+                room,
+                prefix: person.prefix.clone(),
+                objects,
+            });
+        }
+        scopes
+    }
+
     fn pickup(&self, mem: &[u8], who: u16, item: u16) -> Option<usize> {
         self.take
             .get(&(who, item))?
@@ -1085,6 +1143,56 @@ mod load_tests {
     fn place(mem: &mut [u8], id: u16, parent: u8) {
         let table = usize::from(objects::word(mem, 10));
         mem[table + 62 + 9 * usize::from(id - 1) + 4] = parent;
+    }
+
+    #[test]
+    fn scope_follows_live_container_gates_and_owns_only_one_inventory() {
+        let mut mem = [0; 256];
+        mem[0] = 3;
+        mem[11] = 64;
+        mem[13] = 16;
+        mem[17] = 5;
+        for (item, holder) in [
+            (1, 5),
+            (2, 5),
+            (3, 1),
+            (4, 2),
+            (6, 3),
+            (7, 6),
+            (8, 5),
+            (9, 8),
+            (10, 11),
+            (11, 10),
+        ] {
+            place(&mut mem, item, holder);
+        }
+        let mut world = World::default();
+        world.rooms.extend([5, 12]);
+        world.actors.insert(1, Actor::default());
+        world.actors.insert(
+            2,
+            Actor {
+                prefix: "ada, ".into(),
+                ..Actor::default()
+            },
+        );
+        for id in [3, 6, 8] {
+            world.containers.insert(id, (id, 1, true));
+        }
+        mem[objects::flag_byte(&mem, 3, 1)] = 64;
+        let scopes = world.interaction_scopes(&mem, 12);
+        assert_eq!(scopes[0].objects, [2, 3, 6, 8]);
+        assert_eq!(scopes[1].objects, [1, 4, 8]);
+        assert_eq!(scopes[1].prefix, "ada, ");
+        mem[objects::flag_byte(&mem, 6, 1)] = 64;
+        mem[objects::flag_byte(&mem, 8, 1)] = 64;
+        place(&mut mem, 2, 12);
+        let scopes = world.interaction_scopes(&mem, 12);
+        assert_eq!(scopes[0].objects, [3, 6, 7, 8, 9]);
+        assert_eq!((scopes[1].actor, scopes[1].room), (2, 12));
+        assert_eq!(scopes[1].objects, [4]);
+        place(&mut mem, 2, 10);
+        assert_eq!(world.interaction_scopes(&mem, 12).len(), 1);
     }
 
     #[test]
