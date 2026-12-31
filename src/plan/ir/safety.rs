@@ -57,6 +57,7 @@ pub(crate) struct Safety {
     pub(super) blocked: BTreeSet<u64>,
     pub(crate) activations: Vec<(Leaf, Leaf)>,
     pub guards: HashMap<Leaf, Vec<Leaf>>,
+    arrivals: HashMap<u16, Arrival>,
     deadlines: HashMap<u16, BTreeSet<Deadline>>,
 }
 
@@ -66,8 +67,144 @@ struct Deadline {
     safe: Option<Leaf>,
 }
 
+struct Arrival {
+    condition: Leaf,
+    pc: usize,
+    witnessed: std::cell::Cell<bool>,
+}
+
+// An early return can bypass a room handler that would move the actor away.
+fn redirects(code: &Code, actor: u64, site: &Value) -> bool {
+    let mut pending = vec![site];
+    let mut seen = BTreeSet::new();
+    while let Some(ins) = pending.pop() {
+        if rows(&ins["effects"])
+            .iter()
+            .any(|e| e["kind"] == "move" && e["object"]["variable"] == actor)
+        {
+            return true;
+        }
+        for to in rows(&ins["call"]["targets"])
+            .iter()
+            .filter_map(Value::as_u64)
+        {
+            if seen.insert(to)
+                && let Some(body) = code.bodies.get(&to)
+            {
+                pending.extend(*body);
+            }
+        }
+    }
+    false
+}
+
+fn bypass(code: &Code, body: &[Value], test: &Value, actor: u64) -> Option<(u16, usize)> {
+    if test["op"] != "je" || test["branch"]["when"] != true || test["branch"]["to"] != "rfalse" {
+        return None;
+    }
+    let [_, a, b] = rows(&test["operands"]) else {
+        return None;
+    };
+    if !(a["variable"] == actor && b["variable"] == 16
+        || a["variable"] == 16 && b["variable"] == actor)
+    {
+        return None;
+    }
+    let [origin] = rows(&test["origins"][0]) else {
+        return None;
+    };
+    let pc = origin["result"].as_u64()?;
+    let read = body
+        .iter()
+        .find(|s| s["pc"] == pc && s["op"] == "get_parent")?;
+    let item = u16::try_from(literal(&read["operands"][0])?).ok()?;
+    let site = body.iter().find(|site| {
+        guards(body, site).any(|(g, yes)| !yes && g["pc"] == test["pc"])
+            && redirects(code, actor, site)
+    })?;
+    Some((item, site["pc"].as_u64()? as usize))
+}
+
 impl Safety {
-    pub(crate) fn due<'a>(
+    pub(super) fn bind_arrivals(
+        &mut self,
+        code: &Code,
+        vm: &Vm,
+        targets: &mut BTreeSet<(u16, u16)>,
+    ) {
+        let Some(actor) = super::role(code.dispatcher, "actor") else {
+            return;
+        };
+        let Some(property) = rows(&code.dispatcher["stages"])
+            .iter()
+            .flat_map(|s| rows(&s["sources"]))
+            .find(|source| source["phase"] == "room")
+            .and_then(|s| s["property"].as_u64())
+        else {
+            return;
+        };
+        let who = goal::global(vm.memory(), (actor - 16) as u8) as u16;
+        let valid = 1..=vm.game.objects();
+        if !valid.contains(&who) {
+            return;
+        }
+        let rooms = code.exit_rooms();
+        let origins: BTreeSet<_> = targets
+            .iter()
+            .map(|&(item, _)| objects::parent(vm.memory(), item))
+            .collect();
+        for room in origins
+            .into_iter()
+            .filter(|&id| rooms.contains(&u64::from(id)))
+        {
+            let Some(body) = code.property_handler(room.into(), property) else {
+                continue;
+            };
+            if let Some((item, pc)) = body
+                .iter()
+                .find_map(|test| bypass(code, body, test, actor))
+                .filter(|(v, _)| valid.contains(v))
+            {
+                self.arrivals.insert(
+                    room,
+                    Arrival {
+                        condition: Leaf::Parent(item, who),
+                        pc,
+                        witnessed: Default::default(),
+                    },
+                );
+                targets.insert((item, who));
+            }
+        }
+    }
+
+    pub(crate) fn redirects(&self) -> impl Iterator<Item = usize> + '_ {
+        self.arrivals.values().map(|a| a.pc)
+    }
+
+    pub(crate) fn observe_arrival(&self, view: &goal::View) {
+        for (&room, a) in &self.arrivals {
+            if view.visited.contains(&a.pc) && goal::global(view.vm.memory(), 0) as u16 != room {
+                a.witnessed.set(true);
+            }
+        }
+    }
+
+    pub(crate) fn approach(&self, vm: &Vm, fact: &Leaf) -> Option<&Leaf> {
+        let Leaf::Parent(item, _) = *fact else {
+            return None;
+        };
+        let mem = vm.memory();
+        let room = objects::parent(mem, item);
+        let arrival = self.arrivals.get(&room).filter(|a| a.witnessed.get())?;
+        let guard @ Leaf::Parent(cargo, actor) = &arrival.condition else {
+            return None;
+        };
+        let held = objects::parent(mem, *cargo);
+        (held != *actor && held != room && room != goal::global(mem, 0) as u16).then_some(guard)
+    }
+
+    pub(in crate::plan) fn due<'a>(
         &'a self,
         timers: &[(Option<usize>, timer::Timer)],
         view: &goal::View,

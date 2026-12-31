@@ -452,10 +452,14 @@ pub(super) fn build(
                 targets.insert((item, dest));
             }
         }
+        if recovery.is_some() {
+            protections.bind_arrivals(&code, vm, &mut targets);
+        }
         world.bind(&code, vm, &targets);
         if let Some(syntax) = recovery {
             world.bind_access(&code, vm, &targets, syntax);
             world.bind_transport(&code, vm, syntax);
+            world.bind_boarding(&code, vm, &targets);
         }
     }
     eprintln!(

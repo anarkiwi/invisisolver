@@ -91,3 +91,9 @@ For addressed actors, the direction property reader can identify a separate curr
 `search.navigation.vehicle_crossings` counts verified crossings on these vehicle edges across the search. Unsuccessful routes can still appear in `blockers`. Dynamic destinations without recovered constant origins need separate support.
 
 For an active exact counter target, including preparation, destination search gives a repeated command priority when both ends of a guarded transition match the live VM snapshots and the value moved toward the target without overshooting. The command must still be suggested. `search.counter_continuations` counts such expansions and is omitted at zero.
+
+## Room redirects and moving vehicles
+
+In destination mode, a room handler may move an actor away unless a particular object is in the room or carried. The planner watches for the guarded handler site during a route. If the actor ends up elsewhere, later attempts to reach an item in that room can first retrieve the protective object.
+
+An actor can board a portable vehicle when a matching parser action moves the actor inside. The planner checks for possessions whose presence leads to removal of the vehicle and offers to release them first. Boarding competes with unfinished preferred predecessors and ready live goals. Departures can use a table lookup feeding the room setter. When an active queue callback advances through a sequence of rooms containing the requested item downstream, the planner can spend turns following that sequence. The solver checks the current room, vehicle, callback and target again at each prompt. An exit from the vehicle requires the room attribute tested by the exit handler.

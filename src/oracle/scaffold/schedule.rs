@@ -428,12 +428,19 @@ impl<'a> Scheduler<'a> {
                             return true;
                         }
                         if let (Job::Step(i), Job::Step(j)) = (job, other) {
+                            if world.boarding_goal(fact)
+                                && steps[j].live == Some(true)
+                                && ready.contains(&other)
+                            {
+                                return true;
+                            }
                             return steps[i]
                                 .strategy_after
                                 .iter()
                                 .flatten()
                                 .any(|name| *name == steps[j].id)
-                                && deps.missing.iter().any(|g| Index::conflicts(g, fact));
+                                && (world.boarding_goal(fact)
+                                    || deps.missing.iter().any(|g| Index::conflicts(g, fact)));
                         }
                         false
                     })

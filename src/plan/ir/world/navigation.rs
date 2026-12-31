@@ -345,6 +345,12 @@ impl World {
             return Err(None);
         }
         let holder = objects::parent(mem, actor);
+        if let Some((bit, leave)) = self.boarding.get(&holder).and_then(|b| b.leave)
+            && objects::parent(mem, holder) == from
+            && objects::flag(mem, from, bit)
+        {
+            steps.push((leave, Leaf::Parent(actor, holder)));
+        }
         if let Some(&leave) = self.transport.leave.get(&holder)
             && objects::parent(mem, holder) == from
         {

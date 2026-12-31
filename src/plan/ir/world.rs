@@ -3,6 +3,7 @@ use super::{
     Code, Leaf, Rule, Vm, aliases, container_gate, goal, guards, literal, nouns, objects, role,
     rows,
 };
+mod boarding;
 mod navigation;
 mod recovery;
 mod transport;
@@ -111,6 +112,8 @@ pub(super) struct Actor {
 #[derive(Default)]
 pub(crate) struct World {
     transport: transport::Transport,
+    currents: BTreeMap<u16, u8>,
+    boarding: BTreeMap<u16, boarding::Boarding>,
     access_writers: BTreeMap<(u16, u8), Vec<recovery::Writer>>,
     navigation: Option<std::cell::RefCell<navigation::Navigator>>,
     pub(super) rooms: BTreeSet<u16>,
@@ -660,6 +663,9 @@ impl World {
             }
             return Some(vec![self.route(mem, who, from, dest, 0)?]);
         }
+        if who == item && self.primary() == Some(who) && self.boarding.contains_key(&dest) {
+            return Some(vec![self.embark(mem, who, dest)?]);
+        }
         let put = self.insert.get(&(item, dest));
         if dest != who && put.is_none() {
             return None;
@@ -707,6 +713,12 @@ impl World {
     }
 
     pub(crate) fn routes(&self, mem: &[u8], fact: &Leaf, left: usize) -> Vec<Vec<usize>> {
+        if let Leaf::Room(name) = fact
+            && left > 0
+            && let Some(word) = self.departure(mem, name)
+        {
+            return vec![vec![word]];
+        }
         if let Some(devices) = self.transport.devices.get(fact) {
             return self.enable_crossing(mem, devices, left);
         }

@@ -67,7 +67,7 @@ impl Window {
 pub(crate) struct Index {
     pub(crate) commands: Vec<String>,
     timers: Vec<(Option<usize>, ir::Timer)>,
-    protections: ir::Safety,
+    pub(crate) protections: ir::Safety,
     pub(crate) world: ir::World,
     writers: Vec<Writer>,
     effects: Vec<Vec<(usize, Leaf)>>,
@@ -395,6 +395,14 @@ impl Index {
                 let Some(id) = id else {
                     continue;
                 };
+                if matches!(fact, Leaf::Here(_))
+                    && timer
+                        .windows(vm.memory())
+                        .any(|(callback, _)| self.world.carried_toward(vm.memory(), callback, fact))
+                    && reserve(&bounds, *id).is_some()
+                {
+                    return vec![*id];
+                }
                 for guard in timer.pending(vm.memory(), fact) {
                     let Some(next) = reserve(&bounds, *id) else {
                         continue;
@@ -436,7 +444,14 @@ impl Index {
                 return vec![writer.command];
             }
             if required.is_none() {
-                for route in self.world.routes(vm.memory(), fact, remaining) {
+                let setup = self
+                    .protections
+                    .approach(vm, fact)
+                    .map(|guard| (guard, remaining.saturating_sub(1)));
+                let requests = setup.into_iter().chain([(fact, remaining)]);
+                for route in
+                    requests.flat_map(|(target, left)| self.world.routes(vm.memory(), target, left))
+                {
                     if let Some(&first) = route.first()
                         && route
                             .iter()

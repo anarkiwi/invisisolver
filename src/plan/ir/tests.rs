@@ -790,3 +790,57 @@ fn carried_activation_and_removal_follow_value_origins() -> Result<()> {
         && r.requires.contains(&format!("in=#{box_id}:#{player}"))));
     Ok(())
 }
+
+#[test]
+#[ignore = "requires fixtures"]
+fn room_redirect_requires_a_bypass_until_the_item_is_held() -> Result<()> {
+    let (story, mut ir) = mailbox_fixture()?;
+    let mut vm = goal::boot(&story, 1)?;
+    begin(&mut vm, &[])?;
+    let id = |name| objects::resolve(name, &vm);
+    let who = id("cretin")?;
+    let item = id("leaflet")?;
+    let cargo = id("kitchen table")?;
+    let room = objects::parent(vm.memory(), cargo);
+    ir["dispatch"]["candidates"][0]["stages"][0]["sources"] =
+        json!([{"phase":"room","property":17}]);
+    ir["exits"] = json!({"exits":[{"object":room}]});
+    ir["objects"].as_array_mut().unwrap().push(json!({"id":room,
+        "fields":[{"property":17,"candidate_routine":10}]}));
+    ir["routines"].as_array_mut().unwrap().extend([
+        json!({"id":10,"instructions":[
+            {"pc":20,"op":"get_parent","operands":[{"small":item}]},
+            {"pc":21,"op":"je","operands":[{},{"variable":146},{"variable":16}],
+             "origins":[[{"result":20}]], "branch":{"when":true,"to":"rfalse"}},
+            {"pc":22,"guards":[{"pc":21,"when":false}],"call":{"targets":[11]}}
+        ]}),
+        json!({"id":11,"instructions":[{"effects":[{"kind":"move","object":{"variable":146}}]}]}),
+    ]);
+    let bind = |ir: &Value| -> Result<_> {
+        let mut safety = Safety::default();
+        let mut targets = BTreeSet::from([(cargo, who)]);
+        safety.bind_arrivals(&decode(ir, &vm)?, &vm, &mut targets);
+        Ok((safety, targets))
+    };
+    let (safety, targets) = bind(&ir)?;
+    assert!(targets.contains(&(item, who)));
+    let goal = Leaf::Parent(cargo, who);
+    assert!(safety.approach(&vm, &goal).is_none());
+    let visited = BTreeSet::from([22]);
+    safety.observe_arrival(&goal::View {
+        vm: &vm,
+        text: "",
+        visited: &visited,
+        ended: false,
+    });
+    assert_eq!(safety.approach(&vm, &goal), Some(&Leaf::Parent(item, who)));
+    ir["routines"].as_array_mut().unwrap().last_mut().unwrap()["instructions"][0] =
+        json!({"call":{"targets":[11]}});
+    assert!(!bind(&ir)?.1.contains(&(item, who)));
+    for input in ["open mailbox", "get leaflet"] {
+        vm.line(input)?;
+        vm.run(&BTreeSet::new())?;
+    }
+    assert!(safety.approach(&vm, &goal).is_none());
+    Ok(())
+}
