@@ -1,6 +1,6 @@
 //! Static prerequisites and live threats for ranking grounded actions.
 use super::{Index, Leaf, View, Vm};
-use crate::goal::Compare;
+use crate::goal::{Compare, global};
 use std::collections::{BTreeSet, HashMap, VecDeque};
 
 impl Index {
@@ -91,6 +91,37 @@ impl Index {
             }
         }
         effects
+    }
+
+    // A counter transition must match both ends of a grounded guarded write.
+    pub(crate) fn advances_counter<'a>(
+        &self,
+        command: usize,
+        before: &crate::vm::State,
+        vm: &Vm,
+        mut targets: impl Iterator<Item = &'a Leaf>,
+    ) -> bool {
+        targets.any(|fact| {
+            let Leaf::Global(slot, Compare::Eq, target) = *fact else {
+                return false;
+            };
+            if slot == 0 {
+                return false;
+            }
+            let at = crate::objects::globals(vm.memory()) as u32 + 2 * u32::from(slot);
+            let Some(raw) = before.snapshot().word(&vm.game.program, at) else {
+                return false;
+            };
+            let (old, value) = (raw as i16, global(vm.memory(), slot));
+            if !(old < value && value <= target || old > value && value >= target) {
+                return false;
+            }
+            let guard = Leaf::Global(slot, Compare::Eq, old);
+            let effect = Leaf::Global(slot, Compare::Eq, value);
+            self.effects[command].iter().any(|(writer, write)| {
+                *write == effect && self.writers[*writer].guards.contains(&guard)
+            })
+        })
     }
 
     pub(crate) fn threats(&self, vm: &Vm, id: usize, protected: &BTreeSet<Leaf>) -> BTreeSet<Leaf> {

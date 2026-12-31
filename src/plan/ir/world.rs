@@ -5,6 +5,7 @@ use super::{
 };
 mod navigation;
 mod recovery;
+mod transport;
 use anyhow::Result;
 pub(crate) use navigation::{Crossings, Step};
 pub(crate) use recovery::Barrier;
@@ -90,7 +91,9 @@ struct Return {
     capacity: Option<usize>,
 }
 
+#[derive(Default)]
 struct Edge {
+    vehicle: Option<u16>,
     to: u16,
     direction: usize,
     gate: Option<Gate>,
@@ -107,6 +110,7 @@ pub(super) struct Actor {
 
 #[derive(Default)]
 pub(crate) struct World {
+    transport: transport::Transport,
     access_writers: BTreeMap<(u16, u8), Vec<recovery::Writer>>,
     navigation: Option<std::cell::RefCell<navigation::Navigator>>,
     pub(super) rooms: BTreeSet<u16>,
@@ -151,6 +155,7 @@ impl World {
         self.rooms.extend([from, to]);
         let direction = self.word(word.into());
         self.exits.entry(from).or_default().push(Edge {
+            vehicle: None,
             to,
             direction,
             gate,
@@ -284,6 +289,7 @@ impl World {
             self.rooms.extend([from, to]);
             let direction = self.word(rule.command.clone());
             self.exits.entry(from).or_default().push(Edge {
+                vehicle: None,
                 to,
                 direction,
                 gate: None,
@@ -701,6 +707,9 @@ impl World {
     }
 
     pub(crate) fn routes(&self, mem: &[u8], fact: &Leaf, left: usize) -> Vec<Vec<usize>> {
+        if let Some(devices) = self.transport.devices.get(fact) {
+            return self.enable_crossing(mem, devices, left);
+        }
         let destination = match fact {
             Leaf::Room(name) => self.names.get(name).copied(),
             Leaf::Here(id) => Some(objects::parent(mem, *id)),
