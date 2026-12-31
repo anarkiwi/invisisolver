@@ -67,53 +67,82 @@ The report labels each site by the first level at which the target bytes can be 
 
 A `single_start` is a unique starting byte under the reported assumptions. For multiple starts, `start_range` gives an inclusive unsigned minimum, maximum and common stride. Z3 checks that both endpoints have witnesses and excludes out-of-range or misaligned starts. Gaps may remain within this range. The alias test uses the original constraints. These are local possibilities. The proof does not establish that a game execution realizes a particular operand assignment, that the inferred bounds hold throughout a playthrough or that any global has a closed writer list.
 
-## One new deposit
+## Simultaneous collection deposits
 
-This separate experiment reduces a collection goal to depositing one qualifying item.
-It leaves the story and its score rules unchanged. With the private files above
-and the release solver built, run
+This separate experiment asks for at least `--count` distinct new deposits
+in the same final state. The default is one. It preserves the story and its
+score rules, replacing the requested ending with a collection check.
+
+Use the private files above and a release build of the solver.
 
 ```sh
 python -m tools.offline.deposit "$dir/ir.json" "$dir/end.json" "$story" "$dir" \
-    --seed 1 --steps 1000000 --turns 24 >"$dir/deposit.json"
-jq '{status,collection,candidates,actions,item,replay}' "$dir/deposit.json"
+    --seed 1 --steps 1000000 --turns 100 --count 4 >"$dir/deposit.json"
+jq '{status,collection,requested,candidates,actions,feasible,retained,operators,
+     supported_targets,effect_steps,attempts,items,score:.replay.score}' "$dir/deposit.json"
 ```
 
-The compiler follows an assignment of the requested score through a guarded
-equality to a child and sibling traversal. It uses a positive attribute test on
-a unit increment to identify the counted items. It requires a unique match.
-The full target count remains in the report. The reduced goal is a new direct
-child of the recovered holder with that attribute.
+The query follows the requested score assignment back to an equality on
+a child and sibling traversal. A guarded unit increment identifies the
+attribute being counted. A unique match supplies the destination, attribute
+and full target count. Each eligible object outside the destination at
+the first prompt is a candidate. The instruction model computes that
+prompt within `--steps`.
 
-The instruction model supplies the first prompt memory within `--steps`.
-The Rust `--interactions` command indexes IR writers and parser forms without
-trying player commands. Starting at the alternative parent writes, the planner
-follows possession requirements, attribute writers and incoming room edges to
-a fixed point. Z3 chooses one grounded command per turn. It checks increasing
-lengths through `--turns`, updating the projected value written by each command
-and preserving every other modeled value.
+### Planning
 
-The projection supports a single actor, unary acquisition, binary transfers
-requiring possession, unary flag changes, and direct or attribute-gated exits.
-It uses initial container ancestry for location and treats global guards as
-fixed. It assumes a gate can be operated from the exit source. Parser ambiguity,
-nested visibility, additional effects, event routines and dynamic exits can
-invalidate a plan or hide a shorter one. `bounded-unsat` only covers the
-projection. The first satisfiable candidate is replayed once.
+1. The Rust `--interactions` index links IR writers to parser forms. The
+   projection recursively follows producers of parent changes, flags,
+   globals, possession, light and incoming room edges. It retains alternative
+   paths and groups simultaneous writes.
+2. A forward fixed point discards actions without support even when writes
+   persist forever. Backward pruning keeps producers of relevant facts.
+   Routes with no projected side effects become paths between the remaining
+   operators. The graph retains alternative paths with different guards.
+3. Z3 chooses one operator per step and enforces guards, updates, frame
+   conditions and a lower bound on simultaneous parent matches. It checks
+   increasing effect horizons. For multiple items with a recognized load
+   limit it minimizes peak carried weight at the first satisfiable horizon.
+   Single deposits use total travel length to break ties. If a selected
+   expansion exceeds the input cap, Z3 minimizes travel at that horizon.
+   Expanding the selected routes yields individual parser inputs.
+4. A fresh VM checks the proposed sequence. If the first unmatched effect
+   has an observed random guard, prefix audits identify its draw and
+   recurring callback. A second Z3 query schedules attempts and idle
+   actions for the supplied seed. Further constraints can release carried
+   objects after a capacity change and delay departure to avoid moving
+   actors. The complete sequence must pass a fresh replay from boot.
 
-Replay requires a strictly ordered witness for every turn. The command, starting
-room and projected effect identify alternative IR sites. Each witness requires
-its own guards at the preceding prompt, its PC in the execution trace and its
-effect at the next prompt. A movement PC identifies the exit reader. The report
-separates Z3's selected `model_pc` from `replayed_pcs` because an object handler
-can implement the same change as a general verb handler.
+`attempts` records input counts and the first unmatched turn for each
+proposal. Replay requires a strictly ordered witness for every input.
+Each witness checks the projected guards, a matching instruction PC and
+the primary effect. Equivalent handler paths can implement the same
+command, source room and effect. The report keeps the selected `model_pc`
+separate from the observed `replayed_pcs`.
 
-Only `verified` exits successfully. A fresh Rust VM checks the original story,
-the forbidden state, possession immediately before deposit, final direct
-containment, the counted attribute and the absence of death banners. This
-verdict concerns one transfer. A full win still requires the original ending.
-To repeat the replay independently, run
+Only `verified` exits successfully. The oracle checks the forbidden state,
+absence of death banners, possession immediately before each deposit,
+and the conjunction of all direct parent and counted attribute tests.
+Repeat the checks from boot or audit the instructions independently.
 
 ```sh
 target/release/invisisolver "$story" --oracle "$dir/deposit-oracle.json" "$dir/deposit-run.json"
+jq -r '.inputs[]' "$dir/deposit-run.json" >"$dir/commands"
+target/release/invisisolver "$story" --audit "$dir/ir.json" "$dir/commands" 1
 ```
+
+### Limits
+
+The projection uses one player, initial container ancestry, recognized
+handler shapes and a subset of possible effects. Ambiguous nouns, indirect
+writes, changing scope, nested loads and unmodeled events can hide valid
+plans or invalidate proposals. Random scheduling models one changing
+property per routine. Patrol separation assumes one step per input.
+`supported_targets` counts items with a retained writer, without proving
+individual or joint reachability.
+
+`--turns` caps the expanded replay. A selected expansion exceeding that cap
+returns `over-budget`. A failed replay without a supported refinement returns
+`rejected`. A `bounded-unsat` verdict covers only the projected operators and
+effect horizon. There is no shortest-input guarantee. Even a verified deposit
+query leaves the original ending to be proved separately.

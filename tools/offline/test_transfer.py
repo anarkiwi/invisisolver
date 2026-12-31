@@ -10,7 +10,8 @@ from . import deposit
 from .collection import Collection, recover
 from .model import Program
 from .test_model import _example
-from .transfer import Projection, solve
+from .transfer import Projection
+from .planning import solve
 
 
 def _count_ir():
@@ -201,10 +202,15 @@ def test_verdict(tmp_path, monkeypatch, capsys, passed):
         assert oracle["milestones"][1]["before"] == "in=#5:#4"
         assert oracle["never"] == end["never"]
         assert json.loads(args[4].read_text())["inputs"][-1] == "stow gem inside bin"
+        hits = {
+            m["id"]: int(m["id"].split("-")[1])
+            for m in oracle["milestones"]
+            if m["id"].startswith("turn-")
+        }
         return subprocess.CompletedProcess(
             args,
             int(not passed),
-            json.dumps({"passed": passed, "death_banners": 0, "met_at": {}}),
+            json.dumps({"passed": passed, "death_banners": 0, "met_at": hits}),
         )
 
     monkeypatch.setattr(subprocess, "run", invoke)
