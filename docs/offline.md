@@ -66,3 +66,54 @@ The report labels each site by the first level at which the target bytes can be 
 | `unchecked` | No target bytes were requested. |
 
 A `single_start` is a unique starting byte under the reported assumptions. For multiple starts, `start_range` gives an inclusive unsigned minimum, maximum and common stride. Z3 checks that both endpoints have witnesses and excludes out-of-range or misaligned starts. Gaps may remain within this range. The alias test uses the original constraints. These are local possibilities. The proof does not establish that a game execution realizes a particular operand assignment, that the inferred bounds hold throughout a playthrough or that any global has a closed writer list.
+
+## One new deposit
+
+This separate experiment reduces a collection goal to depositing one qualifying item.
+It leaves the story and its score rules unchanged. With the private files above
+and the release solver built, run
+
+```sh
+python -m tools.offline.deposit "$dir/ir.json" "$dir/end.json" "$story" "$dir" \
+    --seed 1 --steps 1000000 --turns 24 >"$dir/deposit.json"
+jq '{status,collection,candidates,actions,item,replay}' "$dir/deposit.json"
+```
+
+The compiler follows an assignment of the requested score through a guarded
+equality to a child and sibling traversal. It uses a positive attribute test on
+a unit increment to identify the counted items. It requires a unique match.
+The full target count remains in the report. The reduced goal is a new direct
+child of the recovered holder with that attribute.
+
+The instruction model supplies the first prompt memory within `--steps`.
+The Rust `--interactions` command indexes IR writers and parser forms without
+trying player commands. Starting at the alternative parent writes, the planner
+follows possession requirements, attribute writers and incoming room edges to
+a fixed point. Z3 chooses one grounded command per turn. It checks increasing
+lengths through `--turns`, updating the projected value written by each command
+and preserving every other modeled value.
+
+The projection supports a single actor, unary acquisition, binary transfers
+requiring possession, unary flag changes, and direct or attribute-gated exits.
+It uses initial container ancestry for location and treats global guards as
+fixed. It assumes a gate can be operated from the exit source. Parser ambiguity,
+nested visibility, additional effects, event routines and dynamic exits can
+invalidate a plan or hide a shorter one. `bounded-unsat` only covers the
+projection. The first satisfiable candidate is replayed once.
+
+Replay requires a strictly ordered witness for every turn. The command, starting
+room and projected effect identify alternative IR sites. Each witness requires
+its own guards at the preceding prompt, its PC in the execution trace and its
+effect at the next prompt. A movement PC identifies the exit reader. The report
+separates Z3's selected `model_pc` from `replayed_pcs` because an object handler
+can implement the same change as a general verb handler.
+
+Only `verified` exits successfully. A fresh Rust VM checks the original story,
+the forbidden state, possession immediately before deposit, final direct
+containment, the counted attribute and the absence of death banners. This
+verdict concerns one transfer. A full win still requires the original ending.
+To repeat the replay independently, run
+
+```sh
+target/release/invisisolver "$story" --oracle "$dir/deposit-oracle.json" "$dir/deposit-run.json"
+```
