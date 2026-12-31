@@ -145,6 +145,14 @@ impl<'a> Code<'a> {
         actions.unwrap_or_default()
     }
 
+    fn room_property(&self) -> Option<u64> {
+        rows(&self.dispatcher["stages"])
+            .iter()
+            .flat_map(|s| rows(&s["sources"]))
+            .find(|s| s["phase"] == "room")?["property"]
+            .as_u64()
+    }
+
     fn handler(&self, id: u64) -> Option<&'a [Value]> {
         let prop = rows(&self.dispatcher["stages"])
             .iter()
@@ -396,7 +404,7 @@ pub(super) fn build(
     vm: &mut Vm,
     spec: &Spec,
     inventory: bool,
-    recovery: Option<&crate::parser::Syntax>,
+    recovery: Option<(&crate::parser::Syntax, &BTreeSet<usize>)>,
 ) -> Result<Model> {
     let code = decode(ir, vm)?;
     let dispatcher = code.dispatcher;
@@ -416,7 +424,7 @@ pub(super) fn build(
         input::rules(&code, &mut rules);
         let (exits, actions) = rules.split_at_mut(handlers);
         world.bind_returns(&code, vm, exits, actions)?;
-        protections = safety::derive(&code, vm, spec, &mut rules);
+        protections = safety::derive(&code, vm, spec, &mut rules, recovery.is_some());
         let phases = spec.phases();
         let mut targets = BTreeSet::new();
         let mut goals = BTreeSet::new();
@@ -456,11 +464,16 @@ pub(super) fn build(
             protections.bind_arrivals(&code, vm, &mut targets);
         }
         world.bind(&code, vm, &targets);
-        if let Some(syntax) = recovery {
+        if let Some((syntax, winning)) = recovery {
+            world.bind_outcomes(&code, winning);
             world.bind_access(&code, vm, &targets, syntax);
             world.bind_transport(&code, vm, syntax);
+            world.bind_elevation(&code, vm, syntax);
             world.bind_boarding(&code, vm, &targets);
             world.bind_controls(&code, vm.memory(), syntax, &goals);
+            world.bind_joint(&code, vm, syntax);
+            world.bind_orders(&code, vm, syntax);
+            world.bind_interlock(&code, vm, syntax, &goals);
         }
     }
     eprintln!(

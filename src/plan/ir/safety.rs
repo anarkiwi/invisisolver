@@ -56,6 +56,7 @@ fn condition(test: &Value, when: bool) -> Option<Leaf> {
 pub(crate) struct Safety {
     pub(super) blocked: BTreeSet<u64>,
     pub(crate) activations: Vec<(Leaf, Leaf)>,
+    disabled: HashMap<Leaf, Leaf>,
     pub guards: HashMap<Leaf, Vec<Leaf>>,
     arrivals: HashMap<u16, Arrival>,
     deadlines: HashMap<u16, BTreeSet<Deadline>>,
@@ -126,6 +127,29 @@ fn bypass(code: &Code, body: &[Value], test: &Value, actor: u64) -> Option<(u16,
 }
 
 impl Safety {
+    pub(crate) fn disabled(&self, on: &Leaf, view: &goal::View) -> bool {
+        self.disabled.get(on).is_some_and(|g| g.holds(view))
+    }
+
+    // Keep an active device that supplies the same room predicate as a
+    // carried device whose handler rejects activation.
+    pub(crate) fn substitute(&self, view: &goal::View) -> Option<&Leaf> {
+        self.activations.iter().find_map(|(held, on)| {
+            let Leaf::Flag(_, bit, _) = *on else {
+                return None;
+            };
+            if !self.disabled(on, view) || !held.holds(view) || on.holds(view) {
+                return None;
+            }
+            self.activations.iter().find_map(|(other, active)| {
+                (matches!(*active,Leaf::Flag(_,b,_) if b==bit)
+                    && active.holds(view)
+                    && other.holds(view))
+                .then_some(other)
+            })
+        })
+    }
+
     pub(super) fn bind_arrivals(
         &mut self,
         code: &Code,
@@ -135,12 +159,7 @@ impl Safety {
         let Some(actor) = super::role(code.dispatcher, "actor") else {
             return;
         };
-        let Some(property) = rows(&code.dispatcher["stages"])
-            .iter()
-            .flat_map(|s| rows(&s["sources"]))
-            .find(|source| source["phase"] == "room")
-            .and_then(|s| s["property"].as_u64())
-        else {
+        let Some(property) = code.room_property() else {
             return;
         };
         let who = goal::global(vm.memory(), (actor - 16) as u8) as u16;
@@ -388,11 +407,20 @@ fn writers(code: &Code, vm: &Vm, safe: &Leaf, output: &mut Vec<Rule>) {
     }
 }
 
-pub(super) fn derive(code: &Code, vm: &Vm, spec: &Spec, output: &mut Vec<Rule>) -> Safety {
-    let mut result = Safety {
-        activations: portable(code, vm, output),
-        ..Safety::default()
-    };
+pub(super) fn derive(
+    code: &Code,
+    vm: &Vm,
+    spec: &Spec,
+    output: &mut Vec<Rule>,
+    destination: bool,
+) -> Safety {
+    let mut result = Safety::default();
+    result.activations = portable(
+        code,
+        vm,
+        output,
+        destination.then_some(&mut result.disabled),
+    );
     let sinks = sinks(code, vm, spec);
     for body in code.bodies.values() {
         exclude_after_sinks(body, &sinks, &mut result.blocked);
@@ -459,7 +487,34 @@ fn room_checks(code: &Code) -> BTreeSet<(u64, u64)> {
     checks
 }
 
-fn portable(code: &Code, vm: &Vm, output: &mut Vec<Rule>) -> Vec<(Leaf, Leaf)> {
+fn disabled_by(code: &Code, item: u16, action: u64) -> Option<Leaf> {
+    let body = code.handler(item.into())?;
+    for stop in body
+        .iter()
+        .filter(|s| s["op"] == "print_ret" && code.actions(body, s).contains(&action))
+    {
+        for (test, yes) in guards(body, stop) {
+            if let Some(flag @ Leaf::Flag(id, _, true)) = condition(test, yes)
+                && id == item
+                && body.iter().any(|resume| {
+                    resume["op"] == "rfalse"
+                        && code.actions(body, resume).contains(&action)
+                        && guards(body, resume).any(|(t, w)| t["pc"] == test["pc"] && !w)
+                })
+            {
+                return Some(flag);
+            }
+        }
+    }
+    None
+}
+
+fn portable(
+    code: &Code,
+    vm: &Vm,
+    output: &mut Vec<Rule>,
+    mut disabled: Option<&mut HashMap<Leaf, Leaf>>,
+) -> Vec<(Leaf, Leaf)> {
     let mut options = BTreeSet::new();
     let Some(direct) = super::role(code.dispatcher, "direct") else {
         return vec![];
@@ -509,6 +564,12 @@ fn portable(code: &Code, vm: &Vm, output: &mut Vec<Rule>) -> Vec<(Leaf, Leaf)> {
                 for item in 1..=vm.game.objects() {
                     if objects::flag(vm.memory(), item, class as u8) {
                         options.insert((item, bit as u8));
+                        if let Some(disabled) = disabled.as_deref_mut()
+                            && let Some(action) = row["action"].as_u64()
+                            && let Some(flag) = disabled_by(code, item, action)
+                        {
+                            disabled.insert(Leaf::Flag(item, bit as u8, true), flag);
+                        }
                     }
                 }
             }
