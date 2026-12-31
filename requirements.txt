@@ -4,3 +4,4 @@ pyfixturecache==0.1.0
 dezorkify==0.3.0
 numpy==2.5.5
 networkx==3.7
+z3-solver==5.5.0.0

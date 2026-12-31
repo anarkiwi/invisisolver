@@ -11,3 +11,6 @@ strict-reasons = true
 
 [tool.pylint.main]
 source-roots = ["."]
+
+[tool.coverage.run]
+omit = ["tools/offline/test_*.py"]

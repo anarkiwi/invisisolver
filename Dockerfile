@@ -49,4 +49,4 @@ COPY tests/study.json tests/study-stories.json tests/study-discovery.json tests/
 COPY tests/oracles/zork1.json tests/oracles/
 COPY tests/plans/house.json tests/plans/
 COPY tests/scripts/zork1.rhai tests/scripts/
-RUN pytest -p no:pysayme -n auto --dist=worksteal --ignore=tools/test_scripts.py --cov=tools.study --cov=tools.survey --cov=tools.premise --cov=tools.progress --cov-fail-under=86
+RUN pytest -p no:pysayme -n auto --dist=worksteal --ignore=tools/test_scripts.py --cov=tools.study --cov=tools.survey --cov=tools.premise --cov=tools.progress --cov=tools/offline --cov-fail-under=86
