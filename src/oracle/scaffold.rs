@@ -274,6 +274,7 @@ type Projection<'a> = (
     BTreeSet<&'a str>,
     Vec<(usize, usize)>,
 );
+type Source<'a> = (std::rc::Rc<Node<'a>>, Priority, usize);
 struct Branch<'a> {
     node: std::rc::Rc<Node<'a>>,
     commands: std::vec::IntoIter<usize>,
@@ -307,6 +308,8 @@ struct Search {
     impossible_prunes: usize,
     #[serde(skip_serializing_if = "is_zero")]
     ordering_repairs: usize,
+    #[serde(skip_serializing_if = "is_zero")]
+    counter_continuations: usize,
     last_progress_probe: usize,
 }
 
@@ -392,6 +395,7 @@ impl<'a> Frontier<'a> {
         path: Vec<usize>,
         ready: Vec<Job>,
         turn: &crate::vm::Turn,
+        before: Option<&State>,
     ) {
         let n = path.len();
         let left = self.depth - n;
@@ -439,6 +443,7 @@ impl<'a> Frontier<'a> {
         let mut distance = None;
         let mut commands: BTreeSet<_> = prep.iter().copied().collect();
         let mut repeat = false;
+        let mut counter = false;
         let mut recovery = BTreeSet::new();
         for job in ready {
             let (facts, via) = self.goals.target(job, self.monitor, &h);
@@ -456,6 +461,18 @@ impl<'a> Frontier<'a> {
                 && path.last().is_some_and(|&id| {
                     suggestions.contains(&id) && facts.iter().any(|fact| index.retry(vm, id, fact))
                 });
+            if let (Some(prior), Some(&id), Job::Step(i)) = (before, path.last(), job)
+                && suggestions.contains(&id)
+                && index.advances_counter(
+                    id,
+                    prior,
+                    vm,
+                    facts.iter().chain(&self.goals.preparation[i]),
+                )
+            {
+                counter = true;
+                recovery.insert(id);
+            }
             if ranks.is_some()
                 && let Job::Step(i) = job
                 && let Some(Some(cursor)) = h.cursors.get(&i)
@@ -472,6 +489,8 @@ impl<'a> Frontier<'a> {
             }
             commands.extend(suggestions);
         }
+        self.search.counter_continuations += usize::from(counter);
+        repeat |= counter;
         let (mut repairs, missing, mut stalled) = index.world.repairs(&commands);
         let mut postponed = BTreeSet::new();
         for (&id, barriers) in &self.access {
@@ -706,7 +725,7 @@ pub(crate) fn solve(
     let mut won = false;
     let mut limited = false;
     let start = Instant::now();
-    let mut next = Some((history, Vec::<usize>::new(), None::<Step>, None));
+    let mut next = Some((history, Vec::<usize>::new(), None::<Step>, None::<Source>));
     loop {
         if let Some((mut h, path, step, source)) = next.take() {
             let command = path.last().map(|&id| (id, index.commands[id].as_str()));
@@ -821,7 +840,8 @@ pub(crate) fn solve(
                     break;
                 }
                 if !turn.ended && !vm.asks_key() && n < depth && executed < budget {
-                    frontier.expand(&mut vm, h, path, ready, &turn);
+                    let before = source.as_ref().map(|(parent, _, _)| &parent.state);
+                    frontier.expand(&mut vm, h, path, ready, &turn, before);
                 }
             } else {
                 frontier.search.impossible_prunes += 1;

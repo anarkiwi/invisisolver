@@ -455,6 +455,7 @@ pub(super) fn build(
         world.bind(&code, vm, &targets);
         if let Some(syntax) = recovery {
             world.bind_access(&code, vm, &targets, syntax);
+            world.bind_transport(&code, vm, syntax);
         }
     }
     eprintln!(

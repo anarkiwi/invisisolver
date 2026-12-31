@@ -104,6 +104,7 @@ struct Metrics {
     cache_hits: usize,
     unreachable: usize,
     verified_steps: usize,
+    vehicle_crossings: usize,
     failed_steps: usize,
     unsafe_steps: usize,
     gates_resolved: usize,
@@ -274,6 +275,7 @@ impl World {
             nav.metrics.gates_resolved += 1;
         } else {
             nav.metrics.verified_steps += 1;
+            nav.metrics.vehicle_crossings += usize::from(self.exits[&from][edge].vehicle.is_some());
             nav.verified.insert(key);
             nav.visited.extend([from, dest]);
         }
@@ -337,6 +339,17 @@ impl World {
             return Err(None);
         }
         let mut steps = vec![];
+        if let Some(vehicle) = edge.vehicle
+            && objects::parent(mem, vehicle) != from
+        {
+            return Err(None);
+        }
+        let holder = objects::parent(mem, actor);
+        if let Some(&leave) = self.transport.leave.get(&holder)
+            && objects::parent(mem, holder) == from
+        {
+            steps.push((leave, Leaf::Parent(actor, holder)));
+        }
         if let Some(g) = edge.gate.filter(|&g| !holds(mem, g)) {
             let holder = objects::parent(mem, g.0);
             let test = Leaf::Flag(g.0, g.1, g.2);
@@ -346,12 +359,16 @@ impl World {
             steps.push((*self.gates.get(&g).ok_or_else(|| Some(test.clone()))?, test));
         }
         if !edge.checks.is_empty() && !self.actors[&actor].prefix.is_empty() {
-            return Err(None);
+            let room = self.transport.room.ok_or(None)?;
+            let origin = Leaf::Global(room, goal::Compare::Eq, from as i16);
+            if !edge.checks.iter().any(|(t, _)| *t == origin) {
+                return Err(None);
+            }
         }
         for (test, setup) in &edge.checks {
             let cmd = match *test {
                 Leaf::Global(slot, op, n) => {
-                    let v = if slot == 0 {
+                    let v = if slot == 0 || Some(slot) == self.transport.room {
                         from as i16
                     } else {
                         goal::global(mem, slot)

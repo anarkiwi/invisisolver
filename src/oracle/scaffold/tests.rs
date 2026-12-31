@@ -361,3 +361,32 @@ fn defer_live_return_while_a_machine_uses_the_item() -> Result<()> {
     assert_eq!(inputs[6]["conflicts"][0]["prefer_first"], "deliver");
     Ok(())
 }
+
+#[test]
+#[ignore = "requires fixtures"]
+fn continue_a_guarded_counter_when_the_vm_confirms_the_increment() -> Result<()> {
+    let (story, model, oracle) = case(
+        "timed",
+        json!([
+            {"command":"red","requires":[],"effects":["global:3=1"]},
+            {"command":"blue","requires":["global:3=1"],"effects":["global:4=1"]},
+            {"command":"open","requires":["global:5=1"],"effects":["global:6=1"]},
+            {"command":"wait","requires":["global:4=1","global:5=0"],"effects":["global:5=1"]},
+            {"command":"wait","requires":["global:5=1"],"effects":["global:5=2"]}
+        ]),
+        json!({"milestones":[
+            {"id":"signal","reach":"global:6=1"},
+            {"id":"tick","reach":"global:5=2"}
+        ],"require":{"any":["signal","tick"]},"win":"global:5=2"}),
+    )?;
+    let run = |model: &str, mode| solve(&story, model, &oracle.to_string(), 4, 1, 4, mode);
+    assert_eq!(run(&model, Mode::Causal)?["passed"], false);
+    let report = run(&model, Mode::Destination)?;
+    assert_eq!(report["passed"], true, "{report}");
+    assert_eq!(report["inputs"], json!(["red", "blue", "wait", "wait"]));
+    assert_eq!(report["search"]["counter_continuations"], 1);
+    let no_tick = run(&model.replace("wait", "look"), Mode::Destination)?;
+    assert_eq!(no_tick["passed"], false);
+    assert!(no_tick["search"]["counter_continuations"].is_null());
+    Ok(())
+}
