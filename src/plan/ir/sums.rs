@@ -1,6 +1,8 @@
 //! Recognize a global plus a returned sum over a container's children.
 use super::{literal, rows};
-use serde_json::{Value, json};
+use serde_json::Value;
+#[cfg(test)]
+use serde_json::json;
 use std::collections::HashMap;
 
 fn producer<'a>(body: &'a [Value], site: &Value, i: usize, op: &str) -> Option<&'a Value> {
@@ -70,7 +72,18 @@ fn reduction(routine: &Value, call: &Value) -> Option<(u64, u64)> {
     None
 }
 
-pub(super) fn derive(ir: &Value) -> Vec<Value> {
+#[derive(Debug, serde::Serialize)]
+pub(crate) struct Sum {
+    pub(crate) slot: u8,
+    pub(crate) base: u8,
+    pub(crate) container: u16,
+    pub(crate) property: u8,
+    routine: u64,
+    pc: u64,
+    helper: u64,
+}
+
+pub(crate) fn derive(ir: &Value) -> Vec<Sum> {
     let routines: HashMap<_, _> = rows(&ir["routines"])
         .iter()
         .filter_map(|r| Some((r["id"].as_u64()?, r)))
@@ -95,11 +108,22 @@ pub(super) fn derive(ir: &Value) -> Vec<Value> {
                 let [target] = rows(&call["call"]["targets"]) else {
                     continue;
                 };
-                if let Some(helper) = target.as_u64().and_then(|id| routines.get(&id))
+                if let Some(target) = target.as_u64()
+                    && let Some(helper) = routines.get(&target)
                     && let Some((container, property)) = reduction(helper, call)
-                    && container > 0
+                    && let Ok(container @ 1..) = u16::try_from(container)
+                    && let Ok(property @ 1..) = u8::try_from(property)
+                    && let (Some(routine), Some(pc)) = (r["id"].as_u64(), add["pc"].as_u64())
                 {
-                    out.push(json!({"routine":r["id"],"pc":add["pc"],"helper":target,"slot":slot-16,"base":base-16,"container":container,"property":property}));
+                    out.push(Sum {
+                        routine,
+                        pc,
+                        helper: target,
+                        slot: (slot - 16) as u8,
+                        base: (base - 16) as u8,
+                        container,
+                        property,
+                    });
                 }
             }
         }
@@ -124,13 +148,11 @@ mod tests {
                 {"pc":65,"op":"ret","return_origins":[{"variable":3},{"result":63}]}]}
         ]});
         assert_eq!(
-            derive(&ir),
-            vec![
-                json!({"slot":1,"base":4,"container":9,"property":6,"routine":50,"pc":52,"helper":60})
-            ]
+            json!(derive(&ir)),
+            json!([{"slot":1,"base":4,"container":9,"property":6,"routine":50,"pc":52,"helper":60}])
         );
         ir["routines"][0]["instructions"][0]["call"]["arguments"] = json!([{"small":7}]);
-        assert_eq!(derive(&ir)[0]["container"], 7);
+        assert_eq!(derive(&ir)[0].container, 7);
         ir["routines"][1]["instructions"][4]["return_origins"] = json!([{"variable":3}]);
         assert!(derive(&ir).is_empty());
     }

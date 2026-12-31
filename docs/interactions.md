@@ -42,3 +42,17 @@ This experimental mode extends [first-pass exploration](navigation.md#experiment
 * `predictions` counts offered and executed interaction probes, exact parser matches (`bound`) and probes with at least one confirmed prediction (`verified`). Confirmation needs the matching actor, action and objects, the predicted resulting value and the predicted instruction as the last writer changing that parent byte or attribute bit. The list `verified_writers` deduplicates those PCs.
 * `observed` covers every executed turn, including movement, background activity and failed branches. It classifies net object changes by matching writer PC and field. A concrete match fixes the target and bit where applicable. A dynamic match permits unknown components. A missing match lacks consistent writer evidence. Counter writes count changed global words at recovered setter PCs, including bookkeeping.
 * These counts describe exploration across branches. The final `verdict` comes from replay of the selected inputs only.
+
+## Planning from a winning total
+
+If a winning predicate compares a global to a target with `=`, `>=` or `>`, `--interact` checks whether [the recovered data flow](dependencies.md) computes that global by adding a base global to a sum over the direct children of a container. This uses the same calculation as `--derive`. The planner scans object property tables for the summed field. It gives the transfer planner each possible object and destination pair without changing the win predicate or adding any required milestones.
+
+At each prompt where the ending can be pursued, the planner checks the current total, property values and parents. It requests routes for positive contributors with a holder outside the destination. A route can start by moving an actor, opening an intervening container, picking up a contributor or putting it away. The VM executes one step before the planner checks the live state again. The queue favors higher deposited totals, objects already carried by an actor, shorter routes and higher values, in that order.
+
+The search can reuse the same step for the same object, holder, room and destination when the deposited amount improves or a different set of portable safeguards is active. Other changes can still require a retry that this policy skips. The planner cannot assume all positive objects can coexist, all properties are constant or every insertion immediately triggers recomputation. It keeps ordinary exploration available.
+
+```sh
+jq '.search.aggregates[] | {sum, contributors, items, base, deposited, value, consistent}' target/zork1-search.json
+```
+
+The report describes the state selected for replay. Each `sum` identifies the output and base global slots, helper, instruction, property and container. The contributor count includes all positive objects, even inaccessible ones. The `items` map records positive direct children and their individual values. The signed `deposited` total also accounts for negative children. The `consistent` check compares the observed global to the sum plus the observed base with VM word arithmetic. A consistent result does not prove a maximum or a win.

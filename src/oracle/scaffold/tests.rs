@@ -458,3 +458,79 @@ fn exploration_retries_can_advance_an_unobserved_clock() -> Result<()> {
     assert_eq!(retried["verdict"]["win"], true);
     Ok(())
 }
+
+#[test]
+#[ignore = "requires fixtures"]
+fn recovered_child_sum_routes_two_contributors_from_only_a_numeric_target() -> Result<()> {
+    let story = fs::read("target/aggregate.z3")?;
+    let vm = crate::goal::boot(&story, 1)?;
+    let tray = crate::objects::resolve("tray", &vm)?;
+    let mut ir = json!({
+        "schema":[1,5],"version":3,"story":{"sha256":vm.game.program.story().sha256()},
+        "dispatch":{"perform":1,"candidates":[{"routine":1,"actor":[19],"direct":[20],"indirect":[21],"action":[22],
+           "stages":[{"pc":2,"sources":[{"phase":"actor"}]}]}]},
+        "dictionary":[],"objects":[],
+        "dependencies":{"regions":[],"contexts":[],"summaries":[]},
+        "outcomes":{"alternatives":[]},
+        "syntax":{"alternatives":[
+            {"action":1,"arity":1,"slots":[{}],"aliases":[{"text":"take"}],"handler":{"address":6}},
+            {"action":2,"arity":2,"slots":[{},{"preposition":1,"aliases":[{"text":"in"}]}],"aliases":[{"text":"put"}],"handler":{"address":8}}]},
+        "routines":[{"id":1,"entry":1,"instructions":[]},
+            {"id":6,"instructions":[{"effects":[{"kind":"move","object":{"variable":20},"parent":{"variable":19}}]}]},
+            {"id":8,"instructions":[{"effects":[{"kind":"move","object":{"variable":20},"parent":{"variable":21}}]}]},
+            {"id":50,"instructions":[
+                {"pc":51,"op":"call","call":{"targets":[60],"arguments":[{"small":tray}]}},
+                {"pc":52,"op":"add","origins":[[{"result":51}],[{"variable":23}]],"store":17}]},
+            {"id":60,"locals":[0,0,0],"instructions":[
+                {"pc":61,"op":"get_child","store":2,"origins":[[{"variable":1}]]},
+                {"pc":62,"op":"get_prop","operands":[{},{"small":4}],"origins":[[{"result":61},{"result":64}]]},
+                {"pc":63,"op":"add","store":3,"operands":[{"variable":3},{}],"origins":[[{"variable":3},{"result":63}],[{"result":62}]]},
+                {"pc":64,"op":"get_sibling","store":2,"operands":[{"variable":2}]},
+                {"pc":65,"op":"ret","return_origins":[{"variable":3},{"result":63}]}]}]
+    });
+    for (i, name) in ["tray", "disk", "bead", "blank"].iter().enumerate() {
+        let id = crate::objects::resolve(name, &vm)?;
+        ir["dictionary"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"address":i+1,"text":name}));
+        ir["objects"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"id":id,"name":name,"properties":[{"data":[0,i+1]}]}));
+    }
+    let spec = json!({"version":2,"story_sha256":ir["story"]["sha256"],"milestones":[{"id":"boot","reach":{"not":"death"}}],"require":"boot","win":"score=12"});
+    let run = |ir: &Value| {
+        solve(
+            &story,
+            &ir.to_string(),
+            &spec.to_string(),
+            4,
+            1,
+            4,
+            Mode::Interact,
+        )
+    };
+    let result = run(&ir)?;
+    assert_eq!(result["passed"], true, "{result}");
+    assert_eq!(
+        result["inputs"],
+        json!([
+            "take disk",
+            "put disk in tray",
+            "take bead",
+            "put bead in tray"
+        ])
+    );
+    let report = &result["search"]["aggregates"][0];
+    assert_eq!(report["value"], 12);
+    assert_eq!(report["base"], 3);
+    assert_eq!(report["deposited"], 9);
+    assert_eq!(report["contributors"], 2);
+    assert_eq!(report["consistent"], true);
+    ir["routines"][3]["instructions"][1]["store"] = json!(24);
+    let unrelated = run(&ir)?;
+    assert_eq!(unrelated["executed"], 0);
+    assert_eq!(unrelated["passed"], false);
+    Ok(())
+}

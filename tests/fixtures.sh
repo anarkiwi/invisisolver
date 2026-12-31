@@ -10,6 +10,7 @@ inform6 -v3 tests/discovery.inf target/discovery.z3
 inform6 -v3 tests/deadline.inf target/deadline.z3
 inform6 -v3 tests/history.inf target/history.z3
 inform6 -v3 tests/counter.inf target/counter.z3
+inform6 -v3 tests/aggregate.inf target/aggregate.z3
 inform6 -v4 tests/windows.inf target/windows.z4
 inform6 -v5 tests/windows.inf target/windows.z5
 if [ ! -f target/zork1.z3 ]; then

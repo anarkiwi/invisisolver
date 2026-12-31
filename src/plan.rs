@@ -7,7 +7,7 @@ use crate::{
     vm::Vm,
 };
 use anyhow::{Context, Result, bail, ensure};
-pub(crate) use ir::{Barrier, Crossings, Interactions, Step, derive, interactions};
+pub(crate) use ir::{Barrier, Crossings, Interactions, Step, Sum, derive, interactions, sums};
 use serde::Deserialize;
 use std::collections::{BTreeSet, HashMap, VecDeque};
 
