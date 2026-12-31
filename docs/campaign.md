@@ -19,11 +19,12 @@ Each row lists the retained milestones at 10,000 probes for the three seeds in o
 | Actor handoffs and ordering repairs | 35, 30, 21 | 282, 250, 155 | 7, 7, 7 | 0 |
 | Actor-relative transport and counters | 37, 30, 21 | 292, 250, 155 | 8, 8, 8 | 0 |
 | Guarded arrivals and boarding | 38, 32, 21 | 302, 270, 155 | 8, 8, 8 | 0 |
+| Shared cargo and resource controls | 41, 32, 21 | 325, 270, 155 | 8, 8, 8 | 0 |
 
-At 100 and 1,000 probes all revisions retained identical counts and scores. At 10,000 probes the pending frontier for the handoff and ordering comparison on seed 1 changed from 28,045 to 13,135 commands in Zork I and from 10,054 to 10,215 in Suspended. The new Suspended branches verified the fuse and cable handoffs and access to the secondary channel. Zork I avoided a premature milestone by reversing a flag before entering a room.
+At 100 and 1,000 probes all revisions retained identical counts and Zork I scores. At 10,000 probes the pending frontier for the handoff and ordering comparison on seed 1 changed from 28,045 to 13,135 commands in Zork I and from 10,054 to 10,215 in Suspended. The new Suspended branches verified the fuse and cable handoffs and access to the secondary channel. Zork I avoided a premature milestone by reversing a flag before entering a room.
 
 ## Open investigations
 
-- Suspended reached the camera through a conditional crossing and a vehicle on all three seeds. The final counter already exceeds the oracle target after the 86-input replay. Investigate earlier resource control and the final handler prerequisites.
-- Zork I recovered the figurine. The best path loses its portable light during a late crossing. Check alternative lighting, travel order and delivery of equipment through the basket.
-- After resolving these dependencies, measure whether safe action reordering, resource tracking or reuse of local plans reduces remaining probes. Test new victory inference on independent cases.
+- Suspended retained eight milestones in 113 inputs. A separate check confirmed the exact resource target on all three seeds. The displayed score fell from 31 to zero at 10,000 probes because this field tracks the current penalty. The planner still needs to derive repair prerequisites and the final action from the handlers. Independent VM experiments confirmed a 154-input route can pass the full oracle with seed-dependent final bindings. These diagnostic results are excluded from the search table.
+- Zork I now completes the basket deliveries. Investigate portable lighting and the remaining river and buried treasure objectives.
+- Measure whether safe reordering, resource tracking or reuse of local plans reduces remaining probes. Test new victory inference on independent cases.

@@ -844,3 +844,54 @@ fn room_redirect_requires_a_bypass_until_the_item_is_held() -> Result<()> {
     assert!(safety.approach(&vm, &goal).is_none());
     Ok(())
 }
+
+#[test]
+#[ignore = "requires fixtures"]
+fn inventory_gate_only_relaxes_the_actor_scan_on_departure() -> Result<()> {
+    let (story, mut ir) = mailbox_fixture()?;
+    let mut vm = goal::boot(&story, 1)?;
+    begin(&mut vm, &[])?;
+    let from = goal::global(vm.memory(), 0) as u16;
+    let to = objects::resolve("North of House", &vm)?;
+    let gate = (17..=255u8)
+        .find(|&v| goal::global(vm.memory(), v - 16) == 0)
+        .unwrap();
+    ir["dispatch"]["candidates"][0]["stages"][0]["sources"] =
+        json!([{"phase":"room","property":17}]);
+    ir["objects"].as_array_mut().unwrap().push(json!({"id":from,
+        "fields":[{"property":17,"candidate_routine":10}]}));
+    ir["exits"] = json!({"directions":[{"number":1,"words":["north"]}],
+        "exits":[{"object":from,"direction":1,"to":to,"kind":"global","global":gate}]});
+    ir["routines"].as_array_mut().unwrap().push(json!({"id":10,"instructions":[
+        {"pc":13,"op":"get_child","operands":[{"variable":146}]},
+        {"pc":14,"op":"store","operands":[{"small":gate},{"small":1}]},
+        {"pc":15,"op":"jz","origins":[[{"result":13}]]},
+        {"pc":16,"op":"store","operands":[{"small":gate},{"small":0}],"guards":[{"pc":15,"when":false}]}
+    ]}));
+    let bind = |ir: &Value| -> Result<World> {
+        let code = decode(ir, &vm)?;
+        let mut rules = vec![];
+        let mut world = code.exits(&mut rules);
+        world.bind_returns(&code, &vm, &mut rules, &[])?;
+        world.bind(&code, &vm, &BTreeSet::new());
+        world.compile(&mut |_| Ok(0))?;
+        Ok(world)
+    };
+    let goal = Leaf::Global(0, goal::Compare::Eq, to as i16);
+    let mut world = bind(&ir)?;
+    assert!(world.routes(vm.memory(), &goal, 1).is_empty());
+    world.enable_navigation();
+    assert_eq!(world.routes(vm.memory(), &goal, 1), [vec![0]]);
+    ir["routines"].as_array_mut().unwrap().last_mut().unwrap()["instructions"][0]["operands"][0]
+        ["variable"] = json!(88);
+    let mut other = bind(&ir)?;
+    other.enable_navigation();
+    assert!(other.routes(vm.memory(), &goal, 1).is_empty());
+    let before = vm.state();
+    assert!(!world.entered_unladen(&vm, &before));
+    vm.line("north")?;
+    vm.run(&Default::default())?;
+    assert!(world.entered_unladen(&vm, &before));
+    assert!(!other.entered_unladen(&vm, &before));
+    Ok(())
+}
