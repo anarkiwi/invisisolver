@@ -90,6 +90,23 @@ No run won. Both exploration modes returned eight inputs that replayed to 35 poi
 
 The first pass matched the room counts of the longer exploration runs on each seed. Suspended gained additional parser bindings during retries. An independent clock fixture needs a deferred command to win. These results measure how quickly the solver covers the map. They do not bound the work remaining to win either game.
 
+## Object interactions without intermediate objectives
+
+The [IR 1.5 interaction index](interactions.md) linked 129 of 267 syntax alternatives to 106 of 220 attribute or parent writer instructions in Zork I. In Suspended it linked 74 of 236 alternatives to 56 of 97 writers. These denominators include code outside command handlers. Several forms can reach the same instruction.
+
+The experiment compared `--interact` against `--explore-once` in one build using the ending-only oracle, depth 600 and seeds 1–3. Each row gives the range per seed. Bindings count distinct parser dispatches across the whole search. Confirmed probes count extra interaction attempts with an exact parser match and at least one predicted write verified in the VM. Sites count distinct confirmed instruction addresses.
+
+| Story | Mode | Budget | Executed | Bindings | Confirmed probes / interaction attempts | Sites |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Zork I | First pass | Both | 112–119 | 17 | — | — |
+| Zork I | Interact | 1,000 | 1,000 | 363–368 | 304–315 / 875–882 | 20–21 |
+| Zork I | Interact | 10,000 | 1,103–1,139 | 364–372 | 344–349 / 985–1,014 | 20–21 |
+| Suspended | First pass | Both | 407 | 57 | — | — |
+| Suspended | Interact | 1,000 | 1,000 | 143 | 18 / 186 | 2 |
+| Suspended | Interact | 10,000 | 10,000 | 2,374 | 2,765 / 7,854 | 18 |
+
+The reference at `13a32f5` reproduced all 24 selected verdicts. No run won. Room counts stayed at 20–24 for Zork I and 58 for Suspended. Zork I reached 39 points on seed 2 with interactions and 35 on the other seeds. The first pass reached 35 on all seeds. Suspended still returned an empty replay. Zork I stopped on novelty at the larger bound. Suspended had 804 unexecuted interaction offers there. A new parser binding can reuse an already observed writer, so counting bindings alone overstates progress toward distinct effects.
+
 ## Remaining work
 
 - Discover score-producing effects and link them to intermediate objectives without the supplied milestone graph.

@@ -49,11 +49,15 @@ pub(crate) fn child_address(mem: &[u8], id: u16) -> usize {
     entry(mem, id) + if wide(mem) { 10 } else { 6 }
 }
 
+pub(crate) fn parent_address(mem: &[u8], id: u16) -> usize {
+    entry(mem, id) + flags(mem)
+}
+
 pub(crate) fn parent(mem: &[u8], id: u16) -> u16 {
     if id == 0 {
         return 0;
     }
-    let at = entry(mem, id) + flags(mem);
+    let at = parent_address(mem, id);
     if wide(mem) {
         word(mem, at)
     } else {

@@ -477,7 +477,7 @@ dependencies = [
 [[package]]
 name = "dezorkify"
 version = "0.3.0"
-source = "git+https://github.com/anarkiwi/dezorkify?rev=b72655ac2060cf9dbbba2045f471395b6dfdf1e0#b72655ac2060cf9dbbba2045f471395b6dfdf1e0"
+source = "git+https://github.com/anarkiwi/dezorkify?rev=4da7a455e6cbc6dccc6443095f3257ecd9662eec#4da7a455e6cbc6dccc6443095f3257ecd9662eec"
 dependencies = [
  "clap",
  "cranelift",

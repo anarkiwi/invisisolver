@@ -1,4 +1,7 @@
 //! Ground a slice of the dezorkify ZIL sidecar against the original story.
+mod coverage;
+mod interactions;
+pub(crate) use interactions::{Interactions, interactions};
 mod facts;
 mod globals;
 mod handlers;

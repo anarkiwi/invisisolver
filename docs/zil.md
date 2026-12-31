@@ -1,12 +1,14 @@
 # Planning from recovered ZIL
 
-The experimental planner reads [dezorkify ZIL recovery data](https://github.com/anarkiwi/dezorkify/blob/b72655ac/docs/zil-ir.md). It links writes to candidate inputs, executes them in the original story and replays a solution from a fresh start. The player supplies a goal. The planner supplies the commands.
+The experimental planner reads [dezorkify ZIL recovery data](https://github.com/anarkiwi/dezorkify/blob/4da7a455/docs/zil-ir.md). It links writes to candidate inputs, executes them in the original story and replays a solution from a fresh start. The player supplies a goal. The planner supplies the commands.
+
+[Object interactions](interactions.md) use V3 IR 1.5 to list potential commands by affected object and test predictions during exploration.
 
 For full games, [`--solve`](solve.md) combines recovered actions with a hand-authored domain and a victory oracle.
 
 ## Experimental planner
 
-[Build the solver and prepare the fixtures](../README.md#build). Separately install dezorkify with `zil --ir` and its [matching MLIR plugin](https://github.com/anarkiwi/dezorkify/blob/b72655ac/docs/zil.md#mlir-setup). The runtime dependency pinned by Cargo provides the VM. Regenerate older sidecars with the CLI and plugin at the pinned revision. The solver requires IR 1.4 or later in the 1.x series.
+[Build the solver and prepare the fixtures](../README.md#build). Separately install dezorkify with `zil --ir` and its [matching MLIR plugin](https://github.com/anarkiwi/dezorkify/blob/4da7a455/docs/zil.md#mlir-setup). The runtime dependency pinned by Cargo provides the VM. Regenerate older sidecars with the CLI and plugin at the pinned revision. The solver requires IR 1.4 or later in the 1.x series.
 
 ```sh
 umask 077
@@ -63,7 +65,7 @@ Routing also considers global gates and guarded literal destinations returned by
 
 ### Scheduled effects
 
-In V3 the planner consumes [story-managed queues](https://github.com/anarkiwi/dezorkify/blob/b72655ac/docs/zil-ir.md#story-managed-queues) from `effect_paths.queues`. A missing queue disables this inference. At each prompt it evaluates supported zero tests and clock comparisons into the scanner, reads the current base and starting offset, and checks each record's enable flag, delay and packed callback. Record offsets and stride are bytes.
+In V3 the planner consumes [story-managed queues](https://github.com/anarkiwi/dezorkify/blob/4da7a455/docs/zil-ir.md#story-managed-queues) from `effect_paths.queues`. A missing queue disables this inference. At each prompt it evaluates supported zero tests and clock comparisons into the scanner, reads the current base and starting offset, and checks each record's enable flag, delay and packed callback. Record offsets and stride are bytes.
 
 A callback context can lead to writes in helpers and to enabled registrations of other callbacks. A lookup by itself can identify an existing record. Scheduling a successor requires a nonzero enable write and no conflicting or unknown enable or delay writes. An inventory traversal can make possession of a particular object a prerequisite. For example, Zork I's thief can open the egg during a turn scan after acquiring it. Set `INVISISOLVER_TRACE=1` to inspect `queue` lines for potential effects. Replay determines which branches actually execute.
 

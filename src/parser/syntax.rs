@@ -274,7 +274,7 @@ impl Syntax {
             .cloned()
     }
 
-    pub(super) fn movement(&self, action: u16) -> bool {
+    pub(crate) fn movement(&self, action: u16) -> bool {
         self.movement.contains(&action)
     }
 

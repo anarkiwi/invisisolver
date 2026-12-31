@@ -1,4 +1,5 @@
 //! Actor-specific routes and prompt-by-prompt verification of their first steps.
+use super::super::coverage::Write;
 use super::*;
 use crate::goal::View;
 use dezorkify::{Observer, Op, decode};
@@ -6,6 +7,7 @@ use std::collections::VecDeque;
 
 #[derive(Default)]
 pub(crate) struct Crossings {
+    pub(crate) writes: Option<Vec<Write>>,
     last: Option<(u32, u32, u8)>,
     tests: Vec<(u32, u32, u8)>,
 }
@@ -13,6 +15,19 @@ pub(crate) struct Crossings {
 impl Observer for Crossings {
     const MEMORY: bool = true;
     const FLOW: bool = true;
+
+    fn write(&mut self, pc: u32, address: u32, size: u8, old: u16, new: u16) {
+        if let Some(writes) = &mut self.writes
+            && old != new
+        {
+            writes.push(Write {
+                pc,
+                at: address as usize,
+                size,
+                changed: old ^ new,
+            });
+        }
+    }
 
     fn read(&mut self, pc: u32, address: u32, size: u8, value: u16) {
         self.last = (size == 1).then_some((pc, address, value as u8));
@@ -32,6 +47,13 @@ impl Observer for Crossings {
 }
 
 impl Crossings {
+    pub(crate) fn recording(enabled: bool) -> Self {
+        Self {
+            writes: enabled.then(Vec::new),
+            ..Self::default()
+        }
+    }
+
     pub(super) fn observed_child(&self, vm: &Vm, holder: u16) -> Option<u16> {
         let layout = vm.game.program.story().layout();
         let mem = vm.memory();
@@ -155,7 +177,7 @@ impl Navigator {
 }
 
 impl World {
-    fn actor_room(&self, mem: &[u8], actor: u16) -> Option<u16> {
+    pub(super) fn actor_room(&self, mem: &[u8], actor: u16) -> Option<u16> {
         if self.actors[&actor].prefix.is_empty() {
             Some(goal::global(mem, 0) as u16)
         } else {

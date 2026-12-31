@@ -18,6 +18,8 @@ const USAGE: &str = "usage: invisisolver STORY GOAL DEPTH [SEED [--world|--world
        invisisolver STORY --parser [--ir=FILE] [--seed=N] [--from=FILE] [--aliases] [--pairs=none|profiles|active|all]
        invisisolver STORY --parser --bind=ACTOR:ACTION:DIRECT:INDIRECT [--ir=FILE] [--seed=N] [--from=FILE]
        invisisolver STORY --derive IR
+       invisisolver STORY --interactions IR [OBJECT]
+       invisisolver STORY --interact IR ORACLE DEPTH SEED BUDGET
        invisisolver STORY --compare ORACLE GRAPH
        invisisolver STORY --oracle MODEL RUN
        invisisolver STORY --audit IR COMMANDS SEED [PROBES] [--watch=HEX,...]
@@ -139,6 +141,17 @@ pub fn cli() -> Result<()> {
             println!("{}", parser::run(&fs::read(file)?, rest)?);
             Ok(())
         }
+        [file, flag, ir, rest @ ..] if flag == "--interactions" && rest.len() <= 1 => {
+            println!(
+                "{}",
+                plan::interactions(
+                    &fs::read(file)?,
+                    &serde_json::from_slice(&fs::read(ir)?)?,
+                    rest.first().map(String::as_str)
+                )?
+            );
+            Ok(())
+        }
         [file, flag, ir] if flag == "--derive" => {
             println!(
                 "{}",
@@ -197,6 +210,7 @@ pub fn cli() -> Result<()> {
                     | "--navigate"
                     | "--explore"
                     | "--explore-once"
+                    | "--interact"
             ) =>
         {
             let story = fs::read(file)?;
@@ -219,6 +233,7 @@ pub fn cli() -> Result<()> {
                 budget.parse()?,
                 match flag.as_str() {
                     "--causal" => oracle::scaffold::Mode::Causal,
+                    "--interact" => oracle::scaffold::Mode::Interact,
                     "--explore-once" => oracle::scaffold::Mode::ExploreOnce,
                     "--explore" => oracle::scaffold::Mode::Explore,
                     "--destination" | "--navigate" => oracle::scaffold::Mode::Destination,
