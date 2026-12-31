@@ -10,6 +10,7 @@ mod moves;
 mod safety;
 mod slice;
 mod sums;
+pub(crate) use sums::{Sum, derive as sums};
 mod timer;
 mod world;
 pub(super) use safety::Safety;

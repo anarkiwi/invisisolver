@@ -1,0 +1,50 @@
+Global location;
+Global score;
+Global turns;
+Global actor;
+Global direct;
+Global indirect;
+Global action;
+Global base = 3;
+Property reward;
+Object Lab "Lab";
+Object agent "agent" Lab;
+Object tray "tray" Lab;
+Object disk "disk" Lab with reward 7;
+Object bead "bead" Lab with reward 2;
+Object blank "blank" Lab with reward 0;
+Array line -> 80;
+Array tokens -> 34;
+
+[ Word n i;
+    i = 4 * n - 2;
+    return tokens->i * 256 + tokens->(i + 1);
+];
+
+[ Total holder item amount;
+    objectloop (item in holder) amount = amount + item.reward;
+    return amount;
+];
+
+[ Main;
+    location = Lab;
+    actor = agent;
+    line->0 = 79;
+    tokens->0 = 8;
+    score = base;
+    while (true) {
+        print "> ";
+        @sread line tokens;
+        if (tokens->1 < 2) continue;
+        switch (Word(2)) {
+            'disk': direct = disk;
+            'bead': direct = bead;
+            'blank': direct = blank;
+            default: continue;
+        }
+        if (Word(1) == 'take' && direct in Lab) move direct to actor;
+        if (Word(1) == 'put' && tokens->1 == 4 && Word(3) == 'in' &&
+            Word(4) == 'tray' && direct in actor) move direct to tray;
+        score = base + Total(tray);
+    }
+];

@@ -40,6 +40,8 @@ For a move with nonliteral operands the extractor follows reaching constants, eq
 
 The graph's `sums` array describes a global computed by adding a base global to a helper's return value. The helper must accumulate a property over a child and sibling traversal and return the accumulator. The graph records zero-based `slot` and `base`, the container and property numbers, and the calculation sites.
 
+The [interaction planner](interactions.md#planning-from-a-winning-total) consumes these sums directly from the IR. It can propose transfers using a numeric win condition alone.
+
 The report's `contributions` links direct deposits to milestones testing the resulting global. Each row identifies the source and target milestones, the item, its initial signed property value and a zero-based index into `sums`. Properties can change and a contribution alone cannot establish the requested total. Contributions remain separate from direct matches. Check simultaneous containment and the base value on replay before adding them up.
 
 ```sh

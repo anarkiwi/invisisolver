@@ -15,6 +15,7 @@ use std::{
     time::Instant,
 };
 
+mod aggregate;
 pub(crate) mod audit;
 mod explore;
 mod schedule;
@@ -100,6 +101,7 @@ enum Job {
 type Target<'a> = (&'a [Leaf], Option<&'a Leaf>);
 
 struct Goals {
+    aggregates: Vec<aggregate::Aggregate>,
     steps: Vec<Vec<Leaf>>,
     preparation: Vec<Vec<Leaf>>,
     targets: BTreeMap<(usize, usize), Vec<Leaf>>,
@@ -114,6 +116,7 @@ impl Goals {
             out
         };
         Self {
+            aggregates: vec![],
             targets: m
                 .machines
                 .iter()
@@ -154,6 +157,11 @@ impl Goals {
             .flatten()
             .chain(&self.win)
             .cloned()
+            .chain(
+                self.aggregates
+                    .iter()
+                    .flat_map(aggregate::Aggregate::placements),
+            )
             .collect();
         let spec = Spec::grounding(
             seed,
@@ -304,6 +312,7 @@ struct Node<'a> {
 
 type Priority = (
     bool,
+    Option<aggregate::Rank>,
     bool,
     bool,
     bool,
@@ -359,6 +368,8 @@ struct Recovery {
 
 #[derive(Default, serde::Serialize)]
 struct Search {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    aggregates: Vec<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     interactions: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -394,6 +405,7 @@ fn is_zero(n: &usize) -> bool {
 // Exact snapshots deduplicate branches with equivalent obligations. The smaller
 // projection of the position and goals affects priority only.
 struct Frontier<'a> {
+    contributions: aggregate::Routes,
     interactions: Option<crate::plan::Interactions>,
     recovery: Recovery,
     clear: Option<(usize, Vec<usize>)>,
@@ -559,6 +571,7 @@ impl<'a> Frontier<'a> {
                 }
             }
         }
+        let mut directed = BTreeMap::new();
         for &job in &ready {
             let (facts, via) = self.goals.target(job, self.monitor, &h);
             if facts.is_empty() && ranks.is_none() {
@@ -573,6 +586,10 @@ impl<'a> Frontier<'a> {
             };
             if job == Job::Win {
                 suggestions.extend(index.world.outcomes(vm.memory(), left));
+                directed = self
+                    .contributions
+                    .offers(&self.goals.aggregates, index, &view, left);
+                suggestions.extend(directed.keys().copied());
             }
             if facts.iter().any(|f| matches!(f, Leaf::Here(_)))
                 && suggestions.iter().any(|&id| index.advances_turns(id))
@@ -795,6 +812,7 @@ impl<'a> Frontier<'a> {
             // Keep speculative detours outside the world projection.
             let (mut routes, continuation) = index.world.offers(&commands, &repairs);
             let probes: Vec<_> = local.keys().copied().collect();
+            directed.retain(|id, _| commands.remove(id));
             routes.append(&mut local);
             // Ordinary moves can advance the same queue while pursuing another goal.
             let (advance, work): (Vec<_>, Vec<_>) = commands
@@ -833,17 +851,22 @@ impl<'a> Frontier<'a> {
                 } else {
                     (candidates, Vec::new())
                 };
-                (productive, novel, deferred)
+                (None, productive, novel, deferred)
             });
-            for (productive, novel, deferred) in
-                scheduled.chain([(false, probes, vec![]), (false, interactions, vec![])])
-            {
+            let transfers = directed
+                .into_iter()
+                .map(|(id, rank)| (Some(rank), true, vec![id], vec![]));
+            for (rank, productive, novel, deferred) in scheduled.chain(transfers).chain([
+                (None, false, probes, vec![]),
+                (None, false, interactions, vec![]),
+            ]) {
                 for (preferred, candidates) in [(true, novel), (false, deferred)] {
                     if candidates.is_empty() {
                         continue;
                     }
                     let priority = (
                         preferred,
+                        rank,
                         candidates[0] < index.commands.len(),
                         productive,
                         fresh || repeat,
@@ -883,7 +906,7 @@ pub(crate) fn solve(
             .cursors
             .retain(|i, _| monitor.machines.contains_key(i));
     }
-    let goals = Goals::compile(&monitor, &history);
+    let mut goals = Goals::compile(&monitor, &history);
     let explore = matches!(mode, Mode::Explore | Mode::ExploreOnce | Mode::Interact);
     let navigation = explore || mode == Mode::Destination;
     let causal = navigation || mode == Mode::Causal;
@@ -900,6 +923,7 @@ pub(crate) fn solve(
         None
     };
     let interactions = if mode == Mode::Interact {
+        goals.aggregates = aggregate::Aggregate::candidates(&model, &vm, &goals.win);
         let p = parser
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!("interactions require live parser bindings"))?;
@@ -922,6 +946,7 @@ pub(crate) fn solve(
     let scheduler = causal.then(|| schedule::Scheduler::new(&monitor, &goals, &index));
     let trace = std::env::var_os("INVISISOLVER_TRACE").is_some();
     let mut frontier = Frontier {
+        contributions: aggregate::Routes::default(),
         interactions,
         clear: None,
         helpers: BTreeMap::new(),
@@ -1085,6 +1110,11 @@ pub(crate) fn solve(
                 if won || progress > score {
                     score = progress;
                     best = path.clone();
+                    frontier.search.aggregates = goals
+                        .aggregates
+                        .iter()
+                        .map(|a| a.report(vm.memory()))
+                        .collect();
                     eprintln!(
                         "scaffold {}/{} milestones, {} state targets, {executed}/{budget} commands, {:.1} commands/s",
                         score.0,

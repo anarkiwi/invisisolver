@@ -107,8 +107,22 @@ The experiment compared `--interact` against `--explore-once` in one build using
 
 The reference at `13a32f5` reproduced all 24 selected verdicts. No run won. Room counts stayed at 20–24 for Zork I and 58 for Suspended. Zork I reached 39 points on seed 2 with interactions and 35 on the other seeds. The first pass reached 35 on all seeds. Suspended still returned an empty replay. Zork I stopped on novelty at the larger bound. Suspended had 804 unexecuted interaction offers there. A new parser binding can reuse an already observed writer, so counting bindings alone overstates progress toward distinct effects.
 
+## Routing contributors to a winning total
+
+The [aggregate planner](interactions.md#planning-from-a-winning-total) uses recovered child sums in `--interact`. Compare against the same mode at `292c8e8` using the same ending-only conditions, depth 600, seeds 1–3 and budgets of 1,000 and 10,000 probes.
+
+| Zork I | Reference | With contributor routes |
+| --- | ---: | ---: |
+| Replayed score at either budget | 35–39 | 55 |
+| Rooms visited at either budget | 20–24 | 23 |
+| Parser bindings at 1,000 probes | 363–368 | 137 |
+| Parser bindings at the larger bound | 364–372 | 880 |
+| Commands executed at the larger bound | 1,103–1,139 | 5,207 |
+
+The selected 25 inputs reached 44 base points plus 11 for two direct deposits. The reference VM checked the base, the final score, both parents and both property values on all six candidate replays. Score last improved at probe 107. The larger runs stopped on novelty. Concentrating on deposits reduced early parser coverage and cost one room on seed 2. Suspended had no matching sum and returned identical reports to the reference. Neither game won.
+
 ## Remaining work
 
-- Discover score-producing effects and link them to intermediate objectives without the supplied milestone graph.
+- Find actions that change the base of a recovered sum. Track the live dependencies that can make another contributor reachable.
 - Trace why the available Suspended actions run out after the initial resource controls. Generate assignments from the terminal guards when there is no supplied actor destination.
 - Test the inferred objectives on independent cases. Keep the destination policy experimental pending confirmation and owner acceptance.
