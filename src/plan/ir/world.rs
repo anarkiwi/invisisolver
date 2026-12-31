@@ -4,6 +4,7 @@ use super::{
     rows,
 };
 mod boarding;
+mod controls;
 mod navigation;
 mod recovery;
 mod transport;
@@ -111,6 +112,7 @@ pub(super) struct Actor {
 
 #[derive(Default)]
 pub(crate) struct World {
+    controls: Option<controls::Controls>,
     transport: transport::Transport,
     currents: BTreeMap<u16, u8>,
     boarding: BTreeMap<u16, boarding::Boarding>,
@@ -168,6 +170,45 @@ impl World {
         });
     }
 
+    // A room handler initializes an exit gate and can close it only while
+    // inspecting a carried item. Empty inventory suffices even if the last
+    // command left the global stale.
+    fn inventory_gate(code: &Code, room: u64, exit: &Value) -> Option<usize> {
+        let actor = role(code.dispatcher, "actor")?;
+        let property = rows(&code.dispatcher["stages"])
+            .iter()
+            .flat_map(|s| rows(&s["sources"]))
+            .find(|s| s["phase"] == "room")?["property"]
+            .as_u64()?;
+        let body = code.property_handler(room, property)?;
+        let gate = exit["global"].as_u64()?;
+        let mut writes = body
+            .iter()
+            .filter(|s| s["op"] == "store" && literal(&s["operands"][0]) == Some(gate));
+        let open = writes.next()?;
+        let close = writes.next()?;
+        if writes.next().is_some()
+            || literal(&open["operands"][1])? == 0
+            || literal(&close["operands"][1])? != 0
+            || !rows(&close["guards"]).starts_with(rows(&open["guards"]))
+        {
+            return None;
+        }
+        guards(body, close)
+            .any(|(check, when)| {
+                !when
+                    && check["op"] == "jz"
+                    && rows(&check["origins"][0]).iter().any(|src| {
+                        body.iter().any(|read| {
+                            read["op"] == "get_child"
+                                && read["pc"] == src["result"]
+                                && read["operands"][0]["variable"] == actor
+                        })
+                    })
+            })
+            .then_some(0)
+    }
+
     pub(super) fn record_global(&mut self, code: &Code, exit: &Value, rule: usize) {
         if let Some(from @ 1..=255) = exit["object"].as_u64()
             && let Some(to @ 1..=255) = exit["to"].as_u64()
@@ -178,7 +219,7 @@ impl World {
                 to: to as u16,
                 rule,
                 held: vec![],
-                capacity: None,
+                capacity: Self::inventory_gate(code, from, exit),
             });
         }
     }
@@ -556,6 +597,20 @@ impl World {
 
     pub(crate) fn actor(&self, id: u16) -> bool {
         self.actors.contains_key(&id)
+    }
+
+    pub(crate) fn entered_unladen(&self, vm: &Vm, before: &crate::vm::State) -> bool {
+        let room = goal::global(vm.memory(), 0) as u16;
+        let at = objects::globals(vm.memory()) as u32;
+        before
+            .snapshot()
+            .word(&vm.game.program, at)
+            .is_some_and(|from| {
+                from != room
+                    && self.exits.get(&from).is_some_and(|edges| {
+                        edges.iter().any(|e| e.to == room && e.capacity == Some(0))
+                    })
+            })
     }
 
     pub(crate) fn primary(&self) -> Option<u16> {

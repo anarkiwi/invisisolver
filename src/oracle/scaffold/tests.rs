@@ -390,3 +390,51 @@ fn continue_a_guarded_counter_when_the_vm_confirms_the_increment() -> Result<()>
     assert!(no_tick["search"]["counter_continuations"].is_null());
     Ok(())
 }
+
+#[test]
+#[ignore = "requires fixtures"]
+fn inventory_loan_requires_an_active_shared_load() -> Result<()> {
+    use super::{Goals, Monitor, View};
+    let load = json!({"all":["in=sword:trophy case", "in=brass lantern:trophy case"]});
+    let (story, _, oracle) = case(
+        "zork1",
+        json!([]),
+        json!({"milestones":[
+            {"id":"rest","reach":"in=sword:Living Room","live":true},
+            {"id":"load","reach":load,"before":load}
+        ], "require":["rest","load"], "win":"room=Kitchen"}),
+    )?;
+    let mut vm = crate::goal::boot(&story, 1)?;
+    let prefix = ["n", "e", "open window", "w", "w"].map(String::from);
+    crate::begin(&mut vm, &prefix)?;
+    let actor = Some(crate::objects::resolve("cretin", &vm)?);
+    let model = serde_json::from_value(oracle)?;
+    let (monitor, mut history) = Monitor::new(&model, &vm)?;
+    let goals = Goals::compile(&monitor, &history);
+    let mut check = |n: usize, vm: &crate::vm::Vm, loan: bool| {
+        let view = View {
+            vm,
+            text: "",
+            visited: &Default::default(),
+            ended: false,
+        };
+        monitor.observe(&mut history, &view, n, None);
+        assert_eq!(
+            goals
+                .loans(1, &monitor, &history, vm.memory(), actor)
+                .contains(&0),
+            loan
+        );
+        assert_eq!(history.progress(), usize::from(n == 0 || n == 3));
+    };
+    check(0, &vm, false);
+    for (n, line) in ["get sword", "get lantern", "drop sword"]
+        .into_iter()
+        .enumerate()
+    {
+        vm.line(line)?;
+        vm.run(&Default::default())?;
+        check(n + 1, &vm, n == 1);
+    }
+    Ok(())
+}

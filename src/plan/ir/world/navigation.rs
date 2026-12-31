@@ -371,6 +371,9 @@ impl World {
                 return Err(None);
             }
         }
+        let inventory_gate = self.navigation.is_some()
+            && edge.capacity == Some(0)
+            && from == goal::global(mem, 0) as u16;
         for (test, setup) in &edge.checks {
             let cmd = match *test {
                 Leaf::Global(slot, op, n) => {
@@ -379,7 +382,7 @@ impl World {
                     } else {
                         goal::global(mem, slot)
                     };
-                    if op.holds(v, n) {
+                    if op.holds(v, n) || inventory_gate && slot != 0 {
                         continue;
                     }
                     *setup
@@ -396,7 +399,7 @@ impl World {
             };
             steps.push((cmd.ok_or_else(|| Some(test.clone()))?, test.clone()));
         }
-        if let Some(max) = edge.capacity {
+        if let Some(max) = edge.capacity.filter(|&n| n > 0 || inventory_gate) {
             let load = (1..=objects::count(mem))
                 .filter(|&id| objects::parent(mem, id) == actor)
                 .count();

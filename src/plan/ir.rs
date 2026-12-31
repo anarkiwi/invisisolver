@@ -460,6 +460,7 @@ pub(super) fn build(
             world.bind_access(&code, vm, &targets, syntax);
             world.bind_transport(&code, vm, syntax);
             world.bind_boarding(&code, vm, &targets);
+            world.bind_controls(&code, vm.memory(), syntax, &goals);
         }
     }
     eprintln!(

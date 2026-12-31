@@ -168,6 +168,56 @@ impl Goals {
         Ok((index, facts))
     }
 
+    // Credit displaced live goals only while a temporary placement is in use.
+    // For a shared load, start the loan once another item is staged or held.
+    fn loans(
+        &self,
+        i: usize,
+        m: &Monitor,
+        h: &History,
+        mem: &[u8],
+        actor: Option<u16>,
+    ) -> BTreeSet<usize> {
+        let mut displaced = BTreeSet::new();
+        if h.live_missing.is_empty() || m.model.milestones[i].live == Some(true) {
+            return displaced;
+        }
+        let active = |item, dest| {
+            let holder = crate::objects::parent(mem, item);
+            holder == dest || Some(holder) == actor
+        };
+        let placements = self.preparation[i]
+            .iter()
+            .filter(|f| self.steps[i].contains(f));
+        for fact in placements.clone() {
+            let Leaf::Parent(item, dest) = *fact else {
+                continue;
+            };
+            if dest == 0 || !active(item, dest) {
+                continue;
+            }
+            let siblings = placements.clone().filter_map(|f| match *f {
+                Leaf::Parent(other, place) if place == dest && other != item => Some(other),
+                _ => None,
+            });
+            if siblings.clone().next().is_some()
+                && !siblings.clone().any(|other| active(other, dest))
+            {
+                continue;
+            }
+            for (j, step) in m.model.milestones.iter().enumerate() {
+                if h.live_missing.contains(step.id.as_str())
+                    && self.steps[j]
+                        .iter()
+                        .any(|target| Index::conflicts(fact, target))
+                {
+                    displaced.insert(j);
+                }
+            }
+        }
+        displaced
+    }
+
     fn preparing(&self, i: usize, h: &History) -> bool {
         !h.prepared[i]
             && !self.preparation[i].is_empty()
@@ -310,6 +360,8 @@ struct Search {
     ordering_repairs: usize,
     #[serde(skip_serializing_if = "is_zero")]
     counter_continuations: usize,
+    #[serde(skip_serializing_if = "is_zero")]
+    control_offers: usize,
     last_progress_probe: usize,
 }
 
@@ -429,13 +481,25 @@ impl<'a> Frontier<'a> {
             return;
         }
         self.search.expanded += 1;
-        let prep = index.preparations(vm, left);
+        let mut prep = index.preparations(vm, left);
         let view = View {
             vm,
             text: &turn.text,
             visited: &turn.visited,
             ended: turn.ended,
         };
+        // Retrieve active portable safeguards left on the far side of an inventory gate.
+        if before.is_some_and(|state| index.world.entered_unladen(vm, state)) {
+            for (held, on) in &index.protections.activations {
+                if let Leaf::Parent(item, _) = *held
+                    && crate::objects::parent(vm.memory(), item)
+                        == crate::goal::global(vm.memory(), 0) as u16
+                    && on.holds(&view)
+                {
+                    prep.extend(index.suggestions(vm, std::slice::from_ref(held), left, None));
+                }
+            }
+        }
         let ranks = self
             .scheduler
             .as_ref()
@@ -444,6 +508,7 @@ impl<'a> Frontier<'a> {
         let mut commands: BTreeSet<_> = prep.iter().copied().collect();
         let mut repeat = false;
         let mut counter = false;
+        let mut borrowed = BTreeSet::new();
         let mut recovery = BTreeSet::new();
         for job in ready {
             let (facts, via) = self.goals.target(job, self.monitor, &h);
@@ -494,6 +559,19 @@ impl<'a> Frontier<'a> {
                     .is_some_and(|target| !target.holds(&view))
             {
                 recovery.extend(suggestions.iter().copied());
+            }
+            if before.is_some()
+                && prep.is_empty()
+                && !suggestions.is_empty()
+                && let Job::Step(i) = job
+            {
+                let loans =
+                    self.goals
+                        .loans(i, self.monitor, &h, vm.memory(), index.world.primary());
+                if !loans.is_empty() {
+                    borrowed.extend(loans);
+                    recovery.extend(suggestions.iter().copied());
+                }
             }
             if ranks.as_ref().is_some_and(|s| s.borrowers.contains(&job)) {
                 recovery.extend(suggestions.iter().copied());
@@ -579,6 +657,19 @@ impl<'a> Frontier<'a> {
             repairs.retain(|id| !self.blocked.contains(*id));
             self.recovery.suppressed += total - commands.len() - repairs.len();
         }
+        if let Some(id) = index
+            .world
+            .regulate(vm.memory(), left, path.last().copied())
+            && !self.blocked.contains(id)
+        {
+            self.search.control_offers += 1;
+            postponed.append(&mut commands);
+            postponed.append(&mut repairs);
+            postponed.remove(&id);
+            repairs.insert(id);
+            stalled = true;
+            repeat = true;
+        }
         let distance = distance.unwrap_or_default();
         if !commands.is_empty() || !repairs.is_empty() || !postponed.is_empty() {
             let mem = vm.memory();
@@ -651,7 +742,7 @@ impl<'a> Frontier<'a> {
                 let priority = (
                     productive,
                     fresh || repeat,
-                    node.history.progress(),
+                    node.history.progress() + borrowed.len(),
                     node.history.achieved.len(),
                     repeat,
                     Reverse(n + distance + usize::from(!prep.is_empty())),

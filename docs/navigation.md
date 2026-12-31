@@ -97,3 +97,11 @@ For an active exact counter target, including preparation, destination search gi
 In destination mode, a room handler may move an actor away unless a particular object is in the room or carried. The planner watches for the guarded handler site during a route. If the actor ends up elsewhere, later attempts to reach an item in that room can first retrieve the protective object.
 
 An actor can board a portable vehicle when a matching parser action moves the actor inside. The planner checks for possessions whose presence leads to removal of the vehicle and offers to release them first. Boarding competes with unfinished preferred predecessors and ready live goals. Departures can use a table lookup feeding the room setter. When an active queue callback advances through a sequence of rooms containing the requested item downstream, the planner can spend turns following that sequence. The solver checks the current room, vehicle, callback and target again at each prompt. An exit from the vehicle requires the room attribute tested by the exit handler.
+
+## Shared cargo and timed controls
+
+When an unfinished placement temporarily displaces a live objective, the queue can credit that objective during staging. For a shared container, another member of the same load must already be staged or held. This affects queue order only. A fresh replay must still satisfy every live objective at the end.
+
+An exit global set by a room handler can be stale immediately after a drop. At departure, the planner checks for a handler that initializes the global and clears it under a carried-object test. It can then plan an empty-inventory crossing and retrieve active protective equipment on arrival.
+
+For a cumulative counter with an exact target, the planner looks for a queued routine that rebuilds a per-turn rate and adds it to the total. It can trace a measured value back to a table setting, invert offsets tested in a later phase, and clear switches that increase the rate. Commands use the recovered numeric parser bounds and live room access. `search.control_offers` counts expansions that prioritize these commands. The remaining commands stay on the frontier.

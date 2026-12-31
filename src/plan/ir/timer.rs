@@ -19,13 +19,13 @@ pub(crate) struct Timer {
     pub(crate) unit: bool,
 }
 
-fn origin<'a>(body: &'a [Value], operand: &Value) -> Option<&'a Value> {
+pub(super) fn origin<'a>(body: &'a [Value], operand: &Value) -> Option<&'a Value> {
     let [source] = rows(operand) else { return None };
     let pc = source["result"].as_u64()?;
     body.iter().find(|i| i["pc"] == pc)
 }
 
-fn slot(operand: &Value) -> Option<u8> {
+pub(super) fn slot(operand: &Value) -> Option<u8> {
     u8::try_from(operand["variable"].as_u64()?)
         .ok()?
         .checked_sub(16)
