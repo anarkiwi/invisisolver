@@ -457,6 +457,17 @@ impl<'a> Frontier<'a> {
                 None => index.suggestions(vm, facts, left, via),
                 Some(schedule) => schedule.jobs.get(&job).cloned().unwrap_or_default(),
             };
+            if facts.iter().any(|f| matches!(f, Leaf::Here(_)))
+                && suggestions.iter().any(|&id| index.advances_turns(id))
+            {
+                repeat = true;
+                recovery.extend(
+                    suggestions
+                        .iter()
+                        .copied()
+                        .filter(|&id| index.advances_turns(id)),
+                );
+            }
             repeat |= turn.random
                 && path.last().is_some_and(|&id| {
                     suggestions.contains(&id) && facts.iter().any(|fact| index.retry(vm, id, fact))
@@ -607,7 +618,7 @@ impl<'a> Frontier<'a> {
             // Ordinary moves can advance the same queue while pursuing another goal.
             let (advance, work): (Vec<_>, Vec<_>) = commands
                 .into_iter()
-                .partition(|&id| index.advances_turns(id));
+                .partition(|&id| index.advances_turns(id) && !recovery.contains(&id));
             let node = std::rc::Rc::new(Node {
                 helpers: std::mem::take(&mut self.helpers),
                 access: std::mem::take(&mut self.access),
@@ -699,6 +710,7 @@ pub(crate) fn solve(
     )?;
     if mode == Mode::Destination {
         index.world.enable_navigation();
+        monitor.watch.extend(index.protections.redirects());
     }
     let scheduler = causal.then(|| schedule::Scheduler::new(&monitor, &goals, &index));
     let trace = std::env::var_os("INVISISOLVER_TRACE").is_some();
@@ -807,12 +819,11 @@ pub(crate) fn solve(
                 }
             }
             let death = goal::death_banner(&turn.text);
-            index.world.observe_step(
-                step,
-                &view,
-                !death && h.failure.is_none() && !turn.ended && !vm.asks_key(),
-                &reads,
-            );
+            let safe = !death && h.failure.is_none() && !turn.ended && !vm.asks_key();
+            if safe && step.is_some() {
+                index.protections.observe_arrival(&view);
+            }
+            index.world.observe_step(step, &view, safe, &reads);
             if death {
                 frontier.search.death_prunes += 1;
             } else if h.failure.is_some() {

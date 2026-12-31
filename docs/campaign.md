@@ -18,11 +18,12 @@ Each row lists the retained milestones at 10,000 probes for the three seeds in o
 | `27911ab` | 32, 30, 21 | 262, 250, 155 | 4, 4, 4 | 0 |
 | Actor handoffs and ordering repairs | 35, 30, 21 | 282, 250, 155 | 7, 7, 7 | 0 |
 | Actor-relative transport and counters | 37, 30, 21 | 292, 250, 155 | 8, 8, 8 | 0 |
+| Guarded arrivals and boarding | 38, 32, 21 | 302, 270, 155 | 8, 8, 8 | 0 |
 
 At 100 and 1,000 probes all revisions retained identical counts and scores. At 10,000 probes the pending frontier for the handoff and ordering comparison on seed 1 changed from 28,045 to 13,135 commands in Zork I and from 10,054 to 10,215 in Suspended. The new Suspended branches verified the fuse and cable handoffs and access to the secondary channel. Zork I avoided a premature milestone by reversing a flag before entering a room.
 
 ## Open investigations
 
 - Suspended reached the camera through a conditional crossing and a vehicle on all three seeds. The final counter already exceeds the oracle target after the 86-input replay. Investigate earlier resource control and the final handler prerequisites.
-- Zork I has unresolved vehicle, basket and figurine objectives. Check actor movement into objects and handler effects on carried equipment.
+- Zork I recovered the figurine. The best path loses its portable light during a late crossing. Check alternative lighting, travel order and delivery of equipment through the basket.
 - After resolving these dependencies, measure whether safe action reordering, resource tracking or reuse of local plans reduces remaining probes. Test new victory inference on independent cases.
