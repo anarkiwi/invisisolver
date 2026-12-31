@@ -388,6 +388,24 @@ class Program:  # pylint: disable=too-many-instance-attributes
                 progress.update()
             return term, progress.n
 
+    def prompt_memory(self, steps):
+        """Materialize the ground memory image at the first line read."""
+        term, _ = self._reduce(steps)
+        if term.decl() != self.line:
+            raise ValueError("could not reduce boot to a line prompt")
+        image = bytearray(len(self.ir["initial_memory"]["bytes"]))
+        memory = term.arg(5)
+        seen = set()
+        while z3.is_store(memory):
+            address = memory.arg(1).as_long()
+            if address not in seen:
+                image[address] = memory.arg(2).as_long()
+                seen.add(address)
+            memory = memory.arg(0)
+        if not z3.is_const_array(memory) or memory.arg(0).as_long():
+            raise ValueError("expected ground stores over zeroed memory")
+        return image
+
     def query(self, timeout, steps):
         """Only Z3 selects input words and control flow."""
         solver = z3.Solver()
