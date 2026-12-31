@@ -5,7 +5,11 @@ use super::{
 };
 mod boarding;
 mod controls;
+mod elevation;
+mod interlock;
+mod joint;
 mod navigation;
+mod orders;
 mod recovery;
 mod transport;
 use anyhow::Result;
@@ -113,6 +117,10 @@ pub(super) struct Actor {
 #[derive(Default)]
 pub(crate) struct World {
     controls: Option<controls::Controls>,
+    elevation: BTreeMap<u16, elevation::Access>,
+    orders: orders::Orders,
+    interlock: Option<interlock::Interlock>,
+    joint: BTreeMap<u16, joint::Reveal>,
     transport: transport::Transport,
     currents: BTreeMap<u16, u8>,
     boarding: BTreeMap<u16, boarding::Boarding>,
@@ -120,6 +128,7 @@ pub(crate) struct World {
     navigation: Option<std::cell::RefCell<navigation::Navigator>>,
     pub(super) rooms: BTreeSet<u16>,
     exits: BTreeMap<u16, Vec<Edge>>,
+    outcomes: BTreeSet<(u16, usize)>,
     returns: Vec<Return>,
     release: BTreeMap<u16, usize>,
     pub(super) actors: BTreeMap<u16, Actor>,
@@ -175,11 +184,7 @@ impl World {
     // command left the global stale.
     fn inventory_gate(code: &Code, room: u64, exit: &Value) -> Option<usize> {
         let actor = role(code.dispatcher, "actor")?;
-        let property = rows(&code.dispatcher["stages"])
-            .iter()
-            .flat_map(|s| rows(&s["sources"]))
-            .find(|s| s["phase"] == "room")?["property"]
-            .as_u64()?;
+        let property = code.room_property()?;
         let body = code.property_handler(room, property)?;
         let gate = exit["global"].as_u64()?;
         let mut writes = body
@@ -355,6 +360,7 @@ impl World {
                 actor.commands[id] = intern(format!("{}{word}", actor.prefix))?;
             }
         }
+        self.compile_joint(intern)?;
         self.words.clear();
         Ok(())
     }
@@ -611,6 +617,70 @@ impl World {
                         edges.iter().any(|e| e.to == room && e.capacity == Some(0))
                     })
             })
+    }
+
+    // A room callback can jump directly from an action comparison to an
+    // observed outcome without changing any persistent world predicate.
+    pub(super) fn bind_outcomes(&mut self, code: &Code, winning: &BTreeSet<usize>) {
+        let Some(action) = role(code.dispatcher, "action").filter(|_| !winning.is_empty()) else {
+            return;
+        };
+        let Some(prop) = code.room_property() else {
+            return;
+        };
+        let verbs = rows(&code.ir["syntax"]["alternatives"])
+            .iter()
+            .filter(|r| r["arity"] == 0)
+            .filter_map(|r| Some((r["action"].as_u64()?, aliases(r).next()?)))
+            .collect::<BTreeMap<_, _>>();
+        for id in code.exit_rooms() {
+            let Ok(room) = u16::try_from(id) else {
+                continue;
+            };
+            let Some(body) = code.property_handler(id, prop) else {
+                continue;
+            };
+            for test in body.iter().filter(|s| {
+                s["op"] == "je"
+                    && s["operands"][0]["variable"] == action
+                    && s["branch"]["when"] == true
+                    && s["branch"]["to"]
+                        .as_u64()
+                        .is_some_and(|at| winning.contains(&(at as usize)))
+            }) {
+                for verb in rows(&test["operands"])
+                    .iter()
+                    .skip(1)
+                    .filter_map(literal)
+                    .filter_map(|a| verbs.get(&a))
+                {
+                    let command = self.word((*verb).to_owned());
+                    self.outcomes.insert((room, command));
+                }
+            }
+        }
+    }
+
+    pub(crate) fn outcomes(&self, mem: &[u8], left: usize) -> Vec<usize> {
+        let Some(actor) = self.primary() else {
+            return vec![];
+        };
+        let from = goal::global(mem, 0) as u16;
+        self.outcomes
+            .iter()
+            .filter_map(|&(room, command)| {
+                let first = if room == from {
+                    command
+                } else {
+                    let path = self.route(mem, actor, from, room, 0)?;
+                    if path.len() >= left {
+                        return None;
+                    }
+                    *path.first()?
+                };
+                Some(self.actors[&actor].commands[first])
+            })
+            .collect()
     }
 
     pub(crate) fn primary(&self) -> Option<u16> {

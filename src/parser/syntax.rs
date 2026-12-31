@@ -105,8 +105,91 @@ impl Names {
     }
 }
 
+// Follow an actor assignment back to the input token enabling collective dispatch.
+fn joint_actor(ir: &Value) -> Option<(u16, String, String)> {
+    let dispatch = &ir["dispatch"];
+    let candidate = rows(&dispatch["candidates"])
+        .iter()
+        .find(|d| d["routine"] == dispatch["perform"])?;
+    let [actor] = rows(&candidate["actor"]) else {
+        return None;
+    };
+    let literal = |v: &Value| v["small"].as_u64().or_else(|| v["large"].as_u64());
+    let words = rows(&ir["dictionary"]);
+    let comma = words.iter().find(|w| w["text"] == ",")?["address"].as_u64()?;
+    let name = |n| word(words.iter().find(|w| w["address"] == n)?);
+    let bodies = rows(&ir["routines"])
+        .iter()
+        .map(|r| rows(&r["instructions"]));
+    for body in bodies
+        .clone()
+        .filter(|b| b.iter().any(|s| s["op"] == "sread"))
+    {
+        let separator = body.iter().find_map(|s| {
+            let [_, a, b] = rows(&s["operands"]) else {
+                return None;
+            };
+            if s["op"] != "je" {
+                return None;
+            }
+            let (a, b) = (literal(a)?, literal(b)?);
+            if a == comma {
+                name(b)
+            } else if b == comma {
+                name(a)
+            } else {
+                None
+            }
+        });
+        let Some(separator) = separator else { continue };
+        for set in body
+            .iter()
+            .filter(|s| s["op"] == "store" && literal(&s["operands"][1]) == Some(1))
+        {
+            let Some(mode @ 16..=255) = literal(&set["operands"][0]) else {
+                continue;
+            };
+            let marker = rows(&set["guards"])
+                .iter()
+                .filter(|g| g["when"] == true)
+                .find_map(|g| {
+                    let test = body
+                        .iter()
+                        .find(|i| i["pc"] == g["pc"] && i["op"] == "je")?;
+                    rows(&test["operands"])
+                        .iter()
+                        .skip(1)
+                        .filter_map(literal)
+                        .filter_map(name)
+                        .min_by_key(|w| w.len())
+                });
+            let Some(marker) = marker else { continue };
+            for main in bodies.clone() {
+                for write in main
+                    .iter()
+                    .filter(|s| s["op"] == "store" && literal(&s["operands"][0]) == actor.as_u64())
+                {
+                    if rows(&write["guards"]).iter().any(|g| {
+                        g["when"] == false
+                            && main.iter().any(|i| {
+                                i["pc"] == g["pc"]
+                                    && i["op"] == "jz"
+                                    && i["operands"][0]["variable"] == mode
+                            })
+                    }) && let Some(id @ 1..=255) = literal(&write["operands"][1])
+                    {
+                        return Some((id as u16, marker.to_string(), separator.to_string()));
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
 #[derive(Default)]
 pub(crate) struct Syntax {
+    pub(crate) joint: Option<(u16, String, String)>,
     forms: BTreeMap<u16, Forms>,
     verbs: BTreeMap<String, BTreeSet<u16>>,
     objects: Names,
@@ -116,7 +199,10 @@ pub(crate) struct Syntax {
 
 impl Syntax {
     pub(crate) fn new(ir: &Value) -> Self {
-        let mut index = Self::default();
+        let mut index = Self {
+            joint: joint_actor(ir),
+            ..Default::default()
+        };
         lexicon::visit(ir, |id, name| {
             if let Some(id) = id {
                 index.objects.add(id, name)
@@ -252,11 +338,30 @@ impl Syntax {
         out
     }
 
+    fn pair(&self, prefix: &str) -> Option<u16> {
+        let (id, marker, separator) = self.joint.as_ref()?;
+        let mut terms = prefix.split_whitespace();
+        let (tag, a, join, b) = (terms.next()?, terms.next()?, terms.next()?, terms.next()?);
+        (tag == marker
+            && join == separator
+            && a != b
+            && terms.next().is_none()
+            && self
+                .objects
+                .ids(a)
+                .any(|i| self.objects.ids(b).any(|j| i != j)))
+        .then_some(*id)
+    }
+
     pub(crate) fn intents(&self, line: &str) -> Vec<Intent> {
         let line = line.trim().to_ascii_lowercase();
         let (actors, body) = match line.split_once(',') {
             Some((who, rest)) => (
-                self.objects.ids(who.trim()).map(Some).collect(),
+                self.objects
+                    .ids(who.trim())
+                    .chain(self.pair(who))
+                    .map(Some)
+                    .collect(),
                 rest.trim(),
             ),
             None => (vec![None], line.as_str()),
@@ -308,6 +413,43 @@ impl Syntax {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn collective_dispatch_requires_two_distinct_names_and_the_recovered_join() {
+        let index = Syntax::new(&json!({
+            "dispatch":{"perform":1,"candidates":[{"routine":1,"actor":[30]}]},
+            "dictionary":[
+                {"address":30,"text":","},{"address":31,"text":"plus"},{"address":32,"text":"team"},
+                {"address":1,"text":"eva","data":[128]}, {"address":2,"text":"tom","data":[128]},
+                {"address":3,"text":"crate","data":[128]}, {"address":4,"text":"ev","data":[128]}
+            ],
+            "objects":[
+                {"id":1,"properties":[{"id":8,"data":[0,1,0,4]}]},
+                {"id":2,"properties":[{"id":8,"data":[0,2]}]},
+                {"id":3,"properties":[{"id":8,"data":[0,3]}]}
+            ],
+            "routines":[{"instructions":[
+                {"op":"sread"},{"op":"je","operands":[{},{"large":30},{"large":31}]},
+                {"pc":15,"op":"je","operands":[{"variable":3},{"large":32}]},
+                {"op":"store","operands":[{"small":40},{"small":1}],"guards":[{"pc":15,"when":true}]}
+            ]},{"instructions":[
+                {"pc":16,"op":"jz","operands":[{"variable":40}]},
+                {"op":"store","operands":[{"small":30},{"small":4}],"guards":[{"pc":16,"when":false}]}
+            ]}],
+            "syntax":{"alternatives":[{"action":5,"arity":1,"aliases":[{"text":"lift"}],"slots":[{}]}]}
+        }));
+        assert_eq!(
+            index.intents("team eva plus tom, lift crate"),
+            [Intent {
+                actor: Some(4),
+                action: 5,
+                direct: 3,
+                indirect: 0
+            }]
+        );
+        assert!(index.intents("team eva plus ev, lift crate").is_empty());
+        assert!(index.intents("team eva or tom, lift crate").is_empty());
+    }
 
     #[test]
     fn addressed_binary_forms_preserve_ambiguity_and_slot_order() {

@@ -161,7 +161,9 @@ impl Goals {
         );
         let mut probe = Vm::new(&vm.game, seed);
         let index = if let Some(syntax) = syntax {
-            Index::destination(&model, &mut probe, &spec, syntax)?
+            let mut winning = BTreeSet::new();
+            monitor.win.addresses(&mut winning);
+            Index::destination(&model, &mut probe, &spec, syntax, &winning)?
         } else {
             Index::ground(model, &mut probe, &spec, inventory)?
         };
@@ -362,6 +364,8 @@ struct Search {
     counter_continuations: usize,
     #[serde(skip_serializing_if = "is_zero")]
     control_offers: usize,
+    #[serde(skip_serializing_if = "is_zero")]
+    interlock_offers: usize,
     last_progress_probe: usize,
 }
 
@@ -510,7 +514,20 @@ impl<'a> Frontier<'a> {
         let mut counter = false;
         let mut borrowed = BTreeSet::new();
         let mut recovery = BTreeSet::new();
-        for job in ready {
+        if !h.live_missing.is_empty()
+            && let Some(target) = index.protections.substitute(&view)
+        {
+            for (i, step) in self.monitor.model.milestones.iter().enumerate() {
+                if h.live_missing.contains(step.id.as_str())
+                    && self.goals.steps[i]
+                        .iter()
+                        .any(|f| Index::conflicts(f, target))
+                {
+                    borrowed.insert(i);
+                }
+            }
+        }
+        for &job in &ready {
             let (facts, via) = self.goals.target(job, self.monitor, &h);
             if facts.is_empty() && ranks.is_none() {
                 continue;
@@ -518,10 +535,13 @@ impl<'a> Frontier<'a> {
             if let Some(cost) = index.distance(vm, facts, left) {
                 distance = Some(distance.map_or(cost, |d: usize| d.min(cost)));
             }
-            let suggestions = match &ranks {
+            let mut suggestions = match &ranks {
                 None => index.suggestions(vm, facts, left, via),
                 Some(schedule) => schedule.jobs.get(&job).cloned().unwrap_or_default(),
             };
+            if job == Job::Win {
+                suggestions.extend(index.world.outcomes(vm.memory(), left));
+            }
             if facts.iter().any(|f| matches!(f, Leaf::Here(_)))
                 && suggestions.iter().any(|&id| index.advances_turns(id))
             {
@@ -628,6 +648,7 @@ impl<'a> Frontier<'a> {
                 paths.retain(|p| p.len() == closest);
                 repairs.extend(paths.into_iter().map(|p| p[0]));
                 self.recovery.assisted += 1;
+                repeat |= commands.len() == 1;
                 stalled |= commands.len() == 1;
                 if !self.blocked.contains(id) {
                     commands.remove(&id);
@@ -657,12 +678,26 @@ impl<'a> Frontier<'a> {
             repairs.retain(|id| !self.blocked.contains(*id));
             self.recovery.suppressed += total - commands.len() - repairs.len();
         }
-        if let Some(id) = index
+        let choice = index
             .world
             .regulate(vm.memory(), left, path.last().copied())
-            && !self.blocked.contains(id)
-        {
-            self.search.control_offers += 1;
+            .filter(|id| !self.blocked.contains(*id))
+            .inspect(|_| self.search.control_offers += 1)
+            .or_else(|| {
+                index
+                    .world
+                    .interlock_offer(
+                        vm.memory(),
+                        left,
+                        ready
+                            .iter()
+                            .flat_map(|&j| self.goals.target(j, self.monitor, &h).0),
+                        &path,
+                    )
+                    .filter(|id| !self.blocked.contains(*id))
+                    .inspect(|_| self.search.interlock_offers += 1)
+            });
+        if let Some(id) = choice {
             postponed.append(&mut commands);
             postponed.append(&mut repairs);
             postponed.remove(&id);

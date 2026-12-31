@@ -775,7 +775,7 @@ fn carried_activation_and_removal_follow_value_origins() -> Result<()> {
     };
     let mut rules = vec![];
     let spec = Spec::grounding(1, &BTreeSet::new(), None);
-    let safe = safety::derive(&code, &vm, &spec, &mut rules);
+    let safe = safety::derive(&code, &vm, &spec, &mut rules, true);
     assert!(
         safe.activations
             .contains(&(Leaf::Parent(box_id, player), Leaf::Flag(box_id, 1, true)))
@@ -893,5 +893,114 @@ fn inventory_gate_only_relaxes_the_actor_scan_on_departure() -> Result<()> {
     vm.run(&Default::default())?;
     assert!(world.entered_unladen(&vm, &before));
     assert!(!other.entered_unladen(&vm, &before));
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires fixtures"]
+fn outcome_requires_the_matching_nullary_action_and_room() -> Result<()> {
+    let (story, mut ir) = mailbox_fixture()?;
+    let mut vm = goal::boot(&story, 1)?;
+    begin(&mut vm, &[])?;
+    let from = goal::global(vm.memory(), 0) as u16;
+    let room = objects::resolve("North of House", &vm)?;
+    ir["dispatch"]["candidates"][0]["stages"][0]["sources"] =
+        json!([{"phase":"room","property":17}]);
+    ir["objects"].as_array_mut().unwrap().push(json!({"id":room,
+        "fields":[{"property":17,"candidate_routine":10}]}));
+    ir["exits"] = json!({"directions":[{"number":1,"words":["north"]}],
+        "exits":[{"object":from,"direction":1,"to":room,"kind":"to"}]});
+    ir["syntax"]["alternatives"] = json!([
+        {"arity":1,"action":90,"aliases":[{"text":"drop"}]},
+        {"arity":0,"action":91,"aliases":[{"text":"look"}]}]);
+    ir["routines"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"id":10,"instructions":[
+            {"op":"je","operands":[{"variable":102},{"small":90}],"branch":{"when":true,"to":14}},
+            {"op":"je","operands":[{"variable":102},{"small":91}],"branch":{"when":true,"to":15}}
+        ]}));
+    let code = decode(&ir, &vm)?;
+    let mut world = code.exits(&mut vec![]);
+    world.bind(&code, &vm, &BTreeSet::new());
+    world.bind_outcomes(&code, &BTreeSet::from([14, 15]));
+    let mut words = vec![];
+    world.compile(&mut |s| {
+        words.push(s);
+        Ok(words.len() - 1)
+    })?;
+    let actions = |vm: &Vm, left| {
+        world
+            .outcomes(vm.memory(), left)
+            .into_iter()
+            .map(|id| words[id].as_str())
+            .collect::<Vec<_>>()
+    };
+    assert!(actions(&vm, 1).is_empty());
+    assert_eq!(actions(&vm, 2), ["north"]);
+    vm.line("north")?;
+    vm.run(&BTreeSet::new())?;
+    assert_eq!(actions(&vm, 1), ["look"]);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires fixtures"]
+fn outcome_substitution_requires_a_refused_activation_and_a_carried_equivalent() -> Result<()> {
+    let story = fs::read("target/zork1.z3")?;
+    let mut vm = goal::boot(&story, 1)?;
+    begin(
+        &mut vm,
+        &["n", "e", "open window", "w", "w", "get sword", "get lamp"].map(String::from),
+    )?;
+    let actor = objects::resolve("cretin", &vm)?;
+    let item = objects::resolve("sword", &vm)?;
+    let lamp = objects::resolve("brass lantern", &vm)?;
+    let ir = json!({
+        "dispatch":{"actor":[146],"action":[102],"direct":[88],"stages":[{"sources":[{"phase":"direct","property":17}]}]},
+        "objects":[{"id":item,"fields":[{"property":17,"candidate_routine":4}]}],
+        "syntax":{"alternatives":[{"arity":1,"action":9,"handler":{"address":1},"slots":[{"find":17}],"aliases":[{"text":"light"}]}]},
+        "bodies":[
+            [{"op":"set_attr","operands":[{"variable":88},{"small":19}]},
+             {"store":23,"call":{"arguments":[{"variable":16}],"targets":[2]}}],
+            [{"op":"test_attr","operands":[{"variable":1},{"small":19}]}],
+            [{"pc":10,"store":23,"call":{"arguments":[{"variable":16}],"targets":[2]}},
+             {"pc":11,"op":"jz","origins":[[{"result":10}]]},{"op":"random","guards":[{"pc":11,"when":true}]}],
+            [{"pc":20,"op":"je","operands":[{"variable":102},{"small":9}]},
+             {"pc":21,"op":"test_attr","operands":[{"small":item},{"small":3}]},
+             {"op":"print_ret","guards":[{"pc":20,"when":true},{"pc":21,"when":true}]},
+             {"op":"rfalse","guards":[{"pc":20,"when":true},{"pc":21,"when":false}]}]
+        ]
+    });
+    let code = Code {
+        ir: &ir,
+        dispatcher: &ir["dispatch"],
+        bodies: rows(&ir["bodies"])
+            .iter()
+            .enumerate()
+            .map(|(i, b)| (i as u64 + 1, rows(b)))
+            .collect(),
+    };
+    let spec = Spec::grounding(1, &BTreeSet::new(), None);
+    let safe = safety::derive(&code, &vm, &spec, &mut vec![], true);
+    let ordinary = safety::derive(&code, &vm, &spec, &mut vec![], false);
+    let check = |vm: &Vm, expected| {
+        let view = goal::View {
+            vm,
+            text: "",
+            visited: &BTreeSet::new(),
+            ended: false,
+        };
+        assert!(safe.disabled(&Leaf::Flag(item, 19, true), &view));
+        assert_eq!(safe.substitute(&view).cloned(), expected);
+        assert!(ordinary.substitute(&view).is_none());
+    };
+    check(&vm, None);
+    vm.line("light lamp")?;
+    vm.run(&BTreeSet::new())?;
+    check(&vm, Some(Leaf::Parent(lamp, actor)));
+    vm.line("drop lamp")?;
+    vm.run(&BTreeSet::new())?;
+    check(&vm, None);
     Ok(())
 }

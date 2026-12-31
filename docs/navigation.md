@@ -105,3 +105,13 @@ When an unfinished placement temporarily displaces a live objective, the queue c
 An exit global set by a room handler can be stale immediately after a drop. At departure, the planner checks for a handler that initializes the global and clears it under a carried-object test. It can then plan an empty-inventory crossing and retrieve active protective equipment on arrival.
 
 For a cumulative counter with an exact target, the planner looks for a queued routine that rebuilds a per-turn rate and adds it to the total. It can trace a measured value back to a table setting, invert offsets tested in a later phase, and clear switches that increase the rate. Commands use the recovered numeric parser bounds and live room access. `search.control_offers` counts expansions that prioritize these commands. The remaining commands stay on the frontier.
+
+## Coordinating repairs and reaching an ending
+
+A terminal call guarded by multiple flags can require several earlier commands. The planner starts from a routine that writes a requested global and checks the direct-object handlers that can call it. It recovers flags set by a shared action, the placement and global tests they have in common, and the live selectors for the direct objects. It reads the selectors again at the current prompt. An exchange action must update the requested global from its indirect argument and move that argument into the original object's parent. The parser's possession requirements determine which form is usable.
+
+The planner can send a replacement with an actor who already needs to visit its destination. It can also recognize a travel command that writes a destination into an actor's own record. When independent actors have room goals, one can travel while the other works. For an elevated pickup, matching reads and writes of the actor's property identify the support, how to use it, and when to retrieve it. A collective order uses a recovered actor assignment, marker and conjunction. The participants must pass the handler's status tests. The VM checks each command.
+
+`search.interlock_offers` counts expansions that prioritize an inferred order or repair. These offers are provisional. Different bindings, a rejected command or a change in the actor's inventory can still prevent success. Only a fresh oracle replay establishes a win.
+
+A room handler can also jump directly to an ending address when a particular action is issued. Once the required milestones are complete, the planner can route to that room and submit a matching zero-argument verb. A rejected activation can make a carried safeguard unusable. When another carried item supplies the same active attribute, the scheduler can keep that item available until its live placement is restored.

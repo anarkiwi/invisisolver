@@ -431,6 +431,13 @@ impl<'a> Scheduler<'a> {
                             if world.boarding_goal(fact)
                                 && steps[j].live == Some(true)
                                 && ready.contains(&other)
+                                && !self
+                                    .index
+                                    .protections
+                                    .substitute(view)
+                                    .is_some_and(|target| {
+                                        deps.missing.iter().any(|f| Index::conflicts(f, target))
+                                    })
                             {
                                 return true;
                             }

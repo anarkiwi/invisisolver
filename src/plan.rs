@@ -101,8 +101,9 @@ impl Index {
         vm: &mut Vm,
         spec: &Spec,
         syntax: &crate::parser::Syntax,
+        winning: &BTreeSet<usize>,
     ) -> Result<Self> {
-        let model = ir::build(ir, vm, spec, true, Some(syntax))?;
+        let model = ir::build(ir, vm, spec, true, Some((syntax, winning)))?;
         Self::ground_model(model, vm, spec)
     }
 
@@ -158,7 +159,9 @@ impl Index {
         self.protections
             .activations
             .iter()
-            .filter(|(held, on)| held.holds(&view) && !on.holds(&view))
+            .filter(|(held, on)| {
+                held.holds(&view) && !on.holds(&view) && !self.protections.disabled(on, &view)
+            })
             .flat_map(|(_, on)| self.candidates(vm, &[on], left, true, &mut false))
             .collect()
     }
