@@ -164,3 +164,9 @@ With refusal recovery enabled, all 18 paired runs retained the same milestone co
 | Retained milestones | 4 of 9 | 4 of 9 |
 
 Recovery skipped 72 candidates and deferred 5,904. On seed 1 a branch at probe 3,810 installed both replacement chips and opened the machine. A fresh replay confirmed those conditions at input 44 with no death. At that prompt none of the 1,152 candidate spellings for Iris acquired the fuse. The next diagnostic is to trace which objects enter the actor's parser scope after the machine opens.
+
+### Cooperative pickup
+
+When a recipient's pickup fails without an observed access barrier, destination search considers other actors only if recovered grammar and move effects support placing that item in the recipient. It routes the closest eligible helpers to the item, rechecking each proposed step against the live VM. Once a helper holds the item it follows the recipient's current room and tries the placement. The original pickup remains a fallback unless its execution footprint still suppresses it.
+
+`search.recovery.assisted` counts expansions offering a helper route. `delivered` counts compatible two-object dispatches that actually changed the item's parent to the addressed recipient. Both include abandoned branches. A room, inventory or actor change can change parser scope. No refusal establishes a permanent restriction on an actor.

@@ -1,9 +1,11 @@
 """Measure retained milestones on fresh replays at fixed search budgets."""
 
 import argparse
+import csv
 import hashlib
 import json
 import subprocess
+import sys
 from pathlib import Path
 from statistics import mean
 
@@ -13,6 +15,74 @@ from tqdm import tqdm
 def ratio(value, total):
     """Leave undefined rates absent from numerical comparisons."""
     return value / total if total else None
+
+
+def efficiency(row):
+    """Measure observed work and distinct prerequisites across search branches."""
+    search = row["search"] or {}
+    parser = search.get("parser") or {}
+    fresh = search.get("expanded", search.get("fresh"))
+    duplicates = search.get("duplicates")
+    gates, missing = set(), set()
+    for issue in parser.get("unresolved", {}).values():
+        for gate, facts in issue.get("prerequisites", {}).items():
+            gates.add(gate)
+            missing.update(facts)
+    return {
+        "probes_per_retained": ratio(
+            row["probes"], (row["replay"] or {}).get("retained")
+        ),
+        "duplicate_fraction": (
+            ratio(duplicates, duplicates + fresh)
+            if duplicates is not None and fresh is not None
+            else None
+        ),
+        "parser_match_fraction": ratio(parser.get("matched"), parser.get("modeled")),
+        "candidate_gates": len(gates) if "recovery" in search else None,
+        "missing_facts": len(missing) if "recovery" in search else None,
+    }
+
+
+def table(paths):
+    """Compare saved runs without reloading the story or executing a solver."""
+
+    def fields(source, *keys):
+        return {key: (source or {}).get(key) for key in keys}
+
+    writer = csv.writer(sys.stdout, delimiter="\t", lineterminator="\n")
+    header = True
+    for path in paths:
+        report = json.loads(path.read_bytes())
+        for row in (r for series in report["series"] for r in series["runs"]):
+            search = row["search"] or {}
+            cells = {
+                "report": path,
+                "story": report["story_sha256"][:12],
+                **fields(report, "mode", "depth"),
+                **fields(row, "seed", "budget", "probes", "stop"),
+                **fields(row["replay"], "passed", "retained", "score"),
+                **fields(
+                    search,
+                    "pending",
+                    "actions_per_expansion",
+                    "probes_since_progress",
+                    "death_prunes",
+                    "ordering_repairs",
+                ),
+                **fields(search.get("parser"), "bindings"),
+                **efficiency(row),
+                **fields(
+                    search.get("recovery"),
+                    "suppressed",
+                    "opened",
+                    "assisted",
+                    "delivered",
+                ),
+            }
+            if header:
+                writer.writerow(cells)
+                header = False
+            writer.writerow(cells.values())
 
 
 def invoke(command, payload=None):
@@ -244,7 +314,9 @@ def benchmark(args):
                 progress.set_description(
                     f"{report['mode']} seed {seed} budget {budget}"
                 )
-                rows.append(trial(args, oracle, case, seed, budget))
+                row = trial(args, oracle, case, seed, budget)
+                row["efficiency"] = efficiency(row)
+                rows.append(row)
                 progress.update()
             report["series"].append(summarize(rows))
     if any(
@@ -256,7 +328,15 @@ def benchmark(args):
 
 def main(argv=None):
     """Run a series of cold searches for one release and level of assistance."""
-    parser = argparse.ArgumentParser(description=__doc__)
+    argv = sys.argv[1:] if argv is None else argv
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        epilog="Use --table REPORT [REPORT ...] to compare saved reports as TSV.",
+    )
+    if argv[:1] == ["--table"]:
+        parser.add_argument("--table", type=Path, nargs="+")
+        table(parser.parse_args(argv).table)
+        return
     parser.add_argument("story", type=Path)
     parser.add_argument("oracle", type=Path)
     mode = parser.add_mutually_exclusive_group(required=True)

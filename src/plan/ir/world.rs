@@ -498,6 +498,17 @@ impl World {
                 }
             }
         }
+        self.placements(code, targets, direct, name, false);
+    }
+
+    fn placements(
+        &mut self,
+        code: &Code,
+        targets: &BTreeSet<(u16, u16)>,
+        direct: u64,
+        name: impl Fn(u16) -> Option<String>,
+        recipients: bool,
+    ) {
         if let Some(indirect) = role(code.dispatcher, "indirect") {
             for row in rows(&code.ir["syntax"]["alternatives"]) {
                 let [first, second] = rows(&row["slots"]) else {
@@ -521,7 +532,7 @@ impl World {
                     if dest == 0 {
                         continue;
                     }
-                    if self.actors.contains_key(&dest) || self.rooms.contains(&dest) {
+                    if self.actors.contains_key(&dest) != recipients || self.rooms.contains(&dest) {
                         continue;
                     }
                     let (Some(a), Some(b)) = (name(item), name(dest)) else {
@@ -532,6 +543,10 @@ impl World {
                 }
             }
         }
+    }
+
+    pub(crate) fn actor(&self, id: u16) -> bool {
+        self.actors.contains_key(&id)
     }
 
     pub(crate) fn primary(&self) -> Option<u16> {
@@ -644,6 +659,9 @@ impl World {
             return None;
         }
         let holder = objects::parent(mem, item);
+        if dest != who && self.actors.contains_key(&dest) && holder != who {
+            return None;
+        }
         if holder != who {
             let pickup = self.pickup(mem, who, item)?;
             if let Some(&(gate, target, cmd)) = self.reveal.get(&item)
@@ -657,7 +675,15 @@ impl World {
             path.push(pickup);
             return Some(vec![path]);
         }
-        let path = self.access(mem, who, dest, item)?;
+        if dest == who {
+            return None;
+        }
+        let to = if self.actors.contains_key(&dest) {
+            self.location(mem, dest)?.0
+        } else {
+            dest
+        };
+        let path = self.access(mem, who, to, item)?;
         Some(
             put?.iter()
                 .map(|&cmd| {
@@ -913,6 +939,77 @@ mod load_tests {
     fn place(mem: &mut [u8], id: u16, parent: u8) {
         let table = usize::from(objects::word(mem, 10));
         mem[table + 62 + 9 * usize::from(id - 1) + 4] = parent;
+    }
+
+    #[test]
+    fn refused_acquisition_routes_helper_then_tracks_recipient() -> Result<()> {
+        let mut mem = [0; 256];
+        mem[0] = 3;
+        mem[11] = 64;
+        for (child, parent) in [(1, 6), (2, 5), (8, 6)] {
+            place(&mut mem, child, parent);
+        }
+        let mut world = World::default();
+        world.edge(5, 6, "east", None, None);
+        world.edge(6, 7, "south", None, None);
+        let command = world.word("take spool".into());
+        for (who, prefix) in [(1, "ada, "), (2, "bo, ")] {
+            world.actors.insert(
+                who,
+                Actor {
+                    prefix: prefix.into(),
+                    ..Actor::default()
+                },
+            );
+            world.take.insert(
+                (who, 8),
+                vec![Pickup {
+                    command,
+                    tests: vec![],
+                }],
+            );
+        }
+        let give = world.word("put spool in ada".into());
+        world.insert.insert((8, 1), vec![give]);
+        let mut words = vec![];
+        world.compile(&mut |s| {
+            words.push(s);
+            Ok(words.len() - 1)
+        })?;
+        let goal = Leaf::Parent(8, 1);
+        let request = [crate::parser::Intent {
+            actor: Some(1),
+            action: 3,
+            direct: 8,
+            indirect: 0,
+        }];
+        let id = world.routes(&mem, &goal, 1)[0][0];
+        let helpers = world.assistants(&mem, id, &request);
+        assert_eq!(helpers, BTreeSet::from([Leaf::Parent(8, 2)]));
+        assert!(
+            world
+                .assistants(&mem, world.actors[&2].commands[command], &request)
+                .is_empty()
+        );
+        let route = |mem: &[u8], fact: &Leaf, bound| {
+            world
+                .routes(mem, fact, bound)
+                .into_iter()
+                .flatten()
+                .map(|i| words[i].as_str())
+                .collect::<Vec<_>>()
+        };
+        let help = helpers.first().unwrap();
+        assert_eq!(route(&mem, help, 2), ["bo, east", "bo, take spool"]);
+        place(&mut mem, 2, 6);
+        place(&mut mem, 8, 2);
+        assert_eq!(route(&mem, &goal, 1), ["bo, put spool in ada"]);
+        place(&mut mem, 1, 7);
+        assert!(route(&mem, &goal, 1).is_empty());
+        assert_eq!(route(&mem, &goal, 2), ["bo, south", "bo, put spool in ada"]);
+        place(&mut mem, 8, 1);
+        assert!(route(&mem, &goal, 2).is_empty());
+        Ok(())
     }
 
     #[test]

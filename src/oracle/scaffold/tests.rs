@@ -61,6 +61,60 @@ fn first_occurrences_follow_the_gate_with_a_shared_budget() -> Result<()> {
 
 #[test]
 #[ignore = "requires fixtures"]
+fn postpone_a_first_occurrence_by_reversing_a_conjunct() -> Result<()> {
+    let (story, model, mut oracle) = case(
+        "zork1",
+        json!([
+            {"command":"open mailbox","requires":["room=West of House"],"effects":["set=small mailbox,11"]},
+            {"command":"close mailbox","requires":["room=West of House"],"effects":["clear=small mailbox,11"]},
+            {"command":"north","requires":["room=West of House"],"effects":["room=North of House"]},
+            {"command":"west","requires":["room=North of House"],"effects":["room=West of House"]}
+        ]),
+        json!({"milestones":[
+            {"id":"open","reach":"set=small mailbox,11"},
+            {"id":"visit","reach":"room=North of House","after":["open"]},
+            {"id":"return","reach":{"all":["room=North of House","set=small mailbox,11"]},"after":[{"earlier":"visit"}]}
+        ],"require":"return","win":"room=North of House"}),
+    )?;
+    let run =
+        |spec: &Value, mode, budget| solve(&story, &model, &spec.to_string(), 6, 1, budget, mode);
+    assert_eq!(run(&oracle, Mode::Causal, 8)?["passed"], false);
+    let report = run(&oracle, Mode::Destination, 8)?;
+    assert_eq!(report["passed"], true, "{report}");
+    assert_eq!(report["search"]["ordering_repairs"], 1);
+    assert_eq!(
+        report["inputs"],
+        json!([
+            "open mailbox",
+            "close mailbox",
+            "north",
+            "west",
+            "open mailbox",
+            "north"
+        ])
+    );
+    assert_eq!(run(&oracle, Mode::Destination, 7)?["passed"], false);
+    let misleading = model.replace("close mailbox", "north");
+    let failed = solve(
+        &story,
+        &misleading,
+        &oracle.to_string(),
+        6,
+        1,
+        8,
+        Mode::Destination,
+    )?;
+    assert_eq!(failed["executed"], 2);
+    assert_eq!(failed["blocked"]["reason"], "frontier");
+    oracle["milestones"][2]["after"] = json!(["visit"]);
+    let simultaneous = run(&oracle, Mode::Destination, 2)?;
+    assert_eq!(simultaneous["passed"], true);
+    assert_eq!(simultaneous["executed"], 2);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires fixtures"]
 fn accepts_a_live_alternative_and_rejects_fatal_success() -> Result<()> {
     let (story, model, mut oracle) = case(
         "hazard",
