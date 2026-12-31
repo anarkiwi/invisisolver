@@ -202,7 +202,9 @@ def test_verdict(tmp_path, monkeypatch, capsys, passed):
         assert oracle["never"] == end["never"]
         assert json.loads(args[4].read_text())["inputs"][-1] == "stow gem inside bin"
         return subprocess.CompletedProcess(
-            args, int(not passed), json.dumps({"passed": passed, "death_banners": 0})
+            args,
+            int(not passed),
+            json.dumps({"passed": passed, "death_banners": 0, "met_at": {}}),
         )
 
     monkeypatch.setattr(subprocess, "run", invoke)
@@ -230,3 +232,30 @@ def test_reject_unrelated_count(invalid):
         ops[3]["call"]["targets"].append(10)
     with pytest.raises(ValueError, match="unique"):
         recover(ir, 80)
+
+
+def test_equivalent_handlers():
+    """The VM can visit an object override that realizes the projected write."""
+    ir, _ = _world()
+    links = _links()
+    links["patterns"].append(
+        {
+            "syntax": 3,
+            "pc": 300,
+            "change": {"flag": [{"fixed": 8}, 2, True]},
+            "conditions": [],
+        }
+    )
+    world = Projection(ir, links, ir["initial_memory"]["bytes"])
+    targets, actions = world.regress(recover(_count_ir(), 80))
+    plan = solve(world.initial, targets, actions, 4)
+    check = {"milestones": [], "require": []}
+    paths = deposit.trace(check, plan, actions)
+    turn = next(i for i, a in enumerate(plan) if a.text == "pull lever")
+    assert set(paths[turn].values()) == {103, 300}
+    override = next(name for name, pc in paths[turn].items() if pc != plan[turn].pc)
+    hit = {"met_at": {override: turn + 1}}
+    row = list(deposit.evidence(plan, paths, hit))[turn]
+    assert row["replayed_pcs"] == [paths[turn][override]]
+    assert row["model_pc"] == plan[turn].pc
+    assert set(check["milestones"][-1]["after"]["any"]) == set(paths[-2])

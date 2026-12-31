@@ -101,6 +101,13 @@ nested visibility, additional effects, event routines and dynamic exits can
 invalidate a plan or hide a shorter one. `bounded-unsat` only covers the
 projection. The first satisfiable candidate is replayed once.
 
+Replay requires a strictly ordered witness for every turn. The command, starting
+room and projected effect identify alternative IR sites. Each witness requires
+its own guards at the preceding prompt, its PC in the execution trace and its
+effect at the next prompt. A movement PC identifies the exit reader. The report
+separates Z3's selected `model_pc` from `replayed_pcs` because an object handler
+can implement the same change as a general verb handler.
+
 Only `verified` exits successfully. A fresh Rust VM checks the original story,
 the forbidden state, possession immediately before deposit, final direct
 containment, the counted attribute and the absence of death banners. This

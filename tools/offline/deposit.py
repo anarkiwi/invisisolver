@@ -33,15 +33,68 @@ def oracle(ending, goal, actor, item):
     }
 
 
+def _atom(key, value, positive=True):
+    match key:
+        case ("room",):
+            atom = f"global:0={value}"
+        case ("parent", item):
+            atom = f"in=#{item}:#{value}" if value else f"out=#{item}"
+        case ("flag", item, bit):
+            atom = f"{'set' if value else 'clear'}=#{item},{bit}"
+        case _:
+            raise ValueError("unknown projected fact")
+    return atom if positive else {"not": atom}
+
+
+def trace(check, plan, actions):
+    """Require one IR witness per input, allowing equivalent dispatch paths."""
+    witnesses = []
+    for turn, step in enumerate(plan, 1):
+        current = {}
+        for index, action in enumerate(actions):
+            if (action.text, action.effect, action.requires[0]) != (
+                step.text,
+                step.effect,
+                step.requires[0],
+            ):
+                continue
+            name = f"turn-{turn}-{index}"
+            current[name] = action.pc
+            witness = {
+                "id": name,
+                "before": {"all": [_atom(*guard) for guard in action.requires]},
+                "reach": {"all": [_atom(*action.effect), f"pc={action.pc:x}"]},
+                "rising": True,
+            }
+            if witnesses:
+                witness.update(strict=True, after={"any": list(witnesses[-1])})
+            check["milestones"].append(witness)
+        witnesses.append(current)
+    check["require"].append({"any": list(witnesses[-1])})
+    return witnesses
+
+
+def evidence(plan, witnesses, report):
+    """Separate the model selection from the sites observed during replay."""
+    for turn, (step, paths) in enumerate(zip(plan, witnesses), 1):
+        fields = asdict(step)
+        fields["model_pc"] = fields.pop("pc")
+        fields["replayed_pcs"] = sorted(
+            {pc for name, pc in paths.items() if report["met_at"].get(name) == turn}
+        )
+        yield fields
+
+
 def search(args):
     """Build the IR projection, then check only the returned model in a fresh VM."""
     ending = json.loads(args.ending.read_text())
     ir = json.loads(args.ir.read_text())
     program = Program(ir, ending, args.seed)
     goal = recover(ir, program.score)
-    executable = [args.solver, args.story]
     links = subprocess.run(
-        [*executable, "--interactions", args.ir], stdout=subprocess.PIPE, check=True
+        [args.solver, args.story, "--interactions", args.ir],
+        stdout=subprocess.PIPE,
+        check=True,
     )
     program.compile()
     world = Projection(ir, json.loads(links.stdout), program.prompt_memory(args.steps))
@@ -57,11 +110,13 @@ def search(args):
         return {**result, "status": "bounded-unsat"}
     item = plan[-1].effect[0][1]
     check = oracle(ending, goal, world.actor, item)
+    witnesses = trace(check, plan, actions)
+    replay = _replay(args, plan, check)
     return {
         **result,
         "item": item,
-        "plan": [asdict(a) for a in plan],
-        **_replay(args, plan, check),
+        "plan": list(evidence(plan, witnesses, replay["replay"])),
+        **replay,
     }
 
 
