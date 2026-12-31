@@ -33,13 +33,30 @@ For Suspended use `suspended` for the story, oracle, IR and domain names and `--
 
 The defaults are seed 1, budgets 100, 1,000 and 10,000, and planner depth 600. Use `--solver` to select a binary and `--depth` to change planner depth. The report identifies the inputs by SHA-256. `supplied` counts available methods or rules. Establishing which are indispensable requires removing them and rerunning the search.
 
+## Compare saved runs
+
+```sh
+python -m tools.progress --table target/causal.json target/assisted.json >target/comparison.tsv
+```
+
+The table has one row per run, including misses. It recomputes `efficiency` from saved counts and needs no story or executable. Empty cells and JSON nulls indicate unavailable measurements or undefined ratios. Compare identical story, oracle, depth, seed and budget before attributing a change to search policy. The table abbreviates the story digest. Check the full input digests and supplied methods in the reports.
+
+| Run field | Interpretation |
+| --- | --- |
+| `efficiency.probes_per_retained` | Probes per retained milestone including those met at startup. Use `replay.probes_per_new` to exclude startup. |
+| `efficiency.duplicate_fraction` | Duplicate states divided by all states checked for duplication. The denominator adds duplicates to planner expansions or guided fresh states. |
+| `efficiency.parser_match_fraction` | Modeled commands with a compatible dispatch divided by all modeled commands. A dispatch can still fail to achieve the intended effect. |
+| `efficiency.candidate_gates`, `efficiency.missing_facts` | Distinct candidate access conditions and distinct prerequisites observed missing across all branches. These are hypotheses. [Recovery](parser.md#recover-from-a-refusal) counts repeated openings and suppressed commands separately. |
+
+The observed frontier `search.pending` counts queued command probes. Different commands can reach the same state and an untried command can unlock further choices. The total remaining state space and distance to victory are unknown.
+
 ## Interpret the report
 
 - Each entry in `series` reports wins over all requested seeds. A win requires `replay.passed`, including the ending, required milestone expression, safety rules and pending obligations. A guided miss has `replay: null` because there is no returned route to judge. The mean over replays excludes these misses. A hit on a short text goal can still fail the full oracle.
 - `retained` counts eligible observations minus lost live milestones. `coverage` divides by all declared milestones, including alternatives. A valid win can have coverage below one. `new` excludes step-zero achievements. `probes_per_new` divides actual search probes by that gain and is null at zero gain. Replay work is separate.
 - `live_retained` and `live_total` track obligations such as Zork I treasure deposits. `score` reads the V3 score field where available. Its interpretation depends on the release. `death_banners` counts replay boundaries with a recognized banner. Silent deaths need a story-specific exclusion. Inspect `violation` separately.
 - `ready` means that ordering permits the next step. Check `needs_preparation` and available actions before assuming reachability. `dependencies` shows each blocked step's remaining ordering gate, preserving alternatives. `missed` lists lost opportunities. A borrowed live item retains its first achievement time for ordering.
-- For causal search, `last_progress_probe` marks the last strict increase in best retained count or a win. `probes_since_progress` includes work on intermediate targets. `actions_per_expansion` divides queued actions by distinct expanded states. `pending` counts queued actions still untried. Descendants and actions at unexpanded states are unknown. Prunes count a death banner first, then an oracle violation, then an impossible required gate.
+- For causal and destination search, `last_progress_probe` marks the last strict increase in best retained count or a win. `probes_since_progress` includes work on intermediate targets. `actions_per_expansion` divides queued actions by distinct expanded states. Prunes count a death banner first, then an oracle violation, then an impossible required gate.
 - For guided search, `children_per_parent` divides next-frontier states by parents across completed transitions within each pass. `candidate_links` counts retry opportunities after observed input changes. `resolved_links` counts such links on the returned route. Both count occurrences. `skipped_deaths` counts deferred actions with a prior fatal result. `survived` counts observed callback protections across branches. These observations cannot establish necessity or how many lives were saved.
 
 ## Development measurements

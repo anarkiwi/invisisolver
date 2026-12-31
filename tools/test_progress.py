@@ -1,5 +1,6 @@
 """Exercise the budget report against the release binary and independent replay."""
 
+import csv
 import json
 from pathlib import Path
 
@@ -33,6 +34,7 @@ def test_planner_curve(capsys, planner):
     assert early["mean_retained_on_replay"] == 0
     assert early["runs"][0]["search"]["probes_since_progress"] == 1
     assert early["runs"][0]["replay"]["probes_per_new"] is None
+    assert early["runs"][0]["efficiency"]["probes_per_retained"] is None
     assert early["runs"][0]["replay"]["dependencies"]["equip"] == ["enter-house"]
     assert later["trials"] == later["replayed"] == 2
     assert later["wins"] == 0
@@ -97,6 +99,58 @@ def test_guided_replay(tmp_path, capsys):
         assert row["replay"]["live_missing"] == ["stay"]
         assert row["replay"]["retained"] == 2
         assert row["replay"]["new"] == 1
+        assert row["efficiency"]["probes_per_retained"] == row["probes"] / 2
+        assert row["replay"]["probes_per_new"] == row["probes"]
+
+
+def test_saved_report_table(tmp_path, capsys):
+    """Read older reports, preserving misses and counting shared conditions once."""
+    before, after = tmp_path / "before", tmp_path / "after"
+    row = {
+        "budget": 10,
+        "seed": 1,
+        "probes": 10,
+        "stop": "budget",
+        "replay": None,
+        "search": {"fresh": 2, "duplicates": 6},
+    }
+    report = {
+        "story_sha256": "a" * 64,
+        "mode": "guided",
+        "depth": 4,
+        "series": [{"runs": [row]}],
+    }
+    before.write_text(json.dumps(report))
+    report["mode"] = "destination"
+    row["replay"] = {"passed": False, "retained": 2}
+    row["search"] = {
+        "expanded": 0,
+        "duplicates": 0,
+        "pending": 12,
+        "parser": {
+            "modeled": 8,
+            "matched": 6,
+            "unresolved": {
+                "take box": {
+                    "prerequisites": {"open": ["unlocked", "powered", "reachable"]}
+                },
+                "take lamp": {"prerequisites": {"open": ["powered"], "lit": []}},
+            },
+        },
+        "recovery": {"suppressed": 3, "opened": 4},
+    }
+    after.write_text(json.dumps(report))
+    progress.main(["--table", str(before), str(after)])
+    miss, hit = csv.DictReader(capsys.readouterr().out.splitlines(), delimiter="\t")
+    assert miss["duplicate_fraction"] == "0.75"
+    assert miss["retained"] == miss["candidate_gates"] == miss["pending"] == ""
+    assert hit["duplicate_fraction"] == ""
+    assert hit["parser_match_fraction"] == "0.75"
+    assert hit["candidate_gates"] == "2"
+    assert hit["missing_facts"] == "3"
+    assert hit["opened"] == "4"
+    assert hit["pending"] == "12"
+    assert hit["probes_per_retained"] == "5.0"
 
 
 def test_unmet_gates():

@@ -77,3 +77,9 @@ At 10,000 probes on Zork I seed 1, the navigator visited 90 of 111 modeled rooms
 Suspended last gained a milestone at probe 23. The camera and fuse objectives are ready by ordering. A standalone request for Poet to acquire the camera reports no usable route to the Biological Laboratory and no identified missing condition. This is a case for investigating transport and handoffs.
 
 The [addressed actor test](../src/plan/ir/tests.rs) isolates a missing hatch guard. Destination search recovers in four probes after a refusal. Causal search misses the goal at the same budget. This case demonstrates guard recovery separately from the full-game comparisons.
+
+## Recover from a premature milestone
+
+A version 2 oracle can reject the first occurrence of a milestone if its predecessors are missing. When this makes victory impossible, destination search returns to the parent snapshot. For an all-of predicate it looks for a one-command way to invert a flag already satisfied at the parent. A successful reversal can allow the original route to proceed without triggering the milestone too soon. The next expansion recomputes the goals from the VM. The planner excludes the failed command and prevents recursive repair of a repair.
+
+`search.ordering_repairs` counts extra commands queued this way and is omitted at zero. Each attempt consumes the regular command budget. [Campaign measurements](campaign.md) include the effect on replayed milestones.

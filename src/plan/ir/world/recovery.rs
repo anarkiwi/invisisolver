@@ -21,16 +21,24 @@ impl World {
             .iter()
             .flat_map(|&(item, _)| self.ancestors(vm, item))
             .collect();
-        if containers.is_empty() {
-            return;
-        }
-
         let (Some(direct), Some(actor)) = (
             role(code.dispatcher, "direct"),
             role(code.dispatcher, "actor"),
         ) else {
             return;
         };
+        if self.actors.len() > 1 {
+            self.placements(
+                code,
+                targets,
+                direct,
+                |id| syntax.distinct(id).or_else(|| noun(code, id)),
+                true,
+            );
+        }
+        if containers.is_empty() {
+            return;
+        }
         let mut generic = BTreeSet::new();
         for row in code.unary() {
             for site in handler(code, row).into_iter().flatten() {
@@ -158,6 +166,36 @@ impl World {
         path
     }
 
+    // Try another actor only when the IR also supplies a route to the recipient.
+    pub(crate) fn assistants(
+        &self,
+        mem: &[u8],
+        command: usize,
+        refused: &[Intent],
+    ) -> BTreeSet<Leaf> {
+        let mut alternatives = BTreeSet::new();
+        for intent in refused {
+            let Some(to) = intent.actor.or_else(|| self.primary()) else {
+                continue;
+            };
+            let item = intent.direct;
+            if !self.actors.contains_key(&to)
+                || !self.insert.contains_key(&(item, to))
+                || self
+                    .pickup(mem, to, item)
+                    .is_none_or(|w| self.actors[&to].commands[w] != command)
+            {
+                continue;
+            }
+            for &who in self.actors.keys() {
+                if who != to && self.pickup(mem, who, item).is_some() {
+                    alternatives.insert(Leaf::Parent(item, who));
+                }
+            }
+        }
+        alternatives
+    }
+
     pub(crate) fn obstruction(
         &self,
         vm: &Vm,
@@ -168,6 +206,9 @@ impl World {
         let actor = hit.actor?;
         let agent = self.actors.get(&actor)?;
         let holder = hit.indirect;
+        if self.actors.contains_key(&holder) {
+            return None;
+        }
         let moves = self.insert.get(&(hit.direct, holder))?;
         if !moves.iter().any(|&word| agent.commands[word] == command)
             || objects::parent(vm.memory(), hit.direct) != actor

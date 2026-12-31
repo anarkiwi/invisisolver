@@ -53,6 +53,7 @@ CI runs the same checks in Docker, one build target each: `rust-test`, `test` an
 - [Declared goals and verdicts](docs/goals.md)
 - [Scripts](docs/scripts.md)
 - [Measure full-game progress across search budgets](docs/progress.md)
+- [Generic solver campaign](docs/campaign.md)
 - [Stoneburner evaluation](docs/stoneburner.md)
 - [Infocom catalog and fixtures](docs/infocom.md)
 - [Survey of the catalog](docs/survey.md)

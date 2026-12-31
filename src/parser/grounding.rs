@@ -167,6 +167,7 @@ pub(crate) struct Grounding {
     pub(crate) blocked: Blocked,
     pub(crate) refused: Vec<Intent>,
     pub(crate) hit: Option<Intent>,
+    pub(crate) delivered: Option<u16>,
 }
 
 impl Grounding {
@@ -187,6 +188,7 @@ impl Grounding {
             blocked: Blocked::default(),
             refused: vec![],
             hit: None,
+            delivered: None,
         })
     }
 
@@ -247,6 +249,10 @@ impl Grounding {
                     && intents.iter().any(|i| i.matches(b))
             })
             .map(|b| b.intent);
+        self.delivered = self
+            .hit
+            .filter(|b| b.indirect != 0 && changes.moves.get(&b.direct) == Some(&b.indirect))
+            .map(|b| b.indirect);
         let issue = if intents.is_empty() {
             Some("unmodeled")
         } else if bindings.is_empty() {
