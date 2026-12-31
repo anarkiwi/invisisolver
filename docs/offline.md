@@ -2,7 +2,7 @@
 
 This experimental tool asks whether an execution from boot can reach the supplied hexadecimal PC with the supplied score and without violating a global counter bound. **Mini-Zork I remains unsolved by this tool.**
 
-Install the Python requirements and use the [matching dezorkify CLI and MLIR plugin](zil.md#experimental-planner). Set `story` to the path of a matching V3 story. IR 1.7 with `--initial-memory` can contain the entire story. Keep the IR, recovered source, models and inputs private.
+Install the Python requirements and use the [matching dezorkify CLI and MLIR plugin](zil.md#experimental-planner). Set `story` to the path of a matching V3 story. IR 1.7 or later with `--initial-memory` can contain the entire story. Keep the IR, recovered source, models and inputs private.
 
 ```sh
 umask 077
@@ -33,3 +33,36 @@ jq '. + {version:2,milestones:[{id:"ending",reach:.win}],require:["ending"]}' \
     "$dir/end.json" >"$dir/oracle.json" &&
 target/release/invisisolver "$story" --oracle "$dir/oracle.json" "$dir/run.json"
 ```
+
+## Table write proofs
+
+IR 1.8 exposes table store equations in `dependencies.table_writes`. The instruction compiler checks each equation with Z3 before using it. It reads stack terms before popping operands. With older IR it lowers the decoded store operands directly. Optional MLIR bounds and queue layouts never constrain the execution query.
+
+To audit a score word and an attribute byte across all objects, use zero-based global and attribute numbers. Omit both options to check the write equations alone. Store the report and SMT-LIB file privately.
+
+```sh
+python -m tools.offline.writes "$dir/ir.json" --global-slot 1 --attribute 4 \
+    --smt "$dir/writes.smt2" >"$dir/writes.json"
+jq 'del(.sites)' "$dir/writes.json"
+z3 "$dir/writes.smt2" >"$dir/verdicts"
+sort "$dir/verdicts" | uniq -c
+```
+
+The checker matches the decoded `storeb` and `storew` instructions by routine and PC and requires exactly one equation per site. Each SMT-LIB query asks whether the effective address, touched bytes, or resulting byte can differ from a direct byte-array update. Each verdict should be `unsat`, one per site in report order. This establishes the transfer for arbitrary operands and memory, assuming valid operand reads. It covers neither instruction reachability nor other kinds of memory writes.
+
+For a backward query, `writes_byte(site, byte, end)` is the exact hit condition. Substitute `byte_after(site, byte, end, previous, value)` into the desired postcondition. This keeps the previous byte on a miss and accounts for both bytes of a big-endian word. A store crossing into static memory faults and leaves the previous byte intact. Reject the fault path when constructing a successful execution.
+
+### Interpreting the alias report
+
+The report labels each site by the first level at which the target bytes can be excluded. A domain that becomes empty yields `inconsistent` so a contradictory premise cannot count as evidence of disjointness.
+
+| Result | Meaning |
+|---|---|
+| `disjoint` | No operand assignment can successfully write a target byte. |
+| `domain` | Exclusion requires the exported operand facts and table bounds to hold. |
+| `records` | Exclusion also assumes the recovered queue base and record geometry hold. |
+| `possible` | At least one operand assignment satisfies the constraints and overlaps. |
+| `fault` | No legal table address exists for the instruction. |
+| `unchecked` | No target bytes were requested. |
+
+A `single_start` is a unique starting byte under the reported assumptions. For multiple starts, `start_range` gives an inclusive unsigned minimum, maximum and common stride. Z3 checks that both endpoints have witnesses and excludes out-of-range or misaligned starts. Gaps may remain within this range. The alias test uses the original constraints. These are local possibilities. The proof does not establish that a game execution realizes a particular operand assignment, that the inferred bounds hold throughout a playthrough or that any global has a closed writer list.

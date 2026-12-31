@@ -111,6 +111,12 @@ class Machine:  # pylint: disable=too-many-instance-attributes
             return low(self.stack[self.base + number - 1])
         return self.word(self._address(number))
 
+    def address_source(self, source):
+        """Read an address term before processing operand pops."""
+        if "stack" in source:
+            return low(self.stack[self.top - 1 - source["stack"]])
+        return self.read(source["variable"])
+
     def operand(self, op):
         """Read one operand in evaluation order."""
         if "variable" in op:

@@ -253,3 +253,29 @@ def test_input_separators():
     assert _solve(ir, goal)["status"] == "unsat"
     ir["dictionary"][1]["text"] = "."
     assert _solve(ir, goal)["inputs"][0].split()[0] == "."
+
+
+def test_verified_store_address():
+    """Both stack references in the IR address use the frame before the first pop."""
+    ir, goal = _example()
+    ir["routines"][0]["instructions"] = [
+        _op(200, "push", 1),
+        _op(201, "push", 64),
+        _op(202, "storew", "v0", "v0", 42),
+        _op(203, "quit"),
+        _op(205, "quit"),
+    ]
+    goal["win"]["all"][0] = "pc=cb"
+    terms = [{"scale": depth + 1, "source": {"stack": depth}} for depth in (0, 1)]
+    site = {
+        "routine": 200,
+        "pc": 202,
+        "width": 2,
+        "address": {"offset": 0, "terms": terms},
+    }
+    ir["schema"] = [1, 8]
+    ir["dependencies"] = {"table_writes": {"end": 192, "sites": [site]}}
+    assert _solve(ir, goal) == {"status": "sat", "inputs": []}
+    site["address"]["terms"][1]["scale"] = 1
+    with pytest.raises(ValueError, match="mismatch"):
+        _solve(ir, goal)

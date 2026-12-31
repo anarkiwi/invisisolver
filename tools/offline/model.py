@@ -5,7 +5,7 @@ from copy import copy
 import z3
 from tqdm import tqdm
 
-from . import objects
+from . import objects, writes
 from .state import Machine, arithmetic, extend, predicate, state, update, wide, word
 
 
@@ -113,6 +113,7 @@ class Program:  # pylint: disable=too-many-instance-attributes
         self.fuel = z3.BitVec("remaining", 32)
         self.params = (*self.state, self.trace, self.fuel)
         self.sites = {}
+        self.table_writes = {}
         self.definitions = {}
         self.bodies = []
         self.resumes = set()
@@ -207,10 +208,24 @@ class Program:  # pylint: disable=too-many-instance-attributes
         )
         self._edge(vm, successor)
 
+    def _return(self, vm, op, args):
+        if op == "ret_popped":
+            value = vm.read(0, True)
+        else:
+            value = args[0] if op == "ret" else word(int(op != "rfalse"))
+        self._goto(vm, vm.leave(value))
+
     def _instruction(self, ins):
         vm = Machine(self)
         op = ins["op"]
+        site = self.table_writes.get(ins["pc"])
+        destination = writes.address(site, vm.address_source) if site else None
         args = [vm.operand(a) for a in ins["operands"]]
+        if site:
+            store = vm.set_word if site["width"] == 2 else vm.set_byte
+            store(destination, args[2])
+            self._goto(vm, ins["next"])
+            return
         if op in ("sread", "call"):
             self.resumes.add(ins["next"])
         if op in (
@@ -232,11 +247,7 @@ class Program:  # pylint: disable=too-many-instance-attributes
             (dest,) = ins["successors"]
             self._goto(vm, dest)
         elif op in ("ret", "ret_popped", "rtrue", "rfalse", "print_ret"):
-            if op == "ret_popped":
-                value = vm.read(0, True)
-            else:
-                value = args[0] if op == "ret" else word(int(op != "rfalse"))
-            self._goto(vm, vm.leave(value))
+            self._return(vm, op, args)
         else:
             result, condition = _transition(vm, op, args)
             if result is not None:
@@ -332,6 +343,12 @@ class Program:  # pylint: disable=too-many-instance-attributes
 
     def compile(self):
         """Emit mutually recursive weakest preconditions over the recovered instructions."""
+        if "table_writes" in self.ir.get("dependencies", {}) or self.ir.get(
+            "schema", []
+        ) >= [1, 8]:
+            self.table_writes = {
+                site["pc"]: site for site, _, _ in writes.verified_sites(self.ir)
+            }
         defined = set()
         for body in tqdm(
             self.ir["routines"], unit="routine", desc="Compiling Z3 preconditions"
