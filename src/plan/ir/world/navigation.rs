@@ -95,6 +95,10 @@ impl Step {
     pub(crate) fn actor(&self) -> u16 {
         self.request.actor
     }
+
+    pub(crate) fn origin_room(&self) -> u16 {
+        self.request.from
+    }
 }
 
 #[derive(Default, serde::Serialize)]
@@ -151,6 +155,50 @@ impl Navigator {
 }
 
 impl World {
+    fn actor_room(&self, mem: &[u8], actor: u16) -> Option<u16> {
+        if self.actors[&actor].prefix.is_empty() {
+            Some(goal::global(mem, 0) as u16)
+        } else {
+            self.location(mem, actor).map(|p| p.0)
+        }
+    }
+
+    pub(crate) fn local_exits(&self, mem: &[u8]) -> BTreeMap<usize, Step> {
+        let mut exits = BTreeMap::new();
+        for (&actor, person) in &self.actors {
+            let Some(from) = self.actor_room(mem, actor) else {
+                continue;
+            };
+            let Some(edges) = self.exits.get(&from) else {
+                continue;
+            };
+            for (edge, exit) in edges.iter().enumerate() {
+                let request = Request {
+                    actor,
+                    from,
+                    to: exit.to,
+                    cargo: 0,
+                };
+                if !self
+                    .setup(mem, request, exit)
+                    .is_ok_and(|steps| steps.is_empty())
+                {
+                    continue;
+                }
+                exits
+                    .entry(person.commands[exit.direction])
+                    .or_insert(Step {
+                        request,
+                        edge,
+                        setup: None,
+                        cost: 1,
+                        continuation: false,
+                    });
+            }
+        }
+        exits
+    }
+
     pub(crate) fn enable_navigation(&mut self) {
         let mut planner = Navigator::default();
         for (&from, edges) in &self.exits {
@@ -211,11 +259,7 @@ impl World {
         let key = (actor, from, edge);
         let dest = self.exits[&from][edge].to;
         let mem = view.vm.memory();
-        let room = if self.actors[&actor].prefix.is_empty() {
-            Some(goal::global(mem, 0) as u16)
-        } else {
-            self.location(mem, actor).map(|p| p.0)
-        };
+        let room = self.actor_room(mem, actor);
         if !safe {
             nav.metrics.unsafe_steps += 1;
             nav.verified.remove(&key);

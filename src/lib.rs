@@ -26,6 +26,7 @@ const USAGE: &str = "usage: invisisolver STORY GOAL DEPTH [SEED [--world|--world
        invisisolver STORY --solve IR ORACLE DOMAIN DEPTH SEED BUDGET
        invisisolver STORY --causal MODEL ORACLE DEPTH SEED BUDGET
        invisisolver STORY --navigate MODEL ATOM DEPTH SEED BUDGET
+       invisisolver STORY --explore[-once] MODEL ORACLE DEPTH SEED BUDGET
        invisisolver STORY --destination MODEL ORACLE DEPTH SEED BUDGET
        invisisolver STORY --explain-run MODEL ORACLE RUN
        invisisolver STORY --plan MODEL GOAL DEPTH SEED BUDGET
@@ -189,7 +190,13 @@ pub fn cli() -> Result<()> {
         [file, flag, model, oracle, depth, seed, budget]
             if matches!(
                 flag.as_str(),
-                "--scaffold" | "--execute" | "--causal" | "--destination" | "--navigate"
+                "--scaffold"
+                    | "--execute"
+                    | "--causal"
+                    | "--destination"
+                    | "--navigate"
+                    | "--explore"
+                    | "--explore-once"
             ) =>
         {
             let story = fs::read(file)?;
@@ -212,6 +219,8 @@ pub fn cli() -> Result<()> {
                 budget.parse()?,
                 match flag.as_str() {
                     "--causal" => oracle::scaffold::Mode::Causal,
+                    "--explore-once" => oracle::scaffold::Mode::ExploreOnce,
+                    "--explore" => oracle::scaffold::Mode::Explore,
                     "--destination" | "--navigate" => oracle::scaffold::Mode::Destination,
                     "--execute" => oracle::scaffold::Mode::Execute,
                     _ => oracle::scaffold::Mode::Scaffold,

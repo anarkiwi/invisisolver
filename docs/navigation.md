@@ -115,3 +115,25 @@ The planner can send a replacement with an actor who already needs to visit its 
 `search.interlock_offers` counts expansions that prioritize an inferred order or repair. These offers are provisional. Different bindings, a rejected command or a change in the actor's inventory can still prevent success. Only a fresh oracle replay establishes a win.
 
 A room handler can also jump directly to an ending address when a particular action is issued. Once the required milestones are complete, the planner can route to that room and submit a matching zero-argument verb. A rejected activation can make a carried safeguard unusable. When another carried item supplies the same active attribute, the scheduler can keep that item available until its live placement is restored.
+
+## Experimental exploration
+
+Use the [ending-only oracle](campaign.md#what-the-solver-receives) to measure coverage without puzzle instructions. Both modes accept the same arguments as `--destination`. They keep the VM, safety checks, exact duplicate detection and replay judge.
+
+```sh
+game=zork1
+umask 077
+jq '.milestones=[{"id":"boot","reach":{"not":"death"}}] | .require=["boot"]' \
+    "tests/oracles/$game.json" >"target/$game-end.json"
+target/release/invisisolver "target/stories/$game" --explore-once \
+    "target/ir/$game.json" "target/$game-end.json" 600 1 10000 >"target/$game-once.json"
+```
+
+The first pass reserves each command once per origin room. An addressed move uses its actor's room. Commands without a route use the status room. The scheduler can also try a modeled direction from each actor's current room when the edge needs no preparation. The VM checks the actual arrival. Under parser observation, a command gets another priority offer when any object attribute it tested has a new starting value at that origin. Tests can include background activity. The scheduler records individual attributes independently, so combinations, timers and random events can escape this projection.
+
+- `--explore-once` stops before the first deferred bucket. A report with `blocked.reason` equal to `novelty` has untried work. The mode can miss a winning path.
+- `--explore` continues with deferred planner commands under the remaining budget. A retry can expose additional first-pass work. Both modes omit redundant speculative moves. Neither mode proves that all paths have been searched.
+
+Read `search.exploration.first` and `changed` as counts of priority offers. `local_offers` counts the subset supplied by speculative movement. `local_repeats` counts extra movement offers withheld. `deferred` counts ordinary commands placed in the lower priority queue and `retried` counts those executed. Offers can remain pending at termination.
+
+For V3 score objectives with equality or a lower bound, a higher score breaks ties between otherwise equally advanced partial runs. Coverage counts accumulate across branches. The replay uses only the selected inputs, which can be empty when no tracked objective advanced.

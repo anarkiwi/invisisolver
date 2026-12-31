@@ -16,6 +16,7 @@ use std::{
 };
 
 pub(crate) mod audit;
+mod explore;
 mod schedule;
 #[cfg(test)]
 mod tests;
@@ -26,6 +27,8 @@ pub(crate) enum Mode {
     Execute,
     Causal,
     Destination,
+    Explore,
+    ExploreOnce,
 }
 
 pub(super) fn targets(test: &Predicate, neg: bool, out: &mut Vec<Leaf>) {
@@ -298,7 +301,7 @@ struct Node<'a> {
     path: Vec<usize>,
 }
 
-type Priority = (bool, bool, usize, usize, bool, Reverse<usize>, usize);
+type Priority = (bool, bool, bool, usize, usize, bool, Reverse<usize>, usize);
 type Signature<'a> = (
     usize,
     Option<(usize, u16)>,
@@ -345,6 +348,8 @@ struct Recovery {
 
 #[derive(Default, serde::Serialize)]
 struct Search {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    exploration: Option<explore::Exploration>,
     #[serde(skip_serializing_if = "Option::is_none")]
     navigation: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -706,7 +711,19 @@ impl<'a> Frontier<'a> {
             repeat = true;
         }
         let distance = distance.unwrap_or_default();
-        if !commands.is_empty() || !repairs.is_empty() || !postponed.is_empty() {
+        let mut local = BTreeMap::new();
+        if let Some(explore) = &mut self.search.exploration {
+            local = index.world.local_exits(vm.memory());
+            local.retain(|id, step| {
+                !self.blocked.contains(*id)
+                    && !commands.contains(id)
+                    && !repairs.contains(id)
+                    && !postponed.contains(id)
+                    && explore.local(vm.memory(), *id, step)
+            });
+        }
+        if !commands.is_empty() || !repairs.is_empty() || !postponed.is_empty() || !local.is_empty()
+        {
             let mem = vm.memory();
             let world = (
                 if self.scheduler.is_some() {
@@ -740,7 +757,9 @@ impl<'a> Frontier<'a> {
             );
             let fresh = self.visited.insert(world);
             // Keep speculative detours outside the world projection.
-            let (routes, continuation) = index.world.offers(&commands, &repairs);
+            let (mut routes, continuation) = index.world.offers(&commands, &repairs);
+            let probes: Vec<_> = local.keys().copied().collect();
+            routes.append(&mut local);
             // Ordinary moves can advance the same queue while pursuing another goal.
             let (advance, work): (Vec<_>, Vec<_>) = commands
                 .into_iter()
@@ -770,25 +789,38 @@ impl<'a> Frontier<'a> {
                 buckets.insert(0, (stalled, repairs.into_iter().collect()));
             }
             buckets.push((false, postponed.into_iter().collect()));
-            for (productive, candidates) in buckets {
-                if candidates.is_empty() {
-                    continue;
+            let scheduled = buckets.into_iter().map(|(productive, candidates)| {
+                let (novel, deferred) = if let Some(explore) = &mut self.search.exploration {
+                    candidates
+                        .into_iter()
+                        .partition(|&id| explore.offer(mem, id, node.routes.get(&id)))
+                } else {
+                    (candidates, Vec::new())
+                };
+                (productive, novel, deferred)
+            });
+            for (productive, novel, deferred) in scheduled.chain([(false, probes, vec![])]) {
+                for (preferred, candidates) in [(true, novel), (false, deferred)] {
+                    if candidates.is_empty() {
+                        continue;
+                    }
+                    let priority = (
+                        preferred,
+                        productive,
+                        fresh || repeat,
+                        node.history.progress() + borrowed.len(),
+                        node.history.achieved.len(),
+                        repeat,
+                        Reverse(n + distance + usize::from(!prep.is_empty())),
+                        n,
+                    );
+                    self.search.generated += candidates.len();
+                    self.pending.entry(priority).or_default().push_back(Branch {
+                        node: node.clone(),
+                        commands: candidates.into_iter(),
+                        ordering_repair: false,
+                    });
                 }
-                let priority = (
-                    productive,
-                    fresh || repeat,
-                    node.history.progress() + borrowed.len(),
-                    node.history.achieved.len(),
-                    repeat,
-                    Reverse(n + distance + usize::from(!prep.is_empty())),
-                    n,
-                );
-                self.search.generated += candidates.len();
-                self.pending.entry(priority).or_default().push_back(Branch {
-                    node: node.clone(),
-                    commands: candidates.into_iter(),
-                    ordering_repair: false,
-                });
             }
         }
     }
@@ -813,9 +845,11 @@ pub(crate) fn solve(
             .retain(|i, _| monitor.machines.contains_key(i));
     }
     let goals = Goals::compile(&monitor, &history);
-    let causal = matches!(mode, Mode::Causal | Mode::Destination);
+    let explore = matches!(mode, Mode::Explore | Mode::ExploreOnce);
+    let navigation = explore || mode == Mode::Destination;
+    let causal = navigation || mode == Mode::Causal;
     let model: Value = serde_json::from_str(model)?;
-    let mut parser = if mode == Mode::Destination && model.get("schema").is_some() {
+    let mut parser = if navigation && model.get("schema").is_some() {
         match crate::parser::Grounding::new(&model, &vm.game) {
             Ok(p) => Some(p),
             Err(e) => {
@@ -834,7 +868,7 @@ pub(crate) fn solve(
         causal,
         parser.as_ref().map(|p| &p.syntax),
     )?;
-    if mode == Mode::Destination {
+    if navigation {
         index.world.enable_navigation();
         monitor.watch.extend(index.protections.redirects());
     }
@@ -845,7 +879,10 @@ pub(crate) fn solve(
         helpers: BTreeMap::new(),
         access: BTreeMap::new(),
         blocked: Blocked::default(),
-        search: Search::default(),
+        search: Search {
+            exploration: explore.then(explore::Exploration::default),
+            ..Search::default()
+        },
         recovery: Recovery::default(),
         pending: BTreeMap::new(),
         seen: HashMap::new(),
@@ -858,10 +895,24 @@ pub(crate) fn solve(
         depth,
     };
     let mut best = vec![];
-    let mut score = (0, 0);
+    let track_score = explore
+        && story[0] == 3
+        && !goal::timed(story)
+        && goals.win.iter().any(|l| {
+            matches!(
+                l,
+                Leaf::Global(
+                    1,
+                    goal::Compare::Eq | goal::Compare::Ge | goal::Compare::Gt,
+                    _
+                )
+            )
+        });
+    let mut score = (0, 0, i16::MIN);
     let mut executed = 0;
     let mut won = false;
     let mut limited = false;
+    let mut saturated = false;
     let start = Instant::now();
     let mut next = Some((history, Vec::<usize>::new(), None::<Step>, None::<Source>));
     loop {
@@ -912,6 +963,9 @@ pub(crate) fn solve(
                     !gates.is_empty()
                 });
                 if let Some((id, line)) = command {
+                    if let Some(explore) = &mut frontier.search.exploration {
+                        explore.learn(&p.before, id, step.as_ref(), reads.attributes(&vm));
+                    }
                     frontier.clear = p
                         .hit
                         .and_then(|hit| index.world.obstruction(&vm, id, hit, &reads))
@@ -958,8 +1012,16 @@ pub(crate) fn solve(
                 won = oracle.require.current(&h)
                     && h.rules.iter().all(|r| r.start.is_none())
                     && monitor.win.holds(&view);
-                let progress = (h.progress(), h.achieved.len());
-                if won || progress.0 > score.0 {
+                let progress = (
+                    h.progress(),
+                    h.achieved.len(),
+                    if track_score {
+                        goal::global(vm.memory(), 1)
+                    } else {
+                        i16::MIN
+                    },
+                );
+                if won || progress.0 > score.0 || (track_score && progress > score) {
                     frontier.search.last_progress_probe = executed;
                 }
                 if won || progress > score {
@@ -994,6 +1056,10 @@ pub(crate) fn solve(
             break;
         };
         let priority = *bucket.key();
+        if !priority.0 && mode == Mode::ExploreOnce {
+            saturated = true;
+            break;
+        }
         let Branch {
             node,
             commands,
@@ -1007,14 +1073,23 @@ pub(crate) fn solve(
                 p.blocked.clone_from(&node.blocked);
             }
             executed += 1;
+            if let Some(explore) = &mut frontier.search.exploration {
+                explore.retried += usize::from(!priority.0);
+                if executed.is_power_of_two() || executed == budget {
+                    eprintln!(
+                        "explore {executed}/{budget} commands, {} retries, {:.1} commands/s",
+                        explore.retried,
+                        executed as f64 / start.elapsed().as_secs_f64()
+                    );
+                }
+            }
             let mut path = node.path.clone();
             path.push(id);
             next = Some((
                 node.history.clone(),
                 path,
                 node.routes.get(&id).cloned(),
-                (mode == Mode::Destination && !*ordering_repair)
-                    .then(|| (node.clone(), priority, id)),
+                (navigation && !*ordering_repair).then(|| (node.clone(), priority, id)),
             ));
         } else {
             bucket.get_mut().pop_front();
@@ -1039,7 +1114,7 @@ pub(crate) fn solve(
         verdict["passed"] == won,
         "scaffold replay disagrees with search"
     );
-    let blocked=(!won).then(||json!({"reason":if executed>=budget{"budget"}else if limited{"depth"}else{"frontier"},"ready":verdict["ready"],"waiting":verdict["blocked"]}));
+    let blocked=(!won).then(||json!({"reason":if executed>=budget{"budget"}else if saturated{"novelty"}else if limited{"depth"}else{"frontier"},"ready":verdict["ready"],"waiting":verdict["blocked"]}));
     let mut search = frontier.search;
     search.pending = search.generated - executed;
     search.recovery = parser.as_ref().map(|_| frontier.recovery);

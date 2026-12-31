@@ -73,6 +73,23 @@ Use each file as the oracle argument in the [destination comparison](navigation.
 
 Zork I used the full budget on each ending-only run with 654 pending commands. With the milestone graph it retained 19, 14 and 5 milestones. Suspended exhausted the ending-only frontier after 22 probes on each seed. The graph and full-oracle runs each returned a different final binding when the live selectors changed. The experiment removed several kinds of Zork I guidance together, so it cannot isolate which individual hints were necessary.
 
+## Ending-only exploration
+
+The [exploration modes](navigation.md#experimental-exploration) use the ending-only inputs above. The comparison used the same release build, depth 600, seeds 1–3 and a ceiling of 10,000 probes. Each cell gives a per-seed count or the range over seeds.
+
+| Story | Mode | Probes | Rooms visited | Parser bindings | Pending |
+|---|---|---:|---:|---:|---:|
+| Zork I | `--destination` | 10,000 | 5 | 8 | 654 |
+| Zork I | `--explore-once` | 112–119 | 20–24 | 17 | 89–95 |
+| Zork I | `--explore` | 10,000 | 20–24 | 17 | 3,803 |
+| Suspended | `--destination` | 22 | 14 | 13 | 0 |
+| Suspended | `--explore-once` | 407 | 58 | 57 | 300 |
+| Suspended | `--explore` | 10,000 | 58 | 89 | 281 |
+
+No run won. Both exploration modes returned eight inputs that replayed to 35 points in Zork I on each seed. Suspended returned an empty replay. The reference binary at `27a15ba` reproduced all selected verdicts. Only the exploration modes use score to break ties in this comparison.
+
+The first pass matched the room counts of the longer exploration runs on each seed. Suspended gained additional parser bindings during retries. An independent clock fixture needs a deferred command to win. These results measure how quickly the solver covers the map. They do not bound the work remaining to win either game.
+
 ## Remaining work
 
 - Discover score-producing effects and link them to intermediate objectives without the supplied milestone graph.
