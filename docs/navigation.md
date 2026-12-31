@@ -83,3 +83,11 @@ The [addressed actor test](../src/plan/ir/tests.rs) isolates a missing hatch gua
 A version 2 oracle can reject the first occurrence of a milestone if its predecessors are missing. When this makes victory impossible, destination search returns to the parent snapshot. For an all-of predicate it looks for a one-command way to invert a flag already satisfied at the parent. A successful reversal can allow the original route to proceed without triggering the milestone too soon. The next expansion recomputes the goals from the VM. The planner excludes the failed command and prevents recursive repair of a repair.
 
 `search.ordering_repairs` counts extra commands queued this way and is omitted at zero. Each attempt consumes the regular command budget. [Campaign measurements](campaign.md) include the effect on replayed milestones.
+
+## Actor-relative routes
+
+For addressed actors, the direction property reader can identify a separate current-room global. The planner checks that a conditional exit tests this room against its source before using the edge. A guarded global can be enabled by carrying a tool to a location and operating a control. The planner derives the item, control, rooms and action from the handler's tests and writes. A vehicle handler that moves the actor inside and then moves the vehicle to a room can connect otherwise separate groups of rooms. The vehicle must be present at departure. After arrival the planner can leave the vehicle before the next crossing.
+
+`search.navigation.vehicle_crossings` counts verified crossings on these vehicle edges across the search. Unsuccessful routes can still appear in `blockers`. Dynamic destinations without recovered constant origins need separate support.
+
+For an active exact counter target, including preparation, destination search gives a repeated command priority when both ends of a guarded transition match the live VM snapshots and the value moved toward the target without overshooting. The command must still be suggested. `search.counter_continuations` counts such expansions and is omitted at zero.
