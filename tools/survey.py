@@ -98,9 +98,9 @@ def pcode(path, tool, image):
 
 def analysis(text, image):
     """P-code with its slots promoted and its facts, from the image that has the analysis."""
-    run = ["docker", "run", "-i", "--rm", "--ulimit", "core=0", image, "mlir-opt"]
-    run += ["--load-dialect-plugin=/dialect/z.so", "--load-pass-plugin=/dialect/z.so"]
-    run += [f"--pass-pipeline={PIPELINE}"]
+    run = ["docker", "run", "-i", "--rm", "--ulimit", "core=0", image]
+    run += ["irbridge", "run", "--major", "22", "--plugin-env", "Z_PLUGIN", "--"]
+    run += ["mlir-opt", f"--pass-pipeline={PIPELINE}"]
     done = subprocess.run(run, input=text, capture_output=True, text=True, check=True)
     return done.stdout
 
@@ -417,7 +417,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--solver", default="target/release/invisisolver")
     parser.add_argument("--dezorkify", default="dezorkify")
-    parser.add_argument("--image", help="Docker image with mlir-opt and /dialect/z.so")
+    parser.add_argument(
+        "--image", help="Dezorkify image with irbridge, LLVM 22 and Z_PLUGIN"
+    )
     parser.add_argument("--seeds", type=int, default=5)
     parser.add_argument("--samples", type=int, default=24)
     each(parser, measure, report)

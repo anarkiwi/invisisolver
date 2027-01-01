@@ -340,7 +340,11 @@ def test_stories_are_measured_into_files(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(sys, "argv", line + [f"--dezorkify={paths['dezorkify']}"])
     premise.main()
     given = (tmp_path / "given").read_text(encoding="utf-8")
-    assert f"{premise.IMAGE} mlir-opt" in given and survey.PIPELINE in given
+    assert given.strip() == (
+        f"run -i --rm --ulimit core=0 {premise.IMAGE} "
+        "irbridge run --major 22 --plugin-env Z_PLUGIN -- "
+        f"mlir-opt --pass-pipeline={survey.PIPELINE}"
+    )
     rows = {p.stem: json.loads(p.read_text()) for p in (tmp_path / "out").glob("*")}
     assert rows["kept"]["flow"]["lifted"] == 5 and rows["new"]["flow"]["lifted"] == 0
     assert rows["kept"]["flow"]["routines"] > 0 and rows["kept"]["version"] == 3

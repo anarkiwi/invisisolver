@@ -7,7 +7,7 @@ python tools/survey.py build/survey --image dezorkify-mlir-check
 python tools/survey.py build/survey --report
 ```
 
-It needs the `dezorkify` command with `pcode`, and for the facts an image with `mlir-opt` and the plugin of dezorkify, as `docker build --target mlir` of dezorkify makes. These tables come from dezorkify at a32542e, seed 1, 24 prompts for each story, and five seeds for the lengths.
+The survey needs the `dezorkify` command with `pcode`. For facts, build the `mlir` target of Dezorkify as `dezorkify-mlir-check`. The image provides `irbridge`, LLVM 22 and the dialect plugin selected by its `Z_PLUGIN` environment variable. These tables come from dezorkify at a32542e, seed 1, 24 prompts for each story, and five seeds for the lengths.
 
 The measures of play follow the winning play of each [script](scripts.md). They describe the neighbourhood of one way to win and say nothing of other ways.
 
