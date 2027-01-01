@@ -1,0 +1,16 @@
+[package]
+name = "invisisolver"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+clap = {version = "4", features = ["derive"]}
+dezorkify = {git = "https://github.com/anarkiwi/dezorkify", rev = "d4e4df77518f68fffbcf21a107b23842db303340"}
+indicatif = "0.18"
+serde = {version = "1", features = ["derive"]}
+serde_json = "1"
+
+[dev-dependencies]
+tempfile = "3"

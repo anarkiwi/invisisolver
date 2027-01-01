@@ -1,0 +1,30 @@
+Property words;
+Attribute usable;
+Attribute active;
+Global location;
+Global score;
+Global turns;
+Object origin "start";
+Object middle "middle";
+Object finish "finish";
+Object lever "lever" with words 'lever', has usable;
+Object cord "cord" with words 'cord', has usable;
+Array text -> 40;
+Array parse -> 20;
+[ Main;
+  location = origin;
+  move cord to origin;
+  text->0 = 30; parse->0 = 4;
+  for (::) {
+    @sread text parse;
+    if (location == origin) {
+      if (parse-->1 == 'advance') location = middle;
+      if (parse-->1 == 'attach' && parse-->3 == 'cord' && parse-->5 == 'to' && parse-->7 == 'lever') give lever active;
+    } else {
+      if (location == middle && parse-->1 == 'advance' && lever has active) {
+        location = finish;
+        score = 9;
+      }
+    }
+  }
+];

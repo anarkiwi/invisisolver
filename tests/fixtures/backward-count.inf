@@ -1,0 +1,33 @@
+Attribute mark;
+Property points;
+Global location;
+Global score;
+Global turns;
+Object box "box";
+Object coin "coin" with points 7, has mark;
+Object gem "gem" with points 4, has mark;
+Object chair "chair";
+[ tally parent_id child_id total;
+    child_id = child(parent_id);
+    while (child_id) {
+        if (child_id has mark) total++;
+        total = total + tally(child_id);
+        child_id = sibling(child_id);
+    }
+    return total;
+];
+[ award item n;
+    n = item.points;
+    if (n > 0) {
+        score = score + n;
+        item.points = 0;
+    }
+];
+[ Main;
+    award(coin);
+    award(gem);
+    move coin to box;
+    move gem to box;
+    if (tally(box) == 2 && score == 11) score = 20;
+    quit;
+];
