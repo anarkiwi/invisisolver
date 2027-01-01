@@ -1,0 +1,11 @@
+/target/
+/.worktrees/
+/.agent-tmp/
+/.cache/
+/out/
+/.fixturecache/
+__pycache__/
+*.so
+.coverage
+.pytest_cache/
+/dist/
