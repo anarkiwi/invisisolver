@@ -1,6 +1,15 @@
 # invisisolver
 
-Placeholder. This project is being restarted from scratch.
+Automated solving of Infocom and other Z-machine interactive fiction, working from ZIL recovered
+by the Deity Informant decompiler. The project is at the scoping stage: there is no solver code
+yet.
+
+## Documentation
+
+- [Z-machine architecture](docs/z-machine.md): memory, objects, input and what state is
+- [Game model](docs/game-model.md): how Infocom and Inform stories parse commands, take turns
+  and run timers
+- [Tools](docs/tools.md): using dezorkify and Deity Informant, and building a local corpus
 
 ## License
 
