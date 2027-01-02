@@ -17,7 +17,8 @@ what this project has: an exact, batchable [virtual machine](tools.md) and the g
   unwinnable long before the game says so.
 - **Hidden inputs.** Random draws and, in some stories, wall-clock time.
 - **Knowledge in prose.** Some puzzles are only hinted at in room and object text, or in the
-  printed material sold with the game.
+  printed material sold with the game. A solver that does not read prose has to find these by
+  search.
 
 ## What prior work assumes
 
@@ -61,8 +62,8 @@ All of these depend on the candidate commands and on what counts as a new state.
 - **From the program.** The grammar table lists every command shape and its action, and each
   object's name words are in its properties. Candidates can be built as action, direct object
   and indirect object over the objects in scope, then rendered to text.
-- **Language models as proposers.** [CALM][calm] trains a model on human transcripts to propose
-  a few plausible commands per state.
+- **Learned proposers.** [CALM][calm] trains a language model on human transcripts to propose a
+  few plausible commands per state.
 
 ### Learning agents
 
@@ -80,8 +81,8 @@ Current benchmarks run large language models on these games with no tools.
 [TextQuests][textquests] uses 25 Infocom games to test long-context reasoning. An
 [independent run][affine] reports 222 of 350 on Zork I for the strongest model tried. The
 models bring common sense about what to try, and lose track of maps, inventory and long plans.
-That suggests using one to propose commands or subgoals that the simulator then checks, not to
-drive play.
+
+This project does not use a language model. These results are the comparison, not a component.
 
 ### Program analysis
 
@@ -124,8 +125,67 @@ The strongest design uses each family where it is cheap:
    search and says which state features matter for novelty.
 4. **Targeted solving.** Where search stalls at a guard, solve for the state that passes it and
    make that a subgoal.
-5. **A language model for prose.** Propose commands for puzzles whose hint is only in text, and
-   verify every proposal in the simulator.
+
+Step 1 needs the parser's behaviour recovered, which the next section covers.
+
+## Recovering the parser
+
+Concrete play never needs a model of the parser: the story parses its own input. A model is
+needed for two things. Search needs the inverse, a command text for an intended action. Analysis
+needs the boundary, so that handlers can be studied with the action as input and the parser
+left out.
+
+### The boundary
+
+The parser's result is a few globals (action, direct object, indirect object) read by the
+dispatcher. They are found from the code, not from names:
+
+- The dispatcher is the routine that loads a routine address from a table indexed by a value
+  and calls it, on every turn that parses.
+- The index traces back to a global written after `READ`. That global is the action. The
+  object globals are those the dispatcher copies or passes alongside it.
+- The [virtual machine](tools.md) can stop at the dispatcher's address, so the action and
+  objects of any command can be read exactly, without interpreting output text.
+
+### Static recovery
+
+Follow the code that consumes the parse buffer:
+
+1. **Word classes.** The parser reads data bytes of each dictionary entry and branches on
+   them. Those bytes partition the dictionary into classes (verb, preposition, noun, adjective,
+   direction, ignored) and give each verb and preposition a number.
+2. **Grammar lines.** The verb number indexes a table. Running the matching code over that
+   table with only table contents and constants known, and branching both ways elsewhere, shows
+   which bytes are compared with preposition numbers, which count objects, which are tested as
+   attributes and which become the action.
+3. **Object words.** The properties that the object matcher compares with input words are the
+   noun and adjective lists.
+
+dezorkify 0.4.0 implemented steps 1 and 2 this way ([idioms][idioms]) before the feature was
+removed. Inform stories need none of it for grammar: the compiler's table format is documented.
+
+### Learning by query
+
+The parser can also be treated as an unknown machine and learned from the outside:
+
+- **Alphabet.** One symbol per word class and number from step 1, not per word. Words that the
+  story cannot tell apart are one symbol.
+- **Output.** What is read at the dispatcher: the action, and which slot each object went to, or
+  a rejection.
+- **Method.** Active automata learning ([Angluin][lstar]; tools such as [AALpy][aalpy] and
+  [LearnLib][learnlib]) asks membership queries, here commands run in a batch from one
+  snapshot, and builds the smallest machine consistent with the answers.
+
+This needs no understanding of the code and gives a checked model, but only of what was
+queried. The grammar is finite and small, so static recovery bounds the queries and learning
+confirms them.
+
+### What stays in the story
+
+Scope, disambiguation, implicit takes and orphaned commands depend on game state. They are not
+worth modelling. A candidate command is rendered from the grammar and the object's words, run,
+and accepted if the dispatcher is reached with the intended action and objects. The story is
+the oracle and the model only has to propose.
 
 ## Cases that need care
 
@@ -187,6 +247,9 @@ others report on.
 - [Solving Interactive Fiction Games via Partial Evaluation and Bounded Model Checking][lester], Lester, 2020
 - [An Adventure in Symbolic Execution][scottcheck], Érdi, 2020 (ScottCheck)
 - [KLEE][klee], symbolic execution engine
+- [Learning regular sets from queries and counterexamples][lstar], Angluin, 1987
+- [AALpy][aalpy] and [LearnLib][learnlib], automata learning libraries
+- [dezorkify 0.4.0 idioms][idioms]: exits and grammar recovered from compiled code
 
 [jericho]: https://arxiv.org/abs/1909.05398
 [survey]: https://arxiv.org/abs/2109.09478
@@ -211,3 +274,7 @@ others report on.
 [scottcheck]: https://erdi.dev/papers/2020-ifl-symbolic-adventure/2020-ifl-symbolic-adventure.pdf
 [klee]: https://klee-se.org/
 [di6]: https://github.com/anarkiwi/deity-informant-zil/issues/6
+[lstar]: https://doi.org/10.1016/0890-5401(87)90052-6
+[aalpy]: https://github.com/DES-Lab/AALpy
+[learnlib]: https://learnlib.de/
+[idioms]: https://github.com/anarkiwi/dezorkify/blob/v0.4.0/docs/idioms.md
