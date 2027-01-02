@@ -1,0 +1,25 @@
+// The compact ZIL dialect that deity-informant-zil emits.
+start: item*
+
+?item: form | group | gval | lval | STRING | INT | ATOM
+
+form: "<" item* ">"
+group: "(" item* ")"
+gval: "," ATOM
+lval: "." ATOM
+
+INT.2: ["-"] DIGIT+
+ATOM: HEAD TAIL*
+STRING: "\"" (ESCAPE | PLAIN)* "\""
+COMMENT: ";" STRING
+
+HEAD: ESCAPE | "!" | "#".."&" | "*".."+" | "-" | "/".."9" | ":" | "=" | "?".."Z" | "^" | "_".."z" | "|" | "~".."\uffff"
+TAIL: HEAD | "," | "." | "'"
+PLAIN: "\u0000".."!" | "#".."[" | "]" | "^" | "_".."\uffff"
+ESCAPE: "\\" ANY
+ANY: "\u0000".."\uffff"
+DIGIT: "0".."9"
+WS: (" " | "\t" | "\n" | "\r" | "\f")+
+
+%ignore WS
+%ignore COMMENT

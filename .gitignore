@@ -2,3 +2,6 @@
 /.worktrees/
 /.cache/
 /.agent-tmp/
+__pycache__/
+*.egg-info/
+.coverage

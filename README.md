@@ -1,8 +1,14 @@
 # invisisolver
 
 Automated solving of Infocom and other Z-machine interactive fiction, working from ZIL recovered
-by the Deity Informant decompiler. The project is at the scoping stage: there is no solver code
-yet.
+by the Deity Informant decompiler. The project is at the scoping stage: it has a ZIL reader
+and a static analysis, and no solver yet.
+
+```
+pip install -e .[test]
+invisisolver-cone story.zil cone.json
+pytest -n auto --dist=worksteal
+```
 
 ## Documentation
 
@@ -12,6 +18,8 @@ yet.
 - [Tools](docs/tools.md): using dezorkify and Deity Informant, and building a local corpus
 - [Approaches](docs/approaches.md): published and adjacent methods for solving these games, and
   how they fit this project
+
+- [Cone of influence](docs/cone.md): which state the endings depend on, measured for Suspended
 
 ## License
 

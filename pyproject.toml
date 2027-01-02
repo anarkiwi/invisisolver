@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "invisisolver"
+version = "0.0.1"
+description = "Automated solving of Z-machine games from recovered ZIL"
+license = { text = "Apache-2.0" }
+requires-python = ">=3.11"
+dependencies = ["lark>=1.2", "networkx>=3.2", "tqdm>=4.66"]
+
+[project.optional-dependencies]
+test = ["black", "pylint", "pysayme", "pytest", "pytest-cov", "pytest-xdist"]
+
+[project.scripts]
+invisisolver-cone = "invisisolver.cone:main"
+
+[tool.setuptools]
+packages = ["invisisolver"]
+
+[tool.setuptools.package-data]
+invisisolver = ["*.lark"]
+
+[tool.black]
+line-length = 100
+
+[tool.pylint.format]
+max-line-length = 100
+
+[tool.pytest.ini_options]
+addopts = "--cov=invisisolver --cov-fail-under=85"
