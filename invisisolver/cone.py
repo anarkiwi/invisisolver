@@ -5,17 +5,15 @@ operands name. Each routine is summarised as what its writes, endings and result
 in terms of its arguments and its caller's guards, and each call instantiates the summary.
 """
 
-import argparse
 from collections import Counter
 from dataclasses import dataclass, field
 from itertools import product
 import json
-from pathlib import Path
 
 import networkx as nx
 from tqdm import tqdm
 
-from .zil import Atom, Form, Group, GVal, LVal, Program, Text, numbered, read
+from .zil import Atom, Form, Group, GVal, LVal, Text, command, numbered
 
 TOP = None
 LIMIT = 48
@@ -408,7 +406,15 @@ class Cone:  # pylint: disable=too-many-instance-attributes
             values = join(values, self.returns.get(target, NONE))
         return (values if targets else TOP), deps
 
-    def _analyse(self, name):
+    def value(self, item):
+        """The values of an operand of the routine last analysed."""
+        return self._ev(item, NONE)[0]
+
+    def held(self, number):
+        """The values a global can hold: TOP for one that carries the player's action."""
+        return TOP if number in self.inputs else self._global(number)
+
+    def analyse(self, name):
         """Evaluate a routine until its locals settle."""
         routine = self.program.routines[name]
         frame = self.frame = Frame(name)
@@ -586,7 +592,7 @@ class Cone:  # pylint: disable=too-many-instance-attributes
             while True:
                 self.changed = False
                 for name in sorted(self.reached):
-                    self._analyse(name)
+                    self.analyse(name)
                 progress.update()
                 if not self.changed:
                     break
@@ -701,14 +707,12 @@ HANDLERS = {
 
 def main():
     """Write the summary of a ZIL file as JSON."""
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("zil", type=Path)
-    parser.add_argument("output", type=Path)
-    parser.add_argument("--sound", action="store_true", help="follow computed calls")
-    args = parser.parse_args()
-    program = Program(read(args.zil.read_text(encoding="utf8")))
-    summary = Cone(program, args.sound).run().summary()
-    args.output.write_text(json.dumps(summary, indent=1) + "\n", encoding="utf8")
+    flags = [("--sound", "follow computed calls")]
+    summary = command(
+        __doc__.splitlines()[0],
+        lambda program, args: Cone(program, args.sound).run().summary(),
+        flags,
+    )
     print(json.dumps({k: v for k, v in summary.items() if k != "cone_nodes"}, indent=1))
 
 

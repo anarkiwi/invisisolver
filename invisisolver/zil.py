@@ -1,7 +1,9 @@
 """Read compact ZIL text as Python objects and as a program model."""
 
+import argparse
 from dataclasses import dataclass, field
 from functools import cache
+import json
 from pathlib import Path
 
 from lark import Lark, Transformer
@@ -93,6 +95,8 @@ class Thing:
     name: str
     number: int
     properties: dict = field(default_factory=dict)
+    parent: str = ""
+    flags: frozenset = frozenset()
 
 
 @dataclass
@@ -146,7 +150,11 @@ class Program:  # pylint: disable=too-many-instance-attributes
         thing = Thing(str(form[1]), len(self.objects) + 1)
         for group in form[2:]:
             number = numbered(group[0], "P")
-            if number is not None:
+            if group[0] == "IN":
+                thing.parent = str(group[1])
+            elif group[0] == "FLAGS":
+                thing.flags = frozenset(numbered(flag, "A") for flag in group[1:])
+            elif number is not None:
                 data = bytearray()
                 for item in group[1:]:
                     data += (
@@ -173,3 +181,16 @@ class Program:  # pylint: disable=too-many-instance-attributes
     def default(self, number):
         """The default value of a property, or None."""
         return None if self.defaults is None else self.word(self.defaults + 2 * (number - 1))
+
+
+def command(description, summarise, flags=()):
+    """Run a command that reads a ZIL file and writes a summary of it as JSON."""
+    parser = argparse.ArgumentParser(description=description)
+    parser.add_argument("zil", type=Path)
+    parser.add_argument("output", type=Path)
+    for flag, text in flags:
+        parser.add_argument(flag, action="store_true", help=text)
+    args = parser.parse_args()
+    summary = summarise(Program(read(args.zil.read_text(encoding="utf8"))), args)
+    args.output.write_text(json.dumps(summary, indent=1) + "\n", encoding="utf8")
+    return summary

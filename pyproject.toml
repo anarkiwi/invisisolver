@@ -15,6 +15,7 @@ test = ["black", "pylint", "pysayme", "pytest", "pytest-cov", "pytest-xdist"]
 
 [project.scripts]
 invisisolver-cone = "invisisolver.cone:main"
+invisisolver-rules = "invisisolver.rules:main"
 
 [tool.setuptools]
 packages = ["invisisolver"]
