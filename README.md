@@ -10,6 +10,8 @@ yet.
 - [Game model](docs/game-model.md): how Infocom and Inform stories parse commands, take turns
   and run timers
 - [Tools](docs/tools.md): using dezorkify and Deity Informant, and building a local corpus
+- [Approaches](docs/approaches.md): published and adjacent methods for solving these games, and
+  how they fit this project
 
 ## License
 
